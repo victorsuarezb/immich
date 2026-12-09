@@ -2,6 +2,7 @@ import {
   CanActivate,
   ExecutionContext,
   Injectable,
+  Optional,
   SetMetadata,
   applyDecorators,
   createParamDecorator,
@@ -11,6 +12,8 @@ import { ApiBearerAuth, ApiCookieAuth, ApiExtension, ApiOkResponse, ApiQuery, Ap
 import { Request } from 'express';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { ApiCustomExtension, ImmichQuery, MetadataKey, Permission } from 'src/enum.js';
+import { ACT_AS_HEADER } from 'src/folder-permissions/delegation.js';
+import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { AuthService, LoginDetails } from 'src/services/auth.service.js';
 import { getUserAgentDetails } from 'src/utils/request.js';
@@ -92,6 +95,7 @@ export class AuthGuard implements CanActivate {
     private logger: LoggingRepository,
     private reflector: Reflector,
     private authService: AuthService,
+    @Optional() private folderPermissions?: FolderPermissionsService,
   ) {
     this.logger.setContext(AuthGuard.name);
   }
@@ -118,6 +122,12 @@ export class AuthGuard implements CanActivate {
       queryParams: request.query as Record<string, string>,
       metadata: { adminRoute, sharedLinkRoute, permission, uri: request.path, method: request.method },
     });
+    if (this.folderPermissions) {
+      request.user = await this.folderPermissions.delegate(
+        { method: request.method, path: request.path, body: request.body, header: request.headers[ACT_AS_HEADER] },
+        request.user,
+      );
+    }
 
     return true;
   }

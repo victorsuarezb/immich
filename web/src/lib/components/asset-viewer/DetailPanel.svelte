@@ -8,6 +8,7 @@
   import { timeToLoadTheMap } from '#lib/constants.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
   import { getAlbumsByAssetQuery } from '#lib/queries/album.query.ts';
   import { getAssetInfoQuery } from '#lib/queries/asset.query.ts';
   import { createPreloadedQuery, createQuery, queryClient } from '#lib/queries/client.ts';
@@ -43,6 +44,9 @@
   let { asset, assetFaces, currentAlbum = null }: Props = $props();
 
   let isOwner = $derived(authManager.authenticated && authManager.user.id === asset.ownerId);
+  let canEdit = $derived(folderPermissionsManager.canEdit(asset.ownerId));
+
+  $effect(() => folderPermissionsManager.remember([asset]));
   let latlng = $derived(
     (() => {
       const lat = asset.exifInfo?.latitude;
@@ -138,8 +142,8 @@
       </section>
     {/if}
 
-    <DetailPanelDescription {asset} {isOwner} />
-    <DetailPanelStarRating {asset} {isOwner} />
+    <DetailPanelDescription {asset} isOwner={canEdit} />
+    <DetailPanelStarRating {asset} isOwner={canEdit} />
     <DetailPanelPeople {asset} {assetFaces} {isOwner} {previousRoute} />
 
     <div class="p-4">
@@ -263,7 +267,7 @@
         </div>
       {/if}
 
-      <DetailPanelLocation {isOwner} {asset} />
+      <DetailPanelLocation isOwner={canEdit} {asset} />
     </div>
   </section>
 

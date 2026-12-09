@@ -1,5 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
+import { appendFile, mkdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { OnEvent } from 'src/decorators.js';
+import { AuthDto } from 'src/dtos/auth.dto.js';
 import { PersonUserRole } from 'src/dtos/person.dto.js';
 import { AlbumUserRole, ImmichWorker, JobName } from 'src/enum.js';
 import {
@@ -10,7 +13,9 @@ import {
   planAlbums,
 } from 'src/folder-permissions/album-plan.js';
 import { ApplierAction, ApplierPlan, planApply } from 'src/folder-permissions/applier-plan.js';
+import { DelegationRequest, decideDelegation } from 'src/folder-permissions/delegation.js';
 import {
+  AccessLevel,
   PermissionTable,
   PermissionTableError,
   parsePermissionTable,
@@ -20,6 +25,7 @@ import { BaseService } from 'src/services/base.service.js';
 import { handlePromiseError } from 'src/utils/misc.js';
 
 export const FOLDER_PERMISSIONS_FILE = process.env.FOLDER_PERMISSIONS_FILE ?? '/folder-permissions/permissions.yaml';
+export const FOLDER_PERMISSIONS_LOG = process.env.FOLDER_PERMISSIONS_LOG ?? '/data/folder-permissions/changes.jsonl';
 export const FOLDER_PERMISSIONS_CRON = process.env.FOLDER_PERMISSIONS_CRON ?? '30 3 * * *';
 
 export type ApplyResult = {
@@ -33,6 +39,7 @@ export type ApplyResult = {
 export class FolderPermissionsService extends BaseService {
   private table: PermissionTable | null = null;
   private access = new Map<string, Map<string, string>>();
+  private snapshot: { loadedAt: number; editable: Map<string, Set<string>> } | null = null;
 
   @OnEvent({ name: 'ConfigInit', workers: [ImmichWorker.Microservices] })
   async onConfigInit() {
@@ -61,6 +68,112 @@ export class FolderPermissionsService extends BaseService {
 
   getAccess() {
     return this.access;
+  }
+
+  async getEditableOwnerIds(userId: string): Promise<Set<string>> {
+    if (!this.snapshot || Date.now() - this.snapshot.loadedAt > 60_000) {
+      const editable = new Map<string, Set<string>>();
+      try {
+        const table = await this.loadTable();
+        const plan = await this.plan(table);
+        for (const [unitPath, members] of plan.access) {
+          const ownerId = plan.unitAccounts.get(unitPath);
+          if (!ownerId) {
+            continue;
+          }
+          for (const [memberId, level] of members) {
+            if (level === AccessLevel.Edit) {
+              editable.set(memberId, (editable.get(memberId) ?? new Set()).add(ownerId));
+            }
+          }
+        }
+      } catch (error) {
+        this.logger.warn(`Folder permissions: no editing rights loaded: ${(error as Error).message}`);
+      }
+      this.snapshot = { loadedAt: Date.now(), editable };
+    }
+    return this.snapshot.editable.get(userId) ?? new Set();
+  }
+
+  async getMine(auth: AuthDto) {
+    const editableOwnerIds = await this.getEditableOwnerIds(auth.user.id);
+    return { editableOwnerIds: editableOwnerIds.values().toArray() };
+  }
+
+  async delegate(request: DelegationRequest, auth: AuthDto): Promise<AuthDto> {
+    if (request.header === undefined) {
+      return auth;
+    }
+
+    const decision = decideDelegation(request, {
+      isSession: !!auth.session && !auth.sharedLink && !auth.apiKey,
+      editableOwnerIds: await this.getEditableOwnerIds(auth.user.id),
+    });
+
+    if (decision.type === 'none') {
+      return auth;
+    }
+
+    if (decision.type === 'reject') {
+      this.logger.warn(`Folder permissions: ${auth.user.email} ${request.method} ${request.path}: ${decision.reason}`);
+      throw new ForbiddenException(decision.reason);
+    }
+
+    const owner = await this.userRepository.get(decision.ownerId, {});
+    if (!owner || owner.isAdmin) {
+      throw new ForbiddenException('You cannot edit this folder');
+    }
+
+    await this.recordChange(auth, decision.ownerId, request, decision.assetIds);
+
+    return {
+      user: {
+        id: owner.id,
+        isAdmin: false,
+        name: owner.name,
+        email: owner.email,
+        quotaUsageInBytes: owner.quotaUsageInBytes,
+        quotaSizeInBytes: owner.quotaSizeInBytes,
+      },
+      session: auth.session ? { ...auth.session, hasElevatedPermission: false } : undefined,
+    };
+  }
+
+  private async recordChange(auth: AuthDto, ownerId: string, request: DelegationRequest, assetIds: string[]) {
+    const before = [];
+    for (const assetId of assetIds.slice(0, 1000)) {
+      const asset = await this.assetRepository.getById(assetId, { exifInfo: true });
+      if (asset && asset.ownerId === ownerId) {
+        before.push({
+          id: asset.id,
+          dateTimeOriginal: asset.exifInfo?.dateTimeOriginal ?? null,
+          timeZone: asset.exifInfo?.timeZone ?? null,
+          latitude: asset.exifInfo?.latitude ?? null,
+          longitude: asset.exifInfo?.longitude ?? null,
+          description: asset.exifInfo?.description ?? null,
+          rating: asset.exifInfo?.rating ?? null,
+        });
+      }
+    }
+
+    const entry = {
+      at: new Date().toISOString(),
+      userId: auth.user.id,
+      email: auth.user.email,
+      ownerId,
+      method: request.method,
+      path: request.path,
+      body: request.body,
+      before,
+    };
+
+    try {
+      await mkdir(dirname(FOLDER_PERMISSIONS_LOG), { recursive: true });
+      await appendFile(FOLDER_PERMISSIONS_LOG, `${JSON.stringify(entry)}\n`);
+    } catch (error) {
+      this.logger.error(`Folder permissions: could not write the change log: ${(error as Error).message}`);
+      throw new ForbiddenException('Changes cannot be recorded right now, so editing is paused');
+    }
   }
 
   async loadTable(): Promise<PermissionTable> {

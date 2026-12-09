@@ -1,4 +1,5 @@
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
 import { asMutation } from '#lib/queries/client.ts';
 import { QueryKeys } from '#lib/queries/query-keys.ts';
 import {
@@ -53,11 +54,30 @@ export const checkBulkUploadMutation = () => asMutation(checkBulkUpload, { meta:
 export const runAssetJobsMutation = () =>
   asMutation(runAssetJobs, { meta: { error: { toast: 'errors.unable_to_submit_job' } } });
 
+const updateAssetAsEditor = (params: Parameters<typeof updateAsset>[0]) => {
+  const [ownerId] = folderPermissionsManager.groupByOwner([params.id]).keys();
+  return updateAsset(params, folderPermissionsManager.getRequestOptions(ownerId));
+};
+
+const updateAssetsAsEditor = async ({ assetBulkUpdateDto }: Parameters<typeof updateAssets>[0]) => {
+  const groups = folderPermissionsManager.groupByOwner(assetBulkUpdateDto.ids ?? []);
+  if (groups.size === 0) {
+    groups.set(undefined, []);
+  }
+
+  for (const [ownerId, ids] of groups) {
+    await updateAssets(
+      { assetBulkUpdateDto: { ...assetBulkUpdateDto, ids } },
+      folderPermissionsManager.getRequestOptions(ownerId),
+    );
+  }
+};
+
 export const updateAssetMutation = (meta?: MutationMeta) =>
-  asMutation(updateAsset, { onSuccess: (asset) => eventManager.emit('AssetUpdate', asset), meta });
+  asMutation(updateAssetAsEditor, { onSuccess: (asset) => eventManager.emit('AssetUpdate', asset), meta });
 
 export const updateAssetsMutation = (meta?: MutationMeta) =>
-  asMutation(updateAssets, {
+  asMutation(updateAssetsAsEditor, {
     onSuccess: (_, [{ assetBulkUpdateDto }]) => eventManager.emit('AssetsUpdate', assetBulkUpdateDto),
     meta,
   });
