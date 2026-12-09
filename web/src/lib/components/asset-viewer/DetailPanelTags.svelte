@@ -57,4 +57,17 @@
       <HeaderActionButton action={Tag} />
     </section>
   </section>
+{:else if tags.length > 0 && !authManager.isSharedLink}
+  <section class="mt-4 px-4">
+    <div class="flex h-10 w-full items-center justify-between text-sm">
+      <Text color="muted">{$t('tags')}</Text>
+    </div>
+    <section class="flex flex-wrap gap-1 pt-2" data-testid="detail-panel-tags-read-only">
+      {#each tags as tag (tag.id)}
+        <Badge size="small" shape="round">
+          <span class="px-2 font-light">{tag.value}</span>
+        </Badge>
+      {/each}
+    </section>
+  </section>
 {/if}
