@@ -46,11 +46,14 @@ jobs:
             tag="$INPUT_TAG"
           else
             base="$(cat .fork/BASE)"
+            major="${base%%.*}"
             if [[ "$base" == *-rc* ]]; then
-              tag="$(gh api 'repos/immich-app/immich/releases?per_page=10' --jq '[.[] | select(.draft == false)][0].tag_name')"
+              filter='.draft == false'
             else
-              tag="$(gh api repos/immich-app/immich/releases/latest --jq .tag_name)"
+              filter='.draft == false and .prerelease == false'
             fi
+            tag="$(gh api 'repos/immich-app/immich/releases?per_page=30' \
+              --jq "[.[] | select($filter) | select(.tag_name | startswith(\"$major.\"))] | sort_by(.published_at) | last | .tag_name")"
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Target upstream release: $tag (current base: $(cat .fork/BASE))"
@@ -83,7 +86,7 @@ jobs:
   test:
     name: Server unit tests
     needs: [sync]
-    if: ${{ always() && (github.event_name == 'push' || needs.sync.outputs.changed == 'true') }}
+    if: ${{ always() && needs.sync.result != 'failure' && (github.event_name != 'schedule' || needs.sync.outputs.changed == 'true') }}
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/immich-app/base-server-dev:202612070947@sha256:1b2038a667a298c943d8d9b9966029a73319a3b6b08b808edf5573b0b5e04a34
