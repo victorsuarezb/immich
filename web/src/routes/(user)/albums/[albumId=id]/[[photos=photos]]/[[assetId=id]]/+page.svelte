@@ -421,6 +421,10 @@
             <ActionMenuItem action={Actions.Archive} />
             <ActionMenuItem action={Actions.Unarchive} />
             <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
+          {:else if assetMultiSelectManager.isAllEditable}
+            <ActionMenuItem action={Actions.ChangeDate} />
+            <ActionMenuItem action={Actions.ChangeDescription} />
+            <ActionMenuItem action={Actions.ChangeLocation} />
           {/if}
           {#if assetMultiSelectManager.assets.length === 1}
             <MenuOption

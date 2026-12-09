@@ -1,5 +1,6 @@
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
 import { AssetVisibility } from '@immich/sdk';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -30,6 +31,8 @@ export class AssetMultiSelectManager {
   isAllUserOwned = $derived(
     authManager.authenticated && this.assets.every((asset) => asset.ownerId === authManager.user.id),
   );
+
+  isAllEditable = $derived(this.assets.every((asset) => folderPermissionsManager.canEdit(asset.ownerId)));
 
   #unsubscribe?: () => void;
 
