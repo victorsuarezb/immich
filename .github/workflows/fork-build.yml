@@ -1,0 +1,145 @@
+name: Fork build
+
+on:
+  push:
+    branches: [folder-permissions]
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: 'Upstream tag to rebase onto (empty = latest release)'
+        required: false
+        type: string
+  schedule:
+    - cron: '17 4 * * *'
+
+concurrency:
+  group: fork-build
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  BRANCH: folder-permissions
+  IMAGE: ghcr.io/${{ github.repository_owner }}/immich-server
+
+jobs:
+  sync:
+    name: Rebase onto new Immich release
+    if: ${{ github.event_name != 'push' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.rebase.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 200
+      - name: Find target release
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          else
+            base="$(cat .fork/BASE)"
+            if [[ "$base" == *-rc* ]]; then
+              tag="$(gh api 'repos/immich-app/immich/releases?per_page=10' --jq '[.[] | select(.draft == false)][0].tag_name')"
+            else
+              tag="$(gh api repos/immich-app/immich/releases/latest --jq .tag_name)"
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Target upstream release: $tag (current base: $(cat .fork/BASE))"
+      - name: Rebase
+        id: rebase
+        env:
+          TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          base="$(cat .fork/BASE)"
+          if [ "$base" = "$TAG" ]; then
+            echo "Already on $TAG"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "fork-build"
+          git config user.email "fork-build@users.noreply.github.com"
+          git remote add upstream https://github.com/immich-app/immich.git
+          git fetch --depth 200 upstream "refs/tags/$base:refs/tags/$base" "refs/tags/$TAG:refs/tags/$TAG"
+          if ! git rebase --onto "$TAG" "$base" "$BRANCH"; then
+            git status
+            git diff --name-only --diff-filter=U
+            echo "::error::The patch does not apply cleanly on $TAG. Manual update needed."
+            exit 1
+          fi
+          echo "$TAG" > .fork/BASE
+          git commit -am "chore(fork): rebase onto $TAG"
+          git push --force-with-lease origin "$BRANCH"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Server unit tests
+    needs: [sync]
+    if: ${{ always() && (github.event_name == 'push' || needs.sync.outputs.changed == 'true') }}
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/immich-app/base-server-dev:202612070947@sha256:1b2038a667a298c943d8d9b9966029a73319a3b6b08b808edf5573b0b5e04a34
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          persist-credentials: false
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@e92a4508ccceb1df90266909c3d6a11346af1ca3 # use-mise-action-v3.2.5
+        with:
+          github_token: ${{ github.token }}
+      - name: Run ci-unit
+        run: mise run //server:ci-unit
+
+  build:
+    name: Build server image (amd64)
+    needs: [test]
+    if: ${{ always() && needs.test.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          persist-credentials: false
+      - name: Read versions
+        id: version
+        run: |
+          echo "base=$(cat .fork/BASE)" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            DEVICE=cpu
+            BUILD_ID=${{ github.run_id }}
+            BUILD_IMAGE=${{ steps.version.outputs.base }}-fp
+            BUILD_SOURCE_REF=${{ env.BRANCH }}
+            BUILD_SOURCE_COMMIT=${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.version.outputs.base }}-fp
+            ${{ env.IMAGE }}:${{ steps.version.outputs.base }}-fp-${{ steps.version.outputs.sha }}
+            ${{ env.IMAGE }}:fp-latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
