@@ -48,6 +48,7 @@ export type ApplierPlan = {
   actions: ApplierAction[];
   warnings: string[];
   access: Map<string, Map<string, AccessLevel>>;
+  unitAccounts: Map<string, string>;
 };
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
@@ -58,6 +59,7 @@ export const planApply = (table: PermissionTable, state: ApplierState): ApplierP
   const actions: ApplierAction[] = [];
   const warnings: string[] = [];
   const access = new Map<string, Map<string, AccessLevel>>();
+  const unitAccounts = new Map<string, string>();
 
   const users = state.users.map((user) => ({ ...user }));
   const usersByEmail = new Map(users.map((user) => [user.email.toLowerCase(), user]));
@@ -65,7 +67,7 @@ export const planApply = (table: PermissionTable, state: ApplierState): ApplierP
   const clusterGroupId = admins[0]?.clusterGroupId;
   if (!clusterGroupId) {
     warnings.push('No administrator account found: nothing was applied');
-    return { actions: [], warnings, access };
+    return { actions: [], warnings, access, unitAccounts };
   }
 
   const wantedPartners = new Set<string>();
@@ -78,6 +80,7 @@ export const planApply = (table: PermissionTable, state: ApplierState): ApplierP
     const email = getUnitEmail(unit);
     const account = usersByEmail.get(email);
     if (account) {
+      unitAccounts.set(unit.path, account.id);
       if (account.clusterGroupId !== clusterGroupId) {
         actions.push({ type: 'join-cluster-group', userId: account.id, clusterGroupId });
       }
@@ -132,13 +135,13 @@ export const planApply = (table: PermissionTable, state: ApplierState): ApplierP
   }
 
   const wantedUnitEmails = new Set(table.units.map((unit) => getUnitEmail(unit)));
-  const unitAccounts = users.filter((user) => isUnitEmail(user.email));
-  for (const account of unitAccounts) {
+  const existingUnitAccounts = users.filter((user) => isUnitEmail(user.email));
+  for (const account of existingUnitAccounts) {
     if (!wantedUnitEmails.has(account.email.toLowerCase())) {
       warnings.push(`${account.email} belongs to a folder that is no longer in the table: it is no longer shared`);
     }
   }
-  const unitAccountIds = new Set(unitAccounts.map((user) => user.id));
+  const unitAccountIds = new Set(existingUnitAccounts.map((user) => user.id));
   for (const partner of state.partners) {
     if (
       unitAccountIds.has(partner.sharedById) &&
@@ -152,5 +155,5 @@ export const planApply = (table: PermissionTable, state: ApplierState): ApplierP
     warnings.push(`${email} has no Immich account yet: create it first`);
   }
 
-  return { actions, warnings, access };
+  return { actions, warnings, access, unitAccounts };
 };
