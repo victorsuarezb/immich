@@ -1,0 +1,278 @@
+import { Injectable } from '@nestjs/common';
+import { OnEvent } from 'src/decorators.js';
+import { PersonUserRole } from 'src/dtos/person.dto.js';
+import { ImmichWorker, JobName } from 'src/enum.js';
+import { ApplierAction, ApplierPlan, planApply } from 'src/folder-permissions/applier-plan.js';
+import {
+  PermissionTable,
+  PermissionTableError,
+  parsePermissionTable,
+} from 'src/folder-permissions/permission-table.js';
+import { Resource } from 'src/resource-paths.js';
+import { BaseService } from 'src/services/base.service.js';
+import { handlePromiseError } from 'src/utils/misc.js';
+
+export const FOLDER_PERMISSIONS_FILE = process.env.FOLDER_PERMISSIONS_FILE ?? '/folder-permissions/permissions.yaml';
+export const FOLDER_PERMISSIONS_CRON = process.env.FOLDER_PERMISSIONS_CRON ?? '30 3 * * *';
+
+export type ApplyResult = {
+  applied: boolean;
+  actions: ApplierAction[];
+  warnings: string[];
+  errors: string[];
+};
+
+@Injectable()
+export class FolderPermissionsService extends BaseService {
+  private table: PermissionTable | null = null;
+  private access = new Map<string, Map<string, string>>();
+
+  @OnEvent({ name: 'ConfigInit', workers: [ImmichWorker.Microservices] })
+  async onConfigInit() {
+    if (!(await this.storageRepository.checkFileExists(FOLDER_PERMISSIONS_FILE))) {
+      this.logger.log(`No permission table at ${FOLDER_PERMISSIONS_FILE}: folder permissions are off`);
+      return;
+    }
+
+    this.cronRepository.create({
+      name: 'folderPermissionsApply',
+      expression: FOLDER_PERMISSIONS_CRON,
+      onTick: () =>
+        handlePromiseError(
+          this.apply().then(() => {}),
+          this.logger,
+        ),
+      start: true,
+    });
+
+    await this.apply();
+  }
+
+  getTable() {
+    return this.table;
+  }
+
+  getAccess() {
+    return this.access;
+  }
+
+  async loadTable(): Promise<PermissionTable> {
+    const buffer = await this.storageRepository.readFile(FOLDER_PERMISSIONS_FILE);
+    const text = buffer.toString('utf8');
+    return parsePermissionTable(text);
+  }
+
+  async apply(): Promise<ApplyResult> {
+    let table: PermissionTable;
+    try {
+      table = await this.loadTable();
+    } catch (error) {
+      const errors = error instanceof PermissionTableError ? error.problems : [(error as Error).message];
+      for (const problem of errors) {
+        this.logger.error(`Permission table: ${problem}`);
+      }
+      return { applied: false, actions: [], warnings: [], errors };
+    }
+
+    const plan = await this.plan(table);
+    for (const warning of plan.warnings) {
+      this.logger.warn(`Permission table: ${warning}`);
+    }
+
+    const errors: string[] = [];
+    const createdAccounts = new Map<string, string>();
+    for (const action of plan.actions) {
+      try {
+        await this.execute(action, createdAccounts);
+        this.logger.log(`Folder permissions: ${describeAction(action)}`);
+      } catch (error) {
+        const message = `${describeAction(action)} failed: ${(error as Error).message}`;
+        this.logger.error(`Folder permissions: ${message}`);
+        errors.push(message);
+      }
+    }
+
+    await this.sharePeople(table);
+
+    this.table = table;
+    const finalPlan = await this.plan(table);
+    this.access = finalPlan.access;
+    return { applied: errors.length === 0, actions: plan.actions, warnings: plan.warnings, errors };
+  }
+
+  private async plan(table: PermissionTable): Promise<ApplierPlan> {
+    const users = await this.userRepository.getList();
+    const libraries = await this.libraryRepository.getAll();
+    const partners = new Map<string, { sharedById: string; sharedWithId: string; inTimeline: boolean }>();
+    for (const user of users) {
+      for (const partner of await this.partnerRepository.getAll(user.id)) {
+        partners.set(`${partner.sharedById}/${partner.sharedWithId}`, {
+          sharedById: partner.sharedById,
+          sharedWithId: partner.sharedWithId,
+          inTimeline: partner.inTimeline,
+        });
+      }
+    }
+
+    return planApply(table, {
+      users: users.map((user) => ({
+        id: user.id,
+        email: user.email,
+        isAdmin: user.isAdmin,
+        clusterGroupId: user.clusterGroupId,
+      })),
+      libraries: libraries.map((library) => ({
+        id: library.id,
+        ownerId: library.ownerId,
+        importPaths: library.importPaths,
+        exclusionPatterns: library.exclusionPatterns,
+      })),
+      partners: partners.values().toArray(),
+    });
+  }
+
+  private async resolveUnitAccount(email: string, created: Map<string, string>) {
+    const known = created.get(email);
+    if (known) {
+      return known;
+    }
+    const user = await this.userRepository.getByEmail(email);
+    if (!user) {
+      throw new Error(`unit account ${email} does not exist`);
+    }
+    return user.id;
+  }
+
+  private async joinClusterGroup(userId: string, clusterGroupId: string) {
+    await this.personRepository.reassignCluster({ userId, newClusterId: clusterGroupId });
+    await this.userRepository.update(userId, { clusterGroupId });
+  }
+
+  private async execute(action: ApplierAction, created: Map<string, string>) {
+    switch (action.type) {
+      case 'create-unit-account': {
+        const admin = await this.userRepository.getAdmin();
+        if (!admin) {
+          throw new Error('no administrator');
+        }
+        const user = await this.createUser({ email: action.email, name: action.name, isAdmin: false });
+        await this.joinClusterGroup(user.id, admin.clusterGroupId);
+        created.set(action.email, user.id);
+        return;
+      }
+
+      case 'join-cluster-group': {
+        await this.joinClusterGroup(action.userId, action.clusterGroupId);
+        return;
+      }
+
+      case 'create-library': {
+        const ownerId = await this.resolveUnitAccount(action.ownerEmail, created);
+        const library = await this.libraryRepository.create({
+          ownerId,
+          name: action.unitPath,
+          importPaths: action.importPaths,
+          exclusionPatterns: action.exclusionPatterns,
+        });
+        await this.eventRepository.emit('LibraryCreate');
+        await this.jobRepository.queue({ name: JobName.LibrarySyncFilesQueueAll, data: { id: library.id } });
+        this.resourceRepository.send({
+          userIds: await this.userRepository.getAdminIds(),
+          changed: [Resource.libraries()],
+        });
+        return;
+      }
+
+      case 'update-library': {
+        await this.libraryRepository.update(action.libraryId, {
+          importPaths: action.importPaths,
+          exclusionPatterns: action.exclusionPatterns,
+        });
+        await this.eventRepository.emit('LibraryUpdate');
+        await this.jobRepository.queue({ name: JobName.LibrarySyncFilesQueueAll, data: { id: action.libraryId } });
+        this.resourceRepository.send({
+          userIds: await this.userRepository.getAdminIds(),
+          changed: [Resource.libraries()],
+        });
+        return;
+      }
+
+      case 'create-partner': {
+        const sharedById = await this.resolveUnitAccount(action.unitEmail, created);
+        await this.partnerRepository.create({ sharedById, sharedWithId: action.sharedWithId, inTimeline: true });
+        this.resourceRepository.send({
+          userIds: [sharedById, action.sharedWithId],
+          changed: [Resource.partners(), Resource.mapMarkers()],
+        });
+        return;
+      }
+
+      case 'show-in-timeline': {
+        await this.partnerRepository.update(
+          { sharedById: action.sharedById, sharedWithId: action.sharedWithId },
+          { inTimeline: true },
+        );
+        this.resourceRepository.send({ userIds: [action.sharedWithId], changed: [Resource.partners()] });
+        return;
+      }
+
+      case 'remove-partner': {
+        await this.partnerRepository.remove({ sharedById: action.sharedById, sharedWithId: action.sharedWithId });
+        this.resourceRepository.send({
+          userIds: [action.sharedById, action.sharedWithId],
+          changed: [Resource.partners(), Resource.mapMarkers()],
+        });
+        return;
+      }
+    }
+  }
+
+  private async sharePeople(table: PermissionTable) {
+    const plan = await this.plan(table);
+    for (const unit of table.units) {
+      const ownerId = plan.unitAccounts.get(unit.path);
+      const memberIds = plan.access.get(unit.path)?.keys().toArray() ?? [];
+      if (!ownerId || memberIds.length === 0) {
+        continue;
+      }
+      try {
+        const shares = await this.personUserRepository.createAllForOwner({
+          ownerId,
+          sharedWithIds: memberIds,
+          role: PersonUserRole.Read,
+        });
+        if (shares.length > 0) {
+          this.resourceRepository.send({ userIds: memberIds, changed: [Resource.people()] });
+        }
+      } catch (error) {
+        this.logger.error(`Folder permissions: sharing people of ${unit.path} failed: ${(error as Error).message}`);
+      }
+    }
+  }
+}
+
+export const describeAction = (action: ApplierAction): string => {
+  switch (action.type) {
+    case 'create-unit-account': {
+      return `create account for ${action.unitPath}`;
+    }
+    case 'join-cluster-group': {
+      return `move user ${action.userId} to cluster group ${action.clusterGroupId}`;
+    }
+    case 'create-library': {
+      return `create library for ${action.unitPath}`;
+    }
+    case 'update-library': {
+      return `update library ${action.libraryId}`;
+    }
+    case 'create-partner': {
+      return `share ${action.unitEmail} with user ${action.sharedWithId}`;
+    }
+    case 'show-in-timeline': {
+      return `show ${action.sharedById} in the timeline of ${action.sharedWithId}`;
+    }
+    case 'remove-partner': {
+      return `stop sharing ${action.sharedById} with ${action.sharedWithId}`;
+    }
+  }
+};
