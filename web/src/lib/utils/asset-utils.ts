@@ -1,6 +1,7 @@
 import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { downloadManager } from '#lib/managers/download-manager.svelte.ts';
+import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
 import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
 import { executeMutation } from '#lib/queries/client.ts';
@@ -182,9 +183,9 @@ export function isWebCompatibleImage(asset: AssetResponseDto): boolean {
 }
 
 export const getOwnedAssetsWithWarning = (assets: TimelineAsset[], user: UserResponseDto | null): string[] => {
-  const ids = [...assets].filter((a) => user && a.ownerId === user.id).map((a) => a.id);
+  const ids = user ? folderPermissionsManager.getEditableIds(assets) : [];
 
-  const numberOfIssues = [...assets].filter((a) => user && a.ownerId !== user.id).length;
+  const numberOfIssues = user ? assets.length - ids.length : 0;
   if (numberOfIssues > 0) {
     const $t = get(t);
     toastManager.warning($t('errors.cant_change_metadata_assets_count', { values: { count: numberOfIssues } }));

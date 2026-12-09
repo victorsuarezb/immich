@@ -119,9 +119,9 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
     title: $t('change_date'),
     icon: mdiCalendarEditOutline,
     onAction: async () => {
-      const initialDate =
-        ownedAssets.length === 1 ? fromTimelinePlainDateTime(ownedAssets[0].localDateTime) : DateTime.now();
-      if (await modalManager.show(AssetSelectionChangeDateModal, { initialDate, assets: ownedAssets })) {
+      const assets = assetMultiSelectManager.assets;
+      const initialDate = assets.length === 1 ? fromTimelinePlainDateTime(assets[0].localDateTime) : DateTime.now();
+      if (await modalManager.show(AssetSelectionChangeDateModal, { initialDate, assets })) {
         assetMultiSelectManager.clear();
       }
     },

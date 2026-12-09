@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
   import AssetChangeDateModal from '#lib/modals/AssetChangeDateModal.svelte';
   import { locale } from '#lib/stores/preferences.store.ts';
   import { fromISODateTime, fromISODateTimeUTC, toTimelineAsset } from '#lib/utils/timeline-util.ts';
@@ -20,7 +20,7 @@
       ? fromISODateTime(asset.exifInfo.dateTimeOriginal, timeZone)
       : fromISODateTimeUTC(asset.localDateTime),
   );
-  const isOwner = $derived(authManager.authenticated && asset.ownerId === authManager.user.id);
+  const isOwner = $derived(folderPermissionsManager.canEdit(asset.ownerId));
 
   const handleChangeDate = async () => {
     if (!isOwner) {
