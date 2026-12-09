@@ -1,7 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { OnEvent } from 'src/decorators.js';
 import { PersonUserRole } from 'src/dtos/person.dto.js';
-import { ImmichWorker, JobName } from 'src/enum.js';
+import { AlbumUserRole, ImmichWorker, JobName } from 'src/enum.js';
+import {
+  AlbumAction,
+  ExistingAlbum,
+  FolderAssets,
+  getAlbumName,
+  planAlbums,
+} from 'src/folder-permissions/album-plan.js';
 import { ApplierAction, ApplierPlan, planApply } from 'src/folder-permissions/applier-plan.js';
 import {
   PermissionTable,
@@ -93,6 +100,7 @@ export class FolderPermissionsService extends BaseService {
     }
 
     await this.sharePeople(table);
+    errors.push(...(await this.syncAlbums(table)));
 
     this.table = table;
     const finalPlan = await this.plan(table);
@@ -222,6 +230,92 @@ export class FolderPermissionsService extends BaseService {
           userIds: [action.sharedById, action.sharedWithId],
           changed: [Resource.partners(), Resource.mapMarkers()],
         });
+        return;
+      }
+    }
+  }
+
+  private async syncAlbums(table: PermissionTable): Promise<string[]> {
+    const errors: string[] = [];
+    const plan = await this.plan(table);
+    for (const unit of table.units) {
+      const ownerId = plan.unitAccounts.get(unit.path);
+      if (!ownerId) {
+        continue;
+      }
+
+      try {
+        const viewerIds = plan.access.get(unit.path)?.keys().toArray() ?? [];
+        const folders: FolderAssets[] = [];
+        for (const directory of await this.viewRepository.getUniqueOriginalPaths(ownerId)) {
+          const assets = await this.viewRepository.getAssetsByOriginalPath(ownerId, directory);
+          folders.push({ directory, assetIds: assets.map((asset) => asset.id) });
+        }
+
+        const assetIdsByName = new Map(
+          folders.map((folder) => [getAlbumName(table.root, folder.directory), folder.assetIds]),
+        );
+        const albums: ExistingAlbum[] = [];
+        for (const album of await this.albumRepository.getAll(ownerId, { isOwned: true })) {
+          albums.push({
+            id: album.id,
+            name: album.albumName,
+            assetIds: await this.albumRepository.getAssetIds(album.id, assetIdsByName.get(album.albumName) ?? []),
+            viewerIds: new Set(
+              (album.albumUsers ?? []).filter(({ role }) => role !== AlbumUserRole.Owner).map(({ user }) => user.id),
+            ),
+          });
+        }
+
+        for (const action of planAlbums(table.root, folders, albums, viewerIds)) {
+          await this.executeAlbumAction(ownerId, action);
+        }
+      } catch (error) {
+        const message = `albums of ${unit.path} failed: ${(error as Error).message}`;
+        this.logger.error(`Folder permissions: ${message}`);
+        errors.push(message);
+      }
+    }
+    return errors;
+  }
+
+  private async executeAlbumAction(ownerId: string, action: AlbumAction) {
+    switch (action.type) {
+      case 'create-album': {
+        const album = await this.albumRepository.create(
+          { albumName: action.name },
+          action.assetIds,
+          [
+            { userId: ownerId, role: AlbumUserRole.Owner },
+            ...action.viewerIds.map((userId) => ({ userId, role: AlbumUserRole.Viewer })),
+          ],
+          ownerId,
+        );
+        this.resourceRepository.send({ userIds: [ownerId, ...action.viewerIds], changed: [Resource.albums()] });
+        this.logger.log(`Folder permissions: create album ${action.name} (${album.id})`);
+        return;
+      }
+
+      case 'add-album-assets': {
+        await this.albumRepository.addAssetIds(action.albumId, action.assetIds);
+        const userIds = await this.albumRepository.getUserIds(action.albumId);
+        this.resourceRepository.send({ userIds, changed: [Resource.album({ id: action.albumId })] });
+        return;
+      }
+
+      case 'add-album-viewer': {
+        await this.albumUserRepository.create({
+          albumId: action.albumId,
+          userId: action.userId,
+          role: AlbumUserRole.Viewer,
+        });
+        this.resourceRepository.send({ userIds: [action.userId, ownerId], changed: [Resource.albums()] });
+        return;
+      }
+
+      case 'remove-album-viewer': {
+        await this.albumUserRepository.delete({ albumId: action.albumId, userId: action.userId });
+        this.resourceRepository.send({ userIds: [action.userId, ownerId], changed: [Resource.albums()] });
         return;
       }
     }

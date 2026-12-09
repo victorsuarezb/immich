@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { JobName } from 'src/enum.js';
+import { AlbumUserRole, JobName } from 'src/enum.js';
 import { getUnitEmail } from 'src/folder-permissions/applier-plan.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
@@ -91,5 +91,55 @@ describe(FolderPermissionsService.name, () => {
     expect(result.applied).toBe(false);
     expect(result.errors).toContain('create account for Familia failed: no administrator');
     expect(mocks.user.update).toHaveBeenCalledWith('padre', { clusterGroupId: 'cg-admin' });
+  });
+  it('creates a shared album per folder of an existing unit', async () => {
+    const unit = { id: 'unit', email: unitEmail, isAdmin: false, clusterGroupId: 'cg-admin' };
+    mocks.storage.readFile.mockResolvedValue(Buffer.from(table));
+    mocks.user.getList.mockResolvedValue([admin, { ...padre, clusterGroupId: 'cg-admin' }, unit] as any);
+    mocks.library.getAll.mockResolvedValue([
+      {
+        id: 'library',
+        ownerId: 'unit',
+        importPaths: ['/mnt/nas/Familia'],
+        exclusionPatterns: [
+          '**/@eaDir/**',
+          '**/._*',
+          '**/#recycle/**',
+          '**/#snapshot/**',
+          '**/.stversions/**',
+          '**/.stfolder/**',
+        ],
+      },
+    ] as any);
+    mocks.partner.getAll.mockImplementation((userId: string) =>
+      Promise.resolve(
+        userId === 'unit'
+          ? ([
+              { sharedById: 'unit', sharedWithId: 'padre', inTimeline: true },
+              { sharedById: 'unit', sharedWithId: 'admin', inTimeline: true },
+            ] as any)
+          : [],
+      ),
+    );
+    mocks.personUser.createAllForOwner.mockResolvedValue([]);
+    mocks.view.getUniqueOriginalPaths.mockResolvedValue(['/mnt/nas/Familia/Navidad 1980']);
+    mocks.view.getAssetsByOriginalPath.mockResolvedValue([{ id: 'a1' }, { id: 'a2' }] as any);
+    mocks.album.getAll.mockResolvedValue([]);
+    mocks.album.create.mockResolvedValue({ id: 'album' } as any);
+
+    const result = await sut.apply();
+
+    expect(result.errors).toEqual([]);
+    expect(result.actions).toEqual([]);
+    expect(mocks.album.create).toHaveBeenCalledWith(
+      { albumName: 'Familia/Navidad 1980' },
+      ['a1', 'a2'],
+      [
+        { userId: 'unit', role: AlbumUserRole.Owner },
+        { userId: 'admin', role: AlbumUserRole.Viewer },
+        { userId: 'padre', role: AlbumUserRole.Viewer },
+      ],
+      'unit',
+    );
   });
 });
