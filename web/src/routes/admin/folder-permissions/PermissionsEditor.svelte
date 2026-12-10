@@ -1,0 +1,294 @@
+<script lang="ts">
+  import {
+    findUnit,
+    getPanel,
+    isSameOrBelow,
+    parentOf,
+    saveTable,
+    type AccessLevel,
+    type ApplyResult,
+    type Panel,
+    type PermissionTable,
+  } from '#lib/folder-permissions/api.ts';
+  import type { FolderPermissionsText } from '#lib/folder-permissions/text.ts';
+  import { Button, Heading, LoadingSpinner, Text, toastManager } from '@immich/ui';
+
+  let { text }: { text: FolderPermissionsText } = $props();
+
+  let panel = $state<Panel | null>(null);
+  let table = $state<PermissionTable | null>(null);
+  let loadError = $state<string | null>(null);
+  let saving = $state(false);
+  let problems = $state<string[]>([]);
+  let result = $state<ApplyResult | null>(null);
+  let newGroup = $state('');
+
+  const load = async () => {
+    try {
+      const data = await getPanel();
+      table = structuredClone(data.table);
+      panel = data;
+      loadError = null;
+    } catch (error) {
+      loadError = (error as Error).message;
+    }
+  };
+
+  void load();
+
+  const people = $derived(panel?.users.filter((user) => !user.isAdmin) ?? []);
+  const groupNames = $derived(table ? Object.keys(table.groups).sort((a, b) => a.localeCompare(b)) : []);
+  const folders = $derived.by(() => {
+    if (!panel || !table) {
+      return [];
+    }
+    const extra = table.units.map(({ path }) => path).filter((path) => !panel?.folders.includes(path));
+    return [...panel.folders, ...extra].sort((a, b) => a.localeCompare(b));
+  });
+
+  const isPrivate = (path: string) => table?.privatePaths.some((value) => isSameOrBelow(path, value)) ?? false;
+  const insidePrivate = (path: string) =>
+    table?.privatePaths.some((value) => path.toLowerCase() !== value.toLowerCase() && isSameOrBelow(path, value)) ??
+    false;
+  const getOwnUnit = (path: string) => table?.units.find((unit) => unit.path.toLowerCase() === path.toLowerCase());
+  const depth = (path: string) => path.split('/').length - 1;
+  const leaf = (path: string) => path.split('/').at(-1);
+
+  const toggleMember = (group: string, email: string) => {
+    if (!table) {
+      return;
+    }
+    const members = table.groups[group];
+    table.groups[group] = members.includes(email) ? members.filter((value) => value !== email) : [...members, email];
+  };
+
+  const addGroup = () => {
+    const name = newGroup.trim();
+    if (!table || !name || Object.hasOwn(table.groups, name)) {
+      return;
+    }
+    table.groups[name] = [];
+    newGroup = '';
+  };
+
+  const deleteGroup = (group: string) => {
+    if (!table) {
+      return;
+    }
+    delete table.groups[group];
+    for (const unit of table.units) {
+      delete unit.groups[group];
+    }
+  };
+
+  const toggleOwn = (path: string) => {
+    if (!table) {
+      return;
+    }
+    if (getOwnUnit(path)) {
+      table.units = table.units.filter((unit) => unit.path.toLowerCase() !== path.toLowerCase());
+      return;
+    }
+    const inherited = findUnit(table, parentOf(path));
+    table.units.push({
+      path,
+      groups: { ...inherited?.groups },
+      people: { ...inherited?.people },
+    });
+  };
+
+  const togglePrivate = (path: string) => {
+    if (!table) {
+      return;
+    }
+    if (table.privatePaths.some((value) => value.toLowerCase() === path.toLowerCase())) {
+      table.privatePaths = table.privatePaths.filter((value) => value.toLowerCase() !== path.toLowerCase());
+      return;
+    }
+    table.privatePaths.push(path);
+    table.units = table.units.filter((unit) => !isSameOrBelow(unit.path, path));
+  };
+
+  const setLevel = (path: string, kind: 'groups' | 'people', key: string, level: AccessLevel) => {
+    const unit = getOwnUnit(path);
+    if (!unit) {
+      return;
+    }
+    if (level === 'none') {
+      delete unit[kind][key];
+    } else {
+      unit[kind][key] = level;
+    }
+  };
+
+  const handleSave = async () => {
+    if (!table) {
+      return;
+    }
+    saving = true;
+    problems = [];
+    result = null;
+    try {
+      result = await saveTable(table);
+      if (result.errors.length > 0) {
+        problems = result.errors;
+      } else {
+        toastManager.success(text.saved);
+      }
+      await load();
+    } catch (error) {
+      problems = (error as Error).message.split('\n');
+    } finally {
+      saving = false;
+    }
+  };
+</script>
+
+{#snippet levelSelect(path: string, kind: 'groups' | 'people', key: string, value: AccessLevel | undefined)}
+  <select
+    class="rounded-lg border border-gray-300 bg-transparent px-2 py-1 text-sm dark:border-gray-600"
+    value={value ?? 'none'}
+    onchange={(event) => setLevel(path, kind, key, event.currentTarget.value as AccessLevel)}
+  >
+    <option value="none">{text.none}</option>
+    <option value="view">{text.view}</option>
+    <option value="edit">{text.edit}</option>
+  </select>
+{/snippet}
+
+{#if loadError}
+  <Text color="danger">{text.load_error}: {loadError}</Text>
+{:else if !panel || !table}
+  <LoadingSpinner />
+{:else}
+  <section class="mb-10">
+    <Heading size="small" class="mb-1">{text.groups}</Heading>
+    <Text size="small" color="muted" class="mb-4">{text.groups_help}</Text>
+
+    <div class="flex flex-col gap-4">
+      {#each groupNames as group (group)}
+        <div class="rounded-xl border border-gray-200 p-4 dark:border-gray-700">
+          <div class="mb-2 flex items-center justify-between">
+            <Text fontWeight="bold">{group}</Text>
+            <Button size="small" variant="ghost" color="danger" onclick={() => deleteGroup(group)}>
+              {text.delete_group}
+            </Button>
+          </div>
+          <div class="flex flex-wrap gap-x-6 gap-y-2">
+            {#each people as user (user.id)}
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={table.groups[group].includes(user.email.toLowerCase())}
+                  onchange={() => toggleMember(group, user.email.toLowerCase())}
+                />
+                {user.name || user.email}
+              </label>
+            {/each}
+          </div>
+        </div>
+      {/each}
+
+      <div class="flex items-center gap-2">
+        <input
+          class="rounded-lg border border-gray-300 bg-transparent px-3 py-2 text-sm dark:border-gray-600"
+          placeholder={text.new_group}
+          bind:value={newGroup}
+          onkeydown={(event) => event.key === 'Enter' && addGroup()}
+        />
+        <Button size="small" variant="outline" onclick={addGroup} disabled={!newGroup.trim()}>{text.add_group}</Button>
+      </div>
+    </div>
+  </section>
+
+  <section class="mb-10">
+    <Heading size="small" class="mb-1">{text.folders}</Heading>
+    <Text size="small" color="muted" class="mb-4">{text.folders_help}</Text>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm" data-testid="folder-permissions-table">
+        <thead>
+          <tr class="border-b border-gray-300 dark:border-gray-600">
+            <th class="p-2 text-start">{text.folder}</th>
+            <th class="p-2">{text.private}</th>
+            <th class="p-2">{text.own}</th>
+            {#each groupNames as group (group)}
+              <th class="p-2 whitespace-nowrap">{group} <span class="font-normal opacity-60">({text.group})</span></th>
+            {/each}
+            {#each people as user (user.id)}
+              <th class="p-2 whitespace-nowrap">{user.name || user.email}</th>
+            {/each}
+          </tr>
+        </thead>
+        <tbody>
+          {#each folders as path (path)}
+            {#if !insidePrivate(path)}
+              {const own = $derived(getOwnUnit(path))}
+              {const inherited = $derived(own ? undefined : findUnit(table, path))}
+              <tr class="border-b border-gray-200 dark:border-gray-700">
+                <td
+                  class="p-2 whitespace-nowrap"
+                  style:padding-inline-start="{0.5 + depth(path) * 1.25}rem"
+                  title={path}
+                >
+                  {leaf(path)}
+                </td>
+                <td class="p-2 text-center">
+                  <input type="checkbox" checked={isPrivate(path)} onchange={() => togglePrivate(path)} />
+                </td>
+                <td class="p-2 text-center">
+                  <input type="checkbox" checked={!!own} disabled={isPrivate(path)} onchange={() => toggleOwn(path)} />
+                </td>
+                {#if isPrivate(path)}
+                  <td class="p-2 opacity-60" colspan={groupNames.length + people.length}>{text.private_note}</td>
+                {:else if own}
+                  {#each groupNames as group (group)}
+                    <td class="p-2 text-center">{@render levelSelect(path, 'groups', group, own.groups[group])}</td>
+                  {/each}
+                  {#each people as user (user.id)}
+                    <td class="p-2 text-center">
+                      {@render levelSelect(
+                        path,
+                        'people',
+                        user.email.toLowerCase(),
+                        own.people[user.email.toLowerCase()],
+                      )}
+                    </td>
+                  {/each}
+                {:else}
+                  <td class="p-2 opacity-60" colspan={groupNames.length + people.length}>
+                    {inherited ? `${text.same_as} ${inherited.path}` : text.not_shared}
+                  </td>
+                {/if}
+              </tr>
+            {/if}
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {#if problems.length > 0}
+    <div class="mb-4 rounded-xl border border-red-400 p-4" data-testid="folder-permissions-problems">
+      <Text color="danger" fontWeight="bold">{text.save_errors}</Text>
+      <ul class="ms-5 list-disc text-sm">
+        {#each problems as problem, index (index)}
+          <li>{problem}</li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
+
+  {#if result && result.warnings.length > 0}
+    <div class="mb-4 rounded-xl border border-yellow-400 p-4">
+      <Text fontWeight="bold">{text.warnings}</Text>
+      <ul class="ms-5 list-disc text-sm">
+        {#each result.warnings as warning, index (index)}
+          <li>{warning}</li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
+
+  <Button onclick={handleSave} loading={saving} disabled={saving}>{saving ? text.saving : text.save}</Button>
+{/if}

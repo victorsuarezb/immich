@@ -253,7 +253,12 @@ export class FolderPermissionsService extends BaseService {
 
   async getChanges(limit = 300) {
     const summaries = summarizeChanges(await this.readChanges());
-    return summaries.toReversed().slice(0, limit);
+    const users = await this.userRepository.getList();
+    const names = new Map(users.map((user) => [user.id, user.name]));
+    return summaries
+      .toReversed()
+      .slice(0, limit)
+      .map((summary) => ({ ...summary, ownerName: names.get(summary.ownerId) ?? null }));
   }
 
   async undoChange(auth: AuthDto, at: string) {
@@ -318,10 +323,10 @@ export class FolderPermissionsService extends BaseService {
           continue;
         }
         const path = relative ? `${relative}/${entry.name}` : entry.name;
+        folders.push(path);
         if (table.privatePaths.some((privatePath) => isSameOrBelow(path, privatePath))) {
           continue;
         }
-        folders.push(path);
         if (depth < maxDepth) {
           await walk(path, depth + 1);
         }
