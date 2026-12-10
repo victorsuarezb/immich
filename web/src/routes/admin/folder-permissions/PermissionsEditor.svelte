@@ -303,7 +303,9 @@
       <table class="w-full text-sm" data-testid="folder-permissions-table">
         <thead class="sticky top-0 z-20 bg-light">
           <tr class="border-b border-gray-300 dark:border-gray-600">
-            <th class="sticky inset-s-0 z-30 bg-light p-2 text-start">{text.folder}</th>
+            <th class="sticky inset-s-0 z-30 border-e border-gray-200 bg-light p-2 text-start dark:border-gray-700">
+              {text.folder}
+            </th>
             <th class="p-2">{text.private}</th>
             <th class="p-2">{text.own}</th>
             {#if checkEmail}
@@ -326,7 +328,7 @@
             {const inherited = $derived(own ? undefined : findUnit(table, path))}
             <tr class="border-b border-gray-200 dark:border-gray-700">
               <td
-                class="sticky inset-s-0 z-10 bg-light p-2 whitespace-nowrap"
+                class="sticky inset-s-0 z-10 border-e border-gray-200 bg-light p-2 whitespace-nowrap dark:border-gray-700"
                 style:padding-inline-start={flat ? undefined : `${0.5 + depth(path) * 1.25}rem`}
                 title={path}
               >
