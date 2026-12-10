@@ -175,4 +175,79 @@ describe(FolderPermissionsService.name, () => {
     await expect(roomsFn({ user: { id: 'amiga' } } as any)).resolves.toEqual([]);
     await expect(roomsFn({ user: { id: 'padre' }, sharedLink: {} } as any)).resolves.toEqual([]);
   });
+
+  describe('tags', () => {
+    const photo = '00000000-0000-4000-8000-000000000001';
+    const editor = { user: { id: 'padre', email: 'padre@x.com' } } as any;
+
+    beforeEach(() => {
+      (sut as any).snapshot = {
+        loadedAt: Date.now(),
+        editable: new Map([['padre', new Set(['unit'])]]),
+        visible: new Map([['padre', new Set(['unit', 'other'])]]),
+      };
+    });
+
+    it('refuses tags on photos of folders the user cannot edit', async () => {
+      mocks.asset.getByIds.mockResolvedValue([{ id: photo, ownerId: 'other' }] as any);
+
+      await expect(sut.updateTagsForAssets(editor, { assetIds: [photo], add: ['Navidad'] })).rejects.toThrow(
+        'You cannot edit this folder',
+      );
+      expect(mocks.tag.upsertAssetIds).not.toHaveBeenCalled();
+    });
+
+    it('tags photos of shared folders by name in the folder account and logs the change', async () => {
+      const appendChange = vi.spyOn(sut as any, 'appendChange').mockResolvedValue(undefined);
+      mocks.asset.getByIds.mockResolvedValue([{ id: photo, ownerId: 'unit' }] as any);
+      mocks.asset.getById.mockResolvedValue({ id: photo, ownerId: 'unit', exifInfo: {} } as any);
+      mocks.asset.getForUpdateTags.mockResolvedValue({ tags: [{ value: 'Playa' }] } as any);
+      mocks.tag.upsertValue.mockResolvedValue({ id: 'tag-navidad', value: 'Navidad' } as any);
+      mocks.tag.upsertAssetIds.mockResolvedValue([{ tagId: 'tag-navidad', assetId: photo }] as any);
+      mocks.tag.getByValue.mockResolvedValue({ id: 'tag-playa', value: 'Playa' } as any);
+      mocks.tag.deleteAssetIds.mockResolvedValue([{ tagId: 'tag-playa', assetId: photo }] as any);
+
+      await expect(
+        sut.updateTagsForAssets(editor, { assetIds: [photo], add: ['Navidad'], remove: ['Playa'] }),
+      ).resolves.toEqual({ tagged: 1, untagged: 1 });
+
+      expect(mocks.tag.upsertValue).toHaveBeenCalledWith({ userId: 'unit', value: 'Navidad', parentId: undefined });
+      expect(mocks.tag.getByValue).toHaveBeenCalledWith('unit', 'Playa');
+      expect(mocks.tag.deleteAssetIds).toHaveBeenCalledWith(['tag-playa'], [photo]);
+      expect(appendChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ownerId: 'unit',
+          method: 'TAGS',
+          body: { add: ['Navidad'], remove: ['Playa'] },
+          before: [expect.objectContaining({ id: photo, tags: ['Playa'] })],
+        }),
+      );
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetTag', { assetId: photo, userId: 'unit' });
+    });
+
+    it('lists one tag per name from the user and the folders they can see', async () => {
+      mocks.tag.getAll.mockImplementation((userId: string) =>
+        Promise.resolve(
+          (
+            {
+              padre: [{ id: 'p-navidad', value: 'Navidad' }],
+              unit: [
+                { id: 'u-navidad', value: 'Navidad' },
+                { id: 'u-boda', value: 'Boda' },
+              ],
+              other: [{ id: 'o-viaje', value: 'Viaje' }],
+            } as any
+          )[userId] ?? [],
+        ),
+      );
+
+      const tags = await sut.getSearchableTags(editor);
+
+      expect(tags.map(({ id, value }) => [id, value])).toEqual([
+        ['u-boda', 'Boda'],
+        ['p-navidad', 'Navidad'],
+        ['o-viaje', 'Viaje'],
+      ]);
+    });
+  });
 });

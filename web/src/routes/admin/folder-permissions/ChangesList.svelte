@@ -74,7 +74,17 @@
           <td class="p-2">
             {change.undoOf
               ? `${text.undo_of} (${formatDate(change.undoOf)})`
-              : change.fields.map((field) => text[field]).join(', ')}
+              : change.fields
+                  .map((field) =>
+                    field === 'tags'
+                      ? [
+                          text.tags,
+                          ...(change.body?.add ?? []).map((value) => `+${value}`),
+                          ...(change.body?.remove ?? []).map((value) => `−${value}`),
+                        ].join(' ')
+                      : text[field],
+                  )
+                  .join(', ')}
           </td>
           <td class="p-2">{change.assetIds.length}</td>
           <td class="p-2 text-end">
