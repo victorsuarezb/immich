@@ -1,0 +1,37 @@
+<script lang="ts">
+  import AdminPageLayout from '#lib/components/layouts/AdminPageLayout.svelte';
+  import { getFolderPermissionsText } from '#lib/folder-permissions/text.ts';
+  import { Container } from '@immich/ui';
+  import { locale } from 'svelte-i18n';
+  import ChangesList from './ChangesList.svelte';
+  import PermissionsEditor from './PermissionsEditor.svelte';
+
+  const text = $derived(getFolderPermissionsText($locale));
+  let tab = $state<'permissions' | 'changes'>('permissions');
+</script>
+
+<AdminPageLayout breadcrumbs={[{ title: text.title }]}>
+  <Container size="giant" center>
+    <div class="mb-6 flex gap-2" role="tablist">
+      {#each [['permissions', text.tab_permissions], ['changes', text.tab_changes]] as const as [id, label] (id)}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === id}
+          class="rounded-full px-4 py-2 text-sm font-medium {tab === id
+            ? 'bg-primary text-light'
+            : 'bg-subtle hover:bg-primary/20'}"
+          onclick={() => (tab = id)}
+        >
+          {label}
+        </button>
+      {/each}
+    </div>
+
+    {#if tab === 'permissions'}
+      <PermissionsEditor {text} />
+    {:else}
+      <ChangesList {text} />
+    {/if}
+  </Container>
+</AdminPageLayout>

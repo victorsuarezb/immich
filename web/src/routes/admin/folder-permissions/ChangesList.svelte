@@ -1,0 +1,101 @@
+<script lang="ts">
+  import { getChanges, undoChange, type ChangeSummary } from '#lib/folder-permissions/api.ts';
+  import type { FolderPermissionsText } from '#lib/folder-permissions/text.ts';
+  import { Button, LoadingSpinner, Text, modalManager, toastManager } from '@immich/ui';
+  import { locale } from 'svelte-i18n';
+
+  let { text }: { text: FolderPermissionsText } = $props();
+
+  let changes = $state<ChangeSummary[] | null>(null);
+  let error = $state<string | null>(null);
+  let busy = $state<string | null>(null);
+
+  const load = async () => {
+    try {
+      changes = await getChanges();
+      error = null;
+    } catch (loadError) {
+      error = (loadError as Error).message;
+    }
+  };
+
+  void load();
+
+  const formatDate = (value: string) =>
+    new Date(value).toLocaleString($locale ?? undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+  const folderName = (change: ChangeSummary) => change.ownerName?.replace(/^Carpeta: /, '') ?? change.ownerId;
+
+  const handleUndo = async (change: ChangeSummary) => {
+    if (change.supersededBy.length > 0) {
+      const confirmed = await modalManager.showDialog({ prompt: text.undo_confirm, confirmText: text.undo });
+      if (!confirmed) {
+        return;
+      }
+    }
+
+    busy = change.at;
+    try {
+      await undoChange(change.at);
+      toastManager.success(text.undo_done);
+      await load();
+    } catch (undoError) {
+      toastManager.danger((undoError as Error).message);
+    } finally {
+      busy = null;
+    }
+  };
+</script>
+
+{#if error}
+  <Text color="danger">{error}</Text>
+{:else if !changes}
+  <LoadingSpinner />
+{:else if changes.length === 0}
+  <Text>{text.no_changes}</Text>
+{:else}
+  <table class="w-full text-start text-sm" data-testid="folder-permissions-changes">
+    <thead>
+      <tr class="border-b text-start">
+        <th class="p-2 text-start">{text.when}</th>
+        <th class="p-2 text-start">{text.who}</th>
+        <th class="p-2 text-start">{text.folder}</th>
+        <th class="p-2 text-start">{text.what}</th>
+        <th class="p-2 text-start">{text.photos}</th>
+        <th class="p-2"></th>
+      </tr>
+    </thead>
+    <tbody>
+      {#each changes as change (change.at)}
+        <tr class="border-b border-gray-200 dark:border-gray-700">
+          <td class="p-2 whitespace-nowrap">{formatDate(change.at)}</td>
+          <td class="p-2">{change.email}</td>
+          <td class="p-2">{folderName(change)}</td>
+          <td class="p-2">
+            {change.undoOf
+              ? `${text.undo_of} (${formatDate(change.undoOf)})`
+              : change.fields.map((field) => text[field]).join(', ')}
+          </td>
+          <td class="p-2">{change.assetIds.length}</td>
+          <td class="p-2 text-end">
+            {#if change.undoOf}
+              <span></span>
+            {:else if change.undone}
+              <Text size="small" color="muted">{text.undone}</Text>
+            {:else}
+              <Button
+                size="small"
+                variant="outline"
+                loading={busy === change.at}
+                disabled={busy !== null}
+                onclick={() => handleUndo(change)}
+              >
+                {text.undo}
+              </Button>
+            {/if}
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+{/if}
