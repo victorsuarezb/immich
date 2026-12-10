@@ -536,6 +536,14 @@ export class MetadataService extends BaseService {
       ) {
         await this.assetRepository.update({ id, fileCreatedAt: date.toJSDate(), localDateTime: asLocalTime(date) });
       }
+      const owner = await this.assetRepository.getById(id);
+      if (owner) {
+        await this.eventRepository.emit('AssetMetadataExtracted', {
+          assetId: id,
+          userId: owner.ownerId,
+          source: 'sidecar-write',
+        });
+      }
       return JobStatus.Failed;
     }
 

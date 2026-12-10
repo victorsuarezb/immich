@@ -2295,6 +2295,23 @@ describe(MetadataService.name, () => {
       expect(mocks.asset.unlockProperties).not.toHaveBeenCalled();
     });
 
+    it('should tell the owner about changes kept without a sidecar', async () => {
+      const asset = AssetFactory.from().exif().build();
+
+      mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue(['description']);
+      mocks.assetJob.getForSidecarWriteJob.mockResolvedValue(getForSidecarWrite(asset));
+      mocks.asset.getById.mockResolvedValue(asset as any);
+      mocks.metadata.writeTags.mockResolvedValue(false);
+
+      await sut.handleSidecarWrite({ id: asset.id });
+
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetMetadataExtracted', {
+        assetId: asset.id,
+        userId: asset.ownerId,
+        source: 'sidecar-write',
+      });
+    });
+
     it('should write null rating as 0', async () => {
       const asset = AssetFactory.from().file({ type: AssetFileType.Sidecar }).exif().build();
       asset.exifInfo.rating = null;

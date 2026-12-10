@@ -160,4 +160,19 @@ describe(FolderPermissionsService.name, () => {
     expect(syncAlbums).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
+
+  it('lets members follow live changes of the folders they can see', async () => {
+    (sut as any).snapshot = {
+      loadedAt: Date.now(),
+      editable: new Map(),
+      visible: new Map([['padre', new Set(['unit'])]]),
+    };
+
+    sut.onAppBootstrap();
+    const roomsFn = mocks.websocket.setRoomsFn.mock.calls[0][0];
+
+    await expect(roomsFn({ user: { id: 'padre' } } as any)).resolves.toEqual(['unit']);
+    await expect(roomsFn({ user: { id: 'amiga' } } as any)).resolves.toEqual([]);
+    await expect(roomsFn({ user: { id: 'padre' }, sharedLink: {} } as any)).resolves.toEqual([]);
+  });
 });

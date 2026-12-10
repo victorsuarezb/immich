@@ -64,6 +64,7 @@ export type AuthFn = (client: Socket) => Promise<AuthDto>;
 @Injectable()
 export class WebsocketRepository implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit {
   private authFn?: AuthFn;
+  private roomsFn?: (auth: AuthDto) => Promise<string[]>;
 
   @WebSocketServer()
   private server?: Server;
@@ -94,6 +95,9 @@ export class WebsocketRepository implements OnGatewayConnection, OnGatewayDiscon
       if (auth.session) {
         await client.join(auth.session.id);
       }
+      for (const room of (await this.roomsFn?.(auth)) ?? []) {
+        await client.join(room);
+      }
       await this.eventRepository.emit('WebsocketConnect', { userId: auth.user.id });
     } catch (error: Error | any) {
       this.logger.error(`Websocket connection error: ${error}`, error?.stack);
@@ -118,6 +122,10 @@ export class WebsocketRepository implements OnGatewayConnection, OnGatewayDiscon
   serverSend<T extends ServerEvents>(event: T, ...args: ArgsOf<T>): void {
     this.logger.debug(`Server event: ${event} (send)`);
     this.server?.serverSideEmit(event, ...args);
+  }
+
+  setRoomsFn(fn: (auth: AuthDto) => Promise<string[]>) {
+    this.roomsFn = fn;
   }
 
   setAuthFn(fn: (client: Socket) => Promise<AuthDto>) {
