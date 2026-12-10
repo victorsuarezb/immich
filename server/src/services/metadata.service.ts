@@ -526,7 +526,11 @@ export class MetadataService extends BaseService {
       return JobStatus.Skipped;
     }
 
-    await this.metadataRepository.writeTags(sidecarPath, exif);
+    const written = await this.metadataRepository.writeTags(sidecarPath, exif);
+    if (!written) {
+      this.logger.warn(`Could not write sidecar for asset ${id}, keeping the changes in the database`);
+      return JobStatus.Failed;
+    }
 
     if (asset.files.length === 0) {
       await this.assetRepository.upsertFile({ assetId: id, type: AssetFileType.Sidecar, path: sidecarPath });
