@@ -20,6 +20,12 @@ export class FolderPermissionsController {
   getMyFolderPermissions(@Auth() auth: AuthDto): Promise<{ editableOwnerIds: string[] }> {
     return this.service.getMine(auth);
   }
+}
+
+@ApiTags('Folder permissions (admin)')
+@Controller('admin/folder-permissions')
+export class FolderPermissionsAdminController {
+  constructor(private service: FolderPermissionsService) {}
 
   @Get('panel')
   @Authenticated({ admin: true })
