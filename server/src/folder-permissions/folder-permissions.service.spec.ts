@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlbumUserRole, JobName } from 'src/enum.js';
 import { getUnitEmail } from 'src/folder-permissions/applier-plan.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
@@ -141,5 +141,23 @@ describe(FolderPermissionsService.name, () => {
       ],
       'unit',
     );
+  });
+
+  it('only syncs albums after library scans once the table is loaded', () => {
+    vi.useFakeTimers();
+    const syncAlbums = vi.spyOn(sut as any, 'syncAlbums').mockResolvedValue([]);
+
+    sut.onJobSuccess({ job: { name: JobName.LibrarySyncFiles, data: {} } as any });
+    vi.runAllTimers();
+    expect(syncAlbums).not.toHaveBeenCalled();
+
+    (sut as any).table = { root: '/mnt/nas', units: [] };
+    sut.onJobSuccess({ job: { name: JobName.AssetExtractMetadata, data: {} } as any });
+    sut.onJobSuccess({ job: { name: JobName.LibrarySyncFiles, data: {} } as any });
+    sut.onJobSuccess({ job: { name: JobName.LibrarySyncFiles, data: {} } as any });
+    vi.runAllTimers();
+
+    expect(syncAlbums).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
   });
 });

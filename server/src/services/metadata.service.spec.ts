@@ -2277,6 +2277,24 @@ describe(MetadataService.name, () => {
       expect(mocks.asset.unlockProperties).not.toHaveBeenCalled();
     });
 
+    it('should move the asset in the timeline when a date change cannot be written to a sidecar', async () => {
+      const asset = AssetFactory.from().exif().build();
+      asset.exifInfo.dateTimeOriginal = '2014-12-06T13:18:07.000Z' as any;
+      asset.exifInfo.timeZone = 'Europe/Madrid';
+
+      mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue(['dateTimeOriginal', 'timeZone']);
+      mocks.assetJob.getForSidecarWriteJob.mockResolvedValue(getForSidecarWrite(asset));
+      mocks.metadata.writeTags.mockResolvedValue(false);
+
+      await expect(sut.handleSidecarWrite({ id: asset.id })).resolves.toBe(JobStatus.Failed);
+      expect(mocks.asset.update).toHaveBeenCalledWith({
+        id: asset.id,
+        fileCreatedAt: new Date('2014-12-06T13:18:07.000Z'),
+        localDateTime: new Date('2014-12-06T14:18:07.000Z'),
+      });
+      expect(mocks.asset.unlockProperties).not.toHaveBeenCalled();
+    });
+
     it('should write null rating as 0', async () => {
       const asset = AssetFactory.from().file({ type: AssetFileType.Sidecar }).exif().build();
       asset.exifInfo.rating = null;

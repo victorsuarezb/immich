@@ -31,7 +31,7 @@ import { BaseService } from 'src/services/base.service.js';
 import type { JobOf } from 'src/types.js';
 import { getAssetFiles } from 'src/utils/asset.util.js';
 import { isAssetChecksumConstraint } from 'src/utils/database.js';
-import { mergeTimeZone } from 'src/utils/date.js';
+import { asLocalTime, mergeTimeZone } from 'src/utils/date.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
 import { batched, isFaceImportEnabled } from 'src/utils/misc.js';
 import { upsertTags } from 'src/utils/tag.js';
@@ -529,6 +529,13 @@ export class MetadataService extends BaseService {
     const written = await this.metadataRepository.writeTags(sidecarPath, exif);
     if (!written) {
       this.logger.warn(`Could not write sidecar for asset ${id}, keeping the changes in the database`);
+      const date = mergeTimeZone(asset.exifInfo.dateTimeOriginal, asset.exifInfo.timeZone);
+      if (
+        date?.isValid &&
+        lockedProperties.some((property) => property === 'dateTimeOriginal' || property === 'timeZone')
+      ) {
+        await this.assetRepository.update({ id, fileCreatedAt: date.toJSDate(), localDateTime: asLocalTime(date) });
+      }
       return JobStatus.Failed;
     }
 

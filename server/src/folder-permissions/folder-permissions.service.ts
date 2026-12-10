@@ -20,11 +20,13 @@ import {
   PermissionTableError,
   parsePermissionTable,
 } from 'src/folder-permissions/permission-table.js';
+import type { ArgOf } from 'src/repositories/event.repository.js';
 import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
 import { handlePromiseError } from 'src/utils/misc.js';
 
 export const FOLDER_PERMISSIONS_FILE = process.env.FOLDER_PERMISSIONS_FILE ?? '/folder-permissions/permissions.yaml';
+export const ALBUM_SYNC_DELAY_MS = 30_000;
 export const FOLDER_PERMISSIONS_LOG = process.env.FOLDER_PERMISSIONS_LOG ?? '/data/folder-permissions/changes.jsonl';
 export const FOLDER_PERMISSIONS_CRON = process.env.FOLDER_PERMISSIONS_CRON ?? '30 3 * * *';
 
@@ -40,6 +42,29 @@ export class FolderPermissionsService extends BaseService {
   private table: PermissionTable | null = null;
   private access = new Map<string, Map<string, string>>();
   private snapshot: { loadedAt: number; editable: Map<string, Set<string>> } | null = null;
+  private albumSyncTimer?: NodeJS.Timeout;
+
+  @OnEvent({ name: 'JobSuccess', workers: [ImmichWorker.Microservices] })
+  onJobSuccess({ job }: ArgOf<'JobSuccess'>) {
+    const table = this.table;
+    if (job.name !== JobName.LibrarySyncFiles || !table) {
+      return;
+    }
+
+    clearTimeout(this.albumSyncTimer);
+    this.albumSyncTimer = setTimeout(
+      () =>
+        handlePromiseError(
+          this.syncAlbums(table).then((errors) => {
+            for (const error of errors) {
+              this.logger.warn(`Folder permissions: ${error}`);
+            }
+          }),
+          this.logger,
+        ),
+      ALBUM_SYNC_DELAY_MS,
+    );
+  }
 
   @OnEvent({ name: 'ConfigInit', workers: [ImmichWorker.Microservices] })
   async onConfigInit() {
