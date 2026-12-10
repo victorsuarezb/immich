@@ -1,13 +1,13 @@
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { getBaseUrl } from '@immich/sdk';
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 
 export const ACT_AS_HEADER = 'x-folder-permissions-owner';
 
 type OwnedAsset = { id: string; ownerId: string };
 
 class FolderPermissionsManager {
-  #editableOwnerIds = new SvelteSet<string>();
+  #editable = $state<{ userId: string; ownerIds: string[] }>({ userId: '', ownerIds: [] });
   #loadedFor?: string;
   #owners = new Map<string, string>();
 
@@ -21,7 +21,7 @@ class FolderPermissionsManager {
     }
 
     this.load();
-    return this.#editableOwnerIds.has(ownerId);
+    return this.#editable.userId === authManager.user.id && this.#editable.ownerIds.includes(ownerId);
   }
 
   load() {
@@ -29,14 +29,14 @@ class FolderPermissionsManager {
       return;
     }
 
-    this.#loadedFor = authManager.user.id;
-    this.#editableOwnerIds.clear();
+    const userId = authManager.user.id;
+    this.#loadedFor = userId;
     this.#owners.clear();
     void fetch(`${getBaseUrl()}/folder-permissions/me`)
       .then((response) => (response.ok ? response.json() : { editableOwnerIds: [] }))
       .then(({ editableOwnerIds }: { editableOwnerIds: string[] }) => {
-        for (const id of editableOwnerIds) {
-          this.#editableOwnerIds.add(id);
+        if (this.#loadedFor === userId) {
+          this.#editable = { userId, ownerIds: editableOwnerIds };
         }
       })
       .catch(() => (this.#loadedFor = undefined));
