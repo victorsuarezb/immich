@@ -43,11 +43,11 @@ describe('PermissionsEditor', () => {
 
     await screen.getByRole('button', { name: 'Desplegar Familia' }).click();
     await expect.element(screen.getByText('Igual que Familia')).toBeVisible();
-    await screen.getByRole('checkbox', { name: /Mostrar a todas las personas/ }).click();
+    await screen.getByRole('button', { name: 'Ver personas de Sin grupo' }).click();
 
     const viajes = screen.getByRole('row').filter({ hasText: 'Viajes' });
     await viajes.getByRole('checkbox').nth(1).click();
-    await viajes.getByRole('combobox').nth(2).selectOptions('edit');
+    await viajes.getByRole('combobox').nth(1).selectOptions('edit');
 
     await screen.getByRole('button', { name: 'Guardar y aplicar' }).click();
 
@@ -68,9 +68,8 @@ describe('PermissionsEditor', () => {
 
   it('filters folders, hides people without own settings and shows the access of a person', async () => {
     const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
-    await expect.element(screen.getByText('(2 ocultas)')).toBeVisible();
-
-    expect(screen.getByRole('columnheader', { name: 'Madre' }).elements()).toHaveLength(0);
+    await expect.element(screen.getByRole('button', { name: 'Ver personas de cercana' })).toBeVisible();
+    expect(screen.getByRole('table').getByText('Padre', { exact: true }).elements()).toHaveLength(0);
 
     await screen.getByPlaceholder('Buscar carpeta').fill('viaj');
     await expect.element(screen.getByRole('cell', { name: 'Familia/Viajes' })).toBeVisible();
@@ -82,5 +81,22 @@ describe('PermissionsEditor', () => {
 
     await screen.getByRole('combobox').first().selectOptions('madre@x.com');
     await expect.element(viajes.getByText('Nada', { exact: true })).toBeVisible();
+  });
+
+  it('shows the people of a group and marks folders where someone has their own permission', async () => {
+    const withException = structuredClone(panel);
+    withException.table.units[0].people = { 'padre@x.com': 'edit' } as never;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(Response.json(structuredClone(withException)))),
+    );
+
+    const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
+    const familia = screen.getByRole('row').filter({ hasText: 'Familia' }).first();
+    await familia.getByRole('button', { name: '1 excepción' }).click();
+
+    await expect.element(screen.getByRole('table').getByText('Padre', { exact: true })).toBeVisible();
+    await expect.element(familia.getByRole('combobox').nth(1)).toHaveValue('edit');
+    expect(familia.getByRole('button', { name: '1 excepción' }).elements()).toHaveLength(0);
   });
 });
