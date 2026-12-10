@@ -78,3 +78,35 @@ export const findUnit = (table: PermissionTable, path: string) => {
   }
   return best;
 };
+
+const LEVEL_ORDER: AccessLevel[] = ['none', 'view', 'edit'];
+
+export const getEffectiveLevel = (table: PermissionTable, path: string, email: string): AccessLevel => {
+  if (table.privatePaths.some((value) => isSameOrBelow(path, value))) {
+    return 'none';
+  }
+  const unit = findUnit(table, path);
+  if (!unit) {
+    return 'none';
+  }
+  const own = unit.people[email];
+  if (own) {
+    return own;
+  }
+  let best: AccessLevel = 'none';
+  for (const [group, members] of Object.entries(table.groups)) {
+    const level = unit.groups[group];
+    if (level && members.includes(email) && LEVEL_ORDER.indexOf(level) > LEVEL_ORDER.indexOf(best)) {
+      best = level;
+    }
+  }
+  return best;
+};
+
+export const getAncestors = (path: string) => {
+  const result: string[] = [];
+  for (let parent = parentOf(path); parent; parent = parentOf(parent)) {
+    result.push(parent);
+  }
+  return result;
+};

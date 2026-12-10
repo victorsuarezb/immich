@@ -37,9 +37,13 @@ describe('PermissionsEditor', () => {
 
   it('shows folders, inheritance and private folders, and saves the edited table', async () => {
     const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
-    await expect.element(screen.getByText('Igual que Familia')).toBeVisible();
     await expect.element(screen.getByText('Privada: no la ve nadie más')).toBeVisible();
     expect(screen.getByText('Secreto').elements()).toHaveLength(0);
+    expect(screen.getByText('Viajes').elements()).toHaveLength(0);
+
+    await screen.getByRole('button', { name: 'Desplegar Familia' }).click();
+    await expect.element(screen.getByText('Igual que Familia')).toBeVisible();
+    await screen.getByRole('checkbox', { name: /Mostrar a todas las personas/ }).click();
 
     const viajes = screen.getByRole('row').filter({ hasText: 'Viajes' });
     await viajes.getByRole('checkbox').nth(1).click();
@@ -60,5 +64,23 @@ describe('PermissionsEditor', () => {
       },
       groups: { cercana: ['padre@x.com'] },
     });
+  });
+
+  it('filters folders, hides people without own settings and shows the access of a person', async () => {
+    const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
+    await expect.element(screen.getByText('(2 ocultas)')).toBeVisible();
+
+    expect(screen.getByRole('columnheader', { name: 'Madre' }).elements()).toHaveLength(0);
+
+    await screen.getByPlaceholder('Buscar carpeta').fill('viaj');
+    await expect.element(screen.getByRole('cell', { name: 'Familia/Viajes' })).toBeVisible();
+    expect(screen.getByRole('cell', { name: 'Personal' }).elements()).toHaveLength(0);
+
+    await screen.getByRole('combobox').first().selectOptions('padre@x.com');
+    const viajes = screen.getByRole('row').filter({ hasText: 'Familia/Viajes' });
+    await expect.element(viajes.getByText('Ver', { exact: true })).toBeVisible();
+
+    await screen.getByRole('combobox').first().selectOptions('madre@x.com');
+    await expect.element(viajes.getByText('Nada', { exact: true })).toBeVisible();
   });
 });
