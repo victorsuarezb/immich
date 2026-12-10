@@ -20,6 +20,40 @@ export class FolderPermissionsController {
   getMyFolderPermissions(@Auth() auth: AuthDto): Promise<{ editableOwnerIds: string[] }> {
     return this.service.getMine(auth);
   }
+
+  @Get('tags')
+  @Authenticated()
+  @Endpoint({
+    summary: 'Get searchable tags',
+    description: 'List the tags of the current user and of the shared folders they can see, one per name.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getSearchableTags(@Auth() auth: AuthDto) {
+    return this.service.getSearchableTags(auth);
+  }
+
+  @Post('tags/assets/search')
+  @Authenticated()
+  @HttpCode(HttpStatus.OK)
+  @Endpoint({
+    summary: 'Get the tags of assets',
+    description: 'List the tag names of the given assets, including assets in shared folders.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getTagsForAssets(@Auth() auth: AuthDto, @Body() body: unknown) {
+    return this.service.getTagsForAssets(auth, body);
+  }
+
+  @Put('tags/assets')
+  @Authenticated()
+  @Endpoint({
+    summary: 'Add and remove tags by name',
+    description: 'Add and remove tags on assets the current user can edit, including assets in shared folders.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  updateTagsForAssets(@Auth() auth: AuthDto, @Body() body: unknown) {
+    return this.service.updateTagsForAssets(auth, body);
+  }
 }
 
 @ApiTags('Folder permissions (admin)')

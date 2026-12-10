@@ -5,7 +5,8 @@ import { dirname, posix } from 'node:path';
 import { OnEvent } from 'src/decorators.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { PersonUserRole } from 'src/dtos/person.dto.js';
-import { AlbumUserRole, ImmichWorker, JobName } from 'src/enum.js';
+import { TagResponseDto, mapTag } from 'src/dtos/tag.dto.js';
+import { AlbumUserRole, ImmichWorker, JobName, Permission } from 'src/enum.js';
 import {
   AlbumAction,
   ExistingAlbum,
@@ -17,9 +18,12 @@ import { ApplierAction, ApplierPlan, isUnitEmail, planApply } from 'src/folder-p
 import {
   AssetSnapshot,
   ChangeEntry,
+  TAGS_METHOD,
   UNDO_METHOD,
+  getTagDifference,
   getUndoExif,
   parseChangeLog,
+  parseTagValues,
   summarizeChanges,
 } from 'src/folder-permissions/change-log.js';
 import { DelegationRequest, decideDelegation } from 'src/folder-permissions/delegation.js';
@@ -36,6 +40,7 @@ import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
 import { updateLockedColumns } from 'src/utils/database.js';
 import { handlePromiseError } from 'src/utils/misc.js';
+import { upsertTags } from 'src/utils/tag.js';
 
 export const FOLDER_PERMISSIONS_FILE = process.env.FOLDER_PERMISSIONS_FILE ?? '/folder-permissions/permissions.yaml';
 export const ALBUM_SYNC_DELAY_MS = 30_000;
@@ -194,7 +199,7 @@ export class FolderPermissionsService extends BaseService {
     };
   }
 
-  private async snapshotAssets(ownerId: string, assetIds: string[]): Promise<AssetSnapshot[]> {
+  private async snapshotAssets(ownerId: string, assetIds: string[], withTags = false): Promise<AssetSnapshot[]> {
     const before: AssetSnapshot[] = [];
     for (const assetId of assetIds.slice(0, 1000)) {
       const asset = await this.assetRepository.getById(assetId, { exifInfo: true });
@@ -207,10 +212,172 @@ export class FolderPermissionsService extends BaseService {
           longitude: asset.exifInfo?.longitude ?? null,
           description: asset.exifInfo?.description ?? null,
           rating: asset.exifInfo?.rating ?? null,
+          ...(withTags && { tags: await this.getTagValues(asset.id) }),
         });
       }
     }
     return before;
+  }
+
+  private async getTagValues(assetId: string) {
+    const { tags } = await this.assetRepository.getForUpdateTags(assetId);
+    return tags.map(({ value }) => value).sort((a, b) => a.localeCompare(b));
+  }
+
+  async getSearchableTags(auth: AuthDto): Promise<TagResponseDto[]> {
+    const ownerIds = [auth.user.id, ...(await this.getVisibleOwnerIds(auth.user.id))];
+    const byValue = new Map<string, TagResponseDto>();
+    for (const ownerId of ownerIds) {
+      for (const tag of await this.tagRepository.getAll(ownerId)) {
+        if (!byValue.has(tag.value)) {
+          byValue.set(tag.value, mapTag(tag));
+        }
+      }
+    }
+    return byValue
+      .values()
+      .toArray()
+      .sort((a, b) => a.value.localeCompare(b.value));
+  }
+
+  async getTagsForAssets(auth: AuthDto, body: unknown): Promise<{ value: string; assetIds: string[] }[]> {
+    const assetIds = this.parseAssetIds(body);
+    await this.requireAccess({ auth, permission: Permission.AssetRead, ids: assetIds });
+    const assignments = await this.tagRepository.getIdsForAssets(assetIds);
+    const byValue = new Map<string, Set<string>>();
+    for (const { tagId, assetIds: tagged } of assignments) {
+      const tag = await this.tagRepository.get(tagId);
+      if (!tag) {
+        continue;
+      }
+      const ids = byValue.get(tag.value) ?? new Set<string>();
+      for (const id of tagged) {
+        ids.add(id);
+      }
+      byValue.set(tag.value, ids);
+    }
+    return [...byValue].map(([value, ids]) => ({ value, assetIds: [...ids] }));
+  }
+
+  async updateTagsForAssets(auth: AuthDto, body: unknown) {
+    const assetIds = this.parseAssetIds(body);
+    let add: string[];
+    let remove: string[];
+    try {
+      add = parseTagValues((body as Record<string, unknown>).add);
+      remove = parseTagValues((body as Record<string, unknown>).remove).filter((value) => !add.includes(value));
+    } catch (error) {
+      throw new BadRequestException((error as Error).message);
+    }
+
+    const assets = await this.assetRepository.getByIds(assetIds);
+    if (assets.length !== assetIds.length) {
+      throw new BadRequestException('Asset not found');
+    }
+
+    const editable = await this.getEditableOwnerIds(auth.user.id);
+    const byOwner = new Map<string, string[]>();
+    for (const asset of assets) {
+      if (asset.ownerId !== auth.user.id && !editable.has(asset.ownerId)) {
+        throw new ForbiddenException('You cannot edit this folder');
+      }
+      byOwner.set(asset.ownerId, [...(byOwner.get(asset.ownerId) ?? []), asset.id]);
+    }
+
+    let tagged = 0;
+    let untagged = 0;
+    for (const [ownerId, ids] of byOwner) {
+      if (ownerId !== auth.user.id) {
+        await this.recordTagChange(auth, ownerId, ids, { add, remove });
+      }
+      const result = await this.applyTagValues(ownerId, ids, add, remove);
+      tagged += result.tagged;
+      untagged += result.untagged;
+    }
+    return { tagged, untagged };
+  }
+
+  private parseAssetIds(body: unknown) {
+    const value = body && typeof body === 'object' ? (body as Record<string, unknown>).assetIds : undefined;
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (
+      !Array.isArray(value) ||
+      value.length === 0 ||
+      value.length > 1000 ||
+      value.some((id) => typeof id !== 'string' || !uuid.test(id))
+    ) {
+      throw new BadRequestException('assetIds must be a list of up to 1000 asset ids');
+    }
+    return [...new Set(value as string[])];
+  }
+
+  private async recordTagChange(
+    auth: AuthDto,
+    ownerId: string,
+    assetIds: string[],
+    body: { add: string[]; remove: string[] },
+  ) {
+    const before = await this.snapshotAssets(ownerId, assetIds, true);
+    try {
+      await this.appendChange({
+        at: new Date().toISOString(),
+        userId: auth.user.id,
+        email: auth.user.email,
+        ownerId,
+        method: TAGS_METHOD,
+        path: '/api/folder-permissions/tags/assets',
+        body,
+        before,
+      });
+    } catch (error) {
+      this.logger.error(`Folder permissions: could not write the change log: ${(error as Error).message}`);
+      throw new ForbiddenException('Changes cannot be recorded right now, so editing is paused');
+    }
+  }
+
+  private async applyTagValues(ownerId: string, assetIds: string[], add: string[], remove: string[]) {
+    const tagged = new Set<string>();
+    const untagged = new Set<string>();
+
+    if (add.length > 0) {
+      const tags = await upsertTags(this.tagRepository, { userId: ownerId, tags: add });
+      const results = await this.tagRepository.upsertAssetIds(
+        tags.flatMap((tag) => assetIds.map((assetId) => ({ tagId: tag.id, assetId }))),
+      );
+      for (const { assetId } of results) {
+        tagged.add(assetId);
+      }
+    }
+
+    if (remove.length > 0) {
+      const tagIds: string[] = [];
+      for (const value of remove) {
+        const tag = await this.tagRepository.getByValue(ownerId, value);
+        if (tag) {
+          tagIds.push(tag.id);
+        }
+      }
+      for (const { assetId } of await this.tagRepository.deleteAssetIds(tagIds, assetIds)) {
+        untagged.add(assetId);
+      }
+    }
+
+    for (const assetId of tagged.union(untagged)) {
+      const { tags } = await this.assetRepository.getForUpdateTags(assetId);
+      await this.assetRepository.upsertExif({
+        exif: updateLockedColumns({ assetId, tags: tags.map(({ value }) => value) }),
+        lockedPropertiesBehavior: 'append',
+      });
+      await (tagged.has(assetId)
+        ? this.eventRepository.emit('AssetTag', { assetId, userId: ownerId })
+        : this.eventRepository.emit('AssetUntag', { assetId }));
+    }
+
+    if (tagged.size > 0 || untagged.size > 0) {
+      this.resourceRepository.send({ userIds: [ownerId], changed: [Resource.tags()] });
+    }
+
+    return { tagged: tagged.size, untagged: untagged.size };
   }
 
   private async recordChange(auth: AuthDto, ownerId: string, request: DelegationRequest, assetIds: string[]) {
@@ -272,7 +439,8 @@ export class FolderPermissionsService extends BaseService {
     }
 
     const assetIds = change.before.map(({ id }) => id);
-    const current = await this.snapshotAssets(change.ownerId, assetIds);
+    const withTags = change.fields.includes('tags');
+    const current = await this.snapshotAssets(change.ownerId, assetIds, withTags);
     await this.appendChange({
       at: new Date().toISOString(),
       userId: auth.user.id,
@@ -288,6 +456,14 @@ export class FolderPermissionsService extends BaseService {
     const currentIds = new Set(current.map(({ id }) => id));
     for (const snapshot of change.before) {
       if (!currentIds.has(snapshot.id)) {
+        continue;
+      }
+      if (withTags && snapshot.tags) {
+        const now = current.find(({ id }) => id === snapshot.id)?.tags ?? [];
+        const { add, remove } = getTagDifference(now, snapshot.tags);
+        await this.applyTagValues(change.ownerId, [snapshot.id], add, remove);
+      }
+      if (change.fields.every((field) => field === 'tags')) {
         continue;
       }
       await this.assetRepository.upsertExif({

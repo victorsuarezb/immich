@@ -335,9 +335,20 @@ export function hasTags<O>(qb: SelectQueryBuilder<DB, 'asset', O>, tagIds: strin
         .selectFrom('tag_asset')
         .select('assetId')
         .innerJoin('tag_closure', 'tag_asset.tagId', 'tag_closure.id_descendant')
-        .where('tag_closure.id_ancestor', '=', anyUuid(tagIds))
+        .innerJoin('tag as tag_ancestor', 'tag_ancestor.id', 'tag_closure.id_ancestor')
+        .where('tag_ancestor.value', 'in', (eb) =>
+          eb.selectFrom('tag').select('tag.value').where('tag.id', '=', anyUuid(tagIds)),
+        )
         .groupBy('assetId')
-        .having((eb) => eb.fn.count('tag_closure.id_ancestor').distinct(), '>=', tagIds.length)
+        .having(
+          (eb) => eb.fn.count('tag_ancestor.value').distinct(),
+          '>=',
+          (eb) =>
+            eb
+              .selectFrom('tag')
+              .select((eb) => eb.fn.count<number>('tag.value').distinct().as('count'))
+              .where('tag.id', '=', anyUuid(tagIds)),
+        )
         .as('has_tags'),
     (join) => join.onRef('has_tags.assetId', '=', 'asset.id'),
   );

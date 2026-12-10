@@ -1,9 +1,11 @@
 import { ProjectionType } from '#lib/constants.ts';
+import FolderTagModal from '#lib/folder-permissions/FolderTagModal.svelte';
 import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
 import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
+import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
 import AssetAddToAlbumModal from '#lib/modals/AssetAddToAlbumModal.svelte';
 import AssetDeleteConfirmModal from '#lib/modals/AssetDeleteConfirmModal.svelte';
@@ -187,9 +189,13 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
   const Tag: ActionItem = {
     title: $t('tag_add_edit'),
     icon: mdiTagMultipleOutline,
-    $if: () => authManager.preferences.tags.enabled && assetMultiSelectManager.isAllUserOwned,
+    $if: () =>
+      assetMultiSelectManager.isAllUserOwned
+        ? authManager.preferences.tags.enabled
+        : assetMultiSelectManager.isAllEditable,
     onAction: async () => {
-      if (await modalManager.show(AssetTagModal, { assetIds })) {
+      const modal = assetMultiSelectManager.isAllUserOwned ? AssetTagModal : FolderTagModal;
+      if (await modalManager.show(modal, { assetIds })) {
         assetMultiSelectManager.clear();
       }
     },
@@ -400,8 +406,15 @@ export const getAssetActions = (
   const Tag: ActionItem = {
     title: $t('add_tag'),
     icon: mdiTagPlusOutline,
-    $if: () => authManager.authenticated && authManager.preferences.tags.enabled,
-    onAction: () => modalManager.show(AssetTagModal, { assetIds: [asset.id] }),
+    $if: () =>
+      authManager.authenticated &&
+      (asset.ownerId === authManager.user.id
+        ? authManager.preferences.tags.enabled
+        : folderPermissionsManager.canEdit(asset.ownerId)),
+    onAction: () =>
+      modalManager.show(asset.ownerId === authManager.user.id ? AssetTagModal : FolderTagModal, {
+        assetIds: [asset.id],
+      }),
     shortcuts: { key: 't' },
   };
 

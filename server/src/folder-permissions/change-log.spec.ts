@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   getChangedFields,
+  getTagDifference,
   getUndoExif,
   parseChangeLog,
+  parseTagValues,
   summarizeChanges,
   type ChangeEntry,
 } from 'src/folder-permissions/change-log.js';
@@ -69,5 +71,15 @@ describe('change log', () => {
       dateTimeOriginal: '2014-12-07T14:18:07+00:00',
       timeZone: 'Europe/Madrid',
     });
+  });
+
+  it('treats tag changes as their own field and works out how to restore tags', () => {
+    expect(getChangedFields({ add: ['Navidad'], remove: [] })).toEqual(['tags']);
+    expect(getTagDifference(['Playa', 'Verano'], ['Navidad', 'Playa'])).toEqual({
+      add: ['Navidad'],
+      remove: ['Verano'],
+    });
+    expect(parseTagValues([' Familia//Padre ', 'Familia//Padre'])).toEqual(['Familia/Padre']);
+    expect(() => parseTagValues(['/raiz'])).toThrow('Invalid tag name');
   });
 });

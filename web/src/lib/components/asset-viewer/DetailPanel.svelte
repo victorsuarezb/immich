@@ -366,7 +366,7 @@
     </section>
   {/if}
 
-  {#if authManager.authenticated && (authManager.preferences.tags.enabled || (!isOwner && (asset.tags?.length ?? 0) > 0))}
+  {#if authManager.authenticated && (isOwner ? authManager.preferences.tags.enabled : canEdit || (asset.tags?.length ?? 0) > 0)}
     <section class="relative px-2 pb-12 dark:bg-immich-dark-bg dark:text-immich-dark-fg">
       <DetailPanelTags {asset} {isOwner} />
     </section>

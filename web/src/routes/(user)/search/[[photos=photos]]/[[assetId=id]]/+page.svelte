@@ -10,6 +10,7 @@
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import { QueryParameter } from '#lib/constants.ts';
+  import { getSearchableTagsQuery } from '#lib/folder-permissions/tags.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { searchManager } from '#lib/managers/search-manager.svelte.ts';
   import type { TimelineAsset, Viewport } from '#lib/managers/timeline-manager/types.ts';
@@ -195,7 +196,12 @@
     }
     const tagNames = await Promise.all(
       tagIds.map(async (tagId) => {
-        const tag = await queryClient.query(getTagByIdQuery(tagId));
+        const tag = await queryClient
+          .query(getTagByIdQuery(tagId))
+          .catch(() => queryClient.query(getSearchableTagsQuery()).then((tags) => tags.find(({ id }) => id === tagId)));
+        if (!tag) {
+          return '';
+        }
 
         return tag.value;
       }),

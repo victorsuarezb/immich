@@ -6,6 +6,7 @@ export type AssetSnapshot = {
   longitude: number | null;
   description: string | null;
   rating: number | null;
+  tags?: string[];
 };
 
 export type ChangeEntry = {
@@ -27,9 +28,10 @@ export type ChangeSummary = ChangeEntry & {
   supersededBy: string[];
 };
 
-export type UndoField = 'dateTimeOriginal' | 'location' | 'description' | 'rating';
+export type UndoField = 'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags';
 
 export const UNDO_METHOD = 'UNDO';
+export const TAGS_METHOD = 'TAGS';
 
 export const parseChangeLog = (text: string): ChangeEntry[] => {
   const entries: ChangeEntry[] = [];
@@ -63,6 +65,9 @@ export const getChangedFields = (body: Record<string, unknown>): UndoField[] => 
   }
   if (has('rating')) {
     fields.add('rating');
+  }
+  if (has('add') || has('remove')) {
+    fields.add('tags');
   }
   return [...fields];
 };
@@ -98,4 +103,23 @@ export const getUndoExif = (snapshot: AssetSnapshot, fields: UndoField[]) => {
     exif.rating = snapshot.rating;
   }
   return exif;
+};
+
+export const getTagDifference = (current: string[], wanted: string[]) => ({
+  add: wanted.filter((value) => !current.includes(value)),
+  remove: current.filter((value) => !wanted.includes(value)),
+});
+
+export const parseTagValues = (value: unknown): string[] => {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value) || value.length > 50) {
+    throw new TypeError('Tags must be a list of up to 50 names');
+  }
+  const values = value.map((item) => (typeof item === 'string' ? item.trim().replaceAll(/\/+/g, '/') : ''));
+  if (values.some((item) => !item || item.startsWith('/') || item.endsWith('/') || item.length > 200)) {
+    throw new TypeError('Invalid tag name');
+  }
+  return [...new Set(values)];
 };

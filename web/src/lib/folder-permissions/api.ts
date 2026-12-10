@@ -28,7 +28,8 @@ export type ChangeSummary = {
   ownerName: string | null;
   method: string;
   assetIds: string[];
-  fields: Array<'dateTimeOriginal' | 'location' | 'description' | 'rating'>;
+  fields: Array<'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags'>;
+  body?: { add?: string[]; remove?: string[] };
   undoOf?: string;
   undone: boolean;
   supersededBy: string[];

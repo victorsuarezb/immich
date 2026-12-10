@@ -1,8 +1,8 @@
 <script lang="ts">
+  import { getSearchableTagsQuery } from '#lib/folder-permissions/tags.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { searchManager } from '#lib/managers/search-manager.svelte.ts';
   import { createQuery } from '#lib/queries/client.ts';
-  import { getAllTagsQuery } from '#lib/queries/tag.query.ts';
   import { type PersonResponseDto } from '@immich/sdk';
   import { Button, Text } from '@immich/ui';
   import {
@@ -67,7 +67,7 @@
   let showAdvanced = $state(false);
   let peoplePromise = $state<Promise<PersonResponseDto[]>>();
   let people = $state<PersonResponseDto[]>();
-  const tagsQuery = createQuery(() => ({ ...getAllTagsQuery(), enabled: !!searchManager.filter.tagIds?.size }));
+  const tagsQuery = createQuery(() => ({ ...getSearchableTagsQuery(), enabled: !!searchManager.filter.tagIds?.size }));
   const tags = $derived(tagsQuery.data);
 
   let typeTitle = $derived(getSearchTypeTitle(searchManager.filter.queryType));
