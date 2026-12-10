@@ -41,7 +41,8 @@ export type ApplyResult = {
 export class FolderPermissionsService extends BaseService {
   private table: PermissionTable | null = null;
   private access = new Map<string, Map<string, string>>();
-  private snapshot: { loadedAt: number; editable: Map<string, Set<string>> } | null = null;
+  private snapshot: { loadedAt: number; editable: Map<string, Set<string>>; visible: Map<string, Set<string>> } | null =
+    null;
   private albumSyncTimer?: NodeJS.Timeout;
 
   @OnEvent({ name: 'JobSuccess', workers: [ImmichWorker.Microservices] })
@@ -95,9 +96,22 @@ export class FolderPermissionsService extends BaseService {
     return this.access;
   }
 
+  @OnEvent({ name: 'AppBootstrap', workers: [ImmichWorker.Api] })
+  onAppBootstrap() {
+    this.websocketRepository.setRoomsFn(async (auth) =>
+      auth.sharedLink ? [] : [...(await this.getVisibleOwnerIds(auth.user.id))],
+    );
+  }
+
+  async getVisibleOwnerIds(userId: string): Promise<Set<string>> {
+    await this.getEditableOwnerIds(userId);
+    return this.snapshot?.visible.get(userId) ?? new Set();
+  }
+
   async getEditableOwnerIds(userId: string): Promise<Set<string>> {
     if (!this.snapshot || Date.now() - this.snapshot.loadedAt > 60_000) {
       const editable = new Map<string, Set<string>>();
+      const visible = new Map<string, Set<string>>();
       try {
         const table = await this.loadTable();
         const plan = await this.plan(table);
@@ -107,6 +121,7 @@ export class FolderPermissionsService extends BaseService {
             continue;
           }
           for (const [memberId, level] of members) {
+            visible.set(memberId, (visible.get(memberId) ?? new Set()).add(ownerId));
             if (level === AccessLevel.Edit) {
               editable.set(memberId, (editable.get(memberId) ?? new Set()).add(ownerId));
             }
@@ -115,7 +130,7 @@ export class FolderPermissionsService extends BaseService {
       } catch (error) {
         this.logger.warn(`Folder permissions: no editing rights loaded: ${(error as Error).message}`);
       }
-      this.snapshot = { loadedAt: Date.now(), editable };
+      this.snapshot = { loadedAt: Date.now(), editable, visible };
     }
     return this.snapshot.editable.get(userId) ?? new Set();
   }
