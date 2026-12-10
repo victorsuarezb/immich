@@ -67,7 +67,7 @@
   let showAdvanced = $state(false);
   let peoplePromise = $state<Promise<PersonResponseDto[]>>();
   let people = $state<PersonResponseDto[]>();
-  const tagsQuery = createQuery(() => ({ ...getSearchableTagsQuery(), enabled: !!searchManager.filter.tagIds?.size }));
+  const tagsQuery = createQuery(getSearchableTagsQuery);
   const tags = $derived(tagsQuery.data);
 
   let typeTitle = $derived(getSearchTypeTitle(searchManager.filter.queryType));
@@ -89,7 +89,7 @@
   let tagsTitle = $state<string>();
   let mediaTitle = $derived(getSearchMediaTitle(searchManager.filter.mediaType));
 
-  let filters = [
+  const filters = $derived([
     {
       name: 'type',
       icon: mdiMagnify,
@@ -114,7 +114,7 @@
       title: $t('places'),
       activeTitle: () => placesTitle,
     },
-    ...(authManager.authenticated && authManager.preferences.tags.enabled
+    ...(authManager.authenticated && (authManager.preferences.tags.enabled || (tags?.length ?? 0) > 0)
       ? [
           {
             name: 'tags',
@@ -130,7 +130,7 @@
       title: $t('media'),
       activeTitle: () => mediaTitle,
     },
-  ];
+  ]);
 
   const advancedFiltersSet = $derived(
     searchManager.filter.display.isArchive ||
