@@ -105,9 +105,67 @@ jobs:
         run: mise run //server:ci-unit
 
   build:
-    name: Build server image (amd64)
+    name: Build server image (${{ matrix.platform }})
     needs: [test]
     if: ${{ always() && needs.test.result == 'success' }}
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            arch: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          persist-credentials: false
+      - name: Read versions
+        id: version
+        run: echo "base=$(cat .fork/BASE)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ github.token }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            DEVICE=cpu
+            BUILD_ID=${{ github.run_id }}
+            BUILD_IMAGE=${{ steps.version.outputs.base }}-fp
+            BUILD_SOURCE_REF=${{ env.BRANCH }}
+            BUILD_SOURCE_COMMIT=${{ github.sha }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+      - name: Save digest
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          retention-days: 1
+
+  publish:
+    name: Publish multi-arch image
+    needs: [build]
+    if: ${{ always() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -122,27 +180,24 @@ jobs:
         run: |
           echo "base=$(cat .fork/BASE)" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ github.token }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: server/Dockerfile
-          platforms: linux/amd64
-          push: true
-          build-args: |
-            DEVICE=cpu
-            BUILD_ID=${{ github.run_id }}
-            BUILD_IMAGE=${{ steps.version.outputs.base }}-fp
-            BUILD_SOURCE_REF=${{ env.BRANCH }}
-            BUILD_SOURCE_COMMIT=${{ github.sha }}
-          tags: |
-            ${{ env.IMAGE }}:${{ steps.version.outputs.base }}-fp
-            ${{ env.IMAGE }}:${{ steps.version.outputs.base }}-fp-${{ steps.version.outputs.sha }}
-            ${{ env.IMAGE }}:fp-latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Create manifest list
+        working-directory: /tmp/digests
+        env:
+          BASE: ${{ steps.version.outputs.base }}
+          SHA: ${{ steps.version.outputs.sha }}
+        run: |
+          docker buildx imagetools create \
+            -t "$IMAGE:$BASE-fp" -t "$IMAGE:$BASE-fp-$SHA" -t "$IMAGE:fp-latest" \
+            $(printf "$IMAGE@sha256:%s " *)
+          docker buildx imagetools inspect "$IMAGE:$BASE-fp"
