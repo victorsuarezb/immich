@@ -35,7 +35,7 @@ export type ChangeSummary = {
 };
 
 const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
-  const response = await fetch(`${getBaseUrl()}/folder-permissions/${path}`, {
+  const response = await fetch(`${getBaseUrl()}/admin/folder-permissions/${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   });
