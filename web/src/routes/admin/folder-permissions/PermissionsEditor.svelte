@@ -28,9 +28,9 @@
   let newGroup = $state('');
   let query = $state('');
   let onlyShared = $state(false);
-  let showAllPeople = $state(false);
   let checkEmail = $state('');
   const expanded = new SvelteSet<string>();
+  const openGroups = new SvelteSet<string>();
 
   const load = async () => {
     try {
@@ -61,11 +61,30 @@
   });
 
   const parents = $derived(new Set(folders.map((path) => parentOf(path))));
-  const hasOverride = (email: string) => table?.units.some((unit) => Object.hasOwn(unit.people, email)) ?? false;
-  const peopleColumns = $derived(
-    showAllPeople ? people : people.filter((user) => hasOverride(user.email.toLowerCase())),
+  const NO_GROUP = '';
+  const membersOf = (group: string) =>
+    group === NO_GROUP
+      ? people.filter((user) => groupNames.every((name) => !table?.groups[name].includes(user.email.toLowerCase())))
+      : people.filter((user) => table?.groups[group]?.includes(user.email.toLowerCase()));
+  const columnGroups = $derived([...groupNames, ...(membersOf(NO_GROUP).length > 0 ? [NO_GROUP] : [])]);
+  const columns = $derived(
+    columnGroups.flatMap((group) => [
+      { group, user: undefined },
+      ...(openGroups.has(group) ? membersOf(group).map((user) => ({ group, user })) : []),
+    ]),
   );
-  const hiddenPeople = $derived(people.length - peopleColumns.length);
+  const getExceptions = (path: string, group: string) => {
+    const own = getOwnUnit(path);
+    return own ? membersOf(group).filter((user) => Object.hasOwn(own.people, user.email.toLowerCase())) : [];
+  };
+  const toggleGroup = (group: string) => {
+    if (openGroups.has(group)) {
+      openGroups.delete(group);
+    } else {
+      openGroups.add(group);
+    }
+  };
+
   const isShared = (path: string) =>
     !!getOwnUnit(path) || (table?.privatePaths.some((value) => value.toLowerCase() === path.toLowerCase()) ?? false);
   const flat = $derived(query.trim().length > 0 || onlyShared);
@@ -275,13 +294,6 @@
         {text.only_shared}
       </label>
       <label class="flex items-center gap-2">
-        <input type="checkbox" bind:checked={showAllPeople} />
-        {text.show_all_people}
-        {#if hiddenPeople > 0}
-          <span class="opacity-60">({hiddenPeople} {text.hidden})</span>
-        {/if}
-      </label>
-      <label class="flex items-center gap-2">
         {text.check_access}
         <select
           class="rounded-lg border border-gray-300 bg-transparent px-2 py-1 dark:border-gray-600"
@@ -314,11 +326,25 @@
                 {people.find((user) => user.email.toLowerCase() === checkEmail)?.name || checkEmail}
               </th>
             {/if}
-            {#each groupNames as group (group)}
-              <th class="p-2 whitespace-nowrap">{group} <span class="font-normal opacity-60">({text.group})</span></th>
-            {/each}
-            {#each peopleColumns as user (user.id)}
-              <th class="p-2 whitespace-nowrap">{user.name || user.email}</th>
+            {#each columns as column (`${column.group}:${column.user?.id ?? ''}`)}
+              {#if column.user}
+                <th class="bg-subtle p-2 font-normal whitespace-nowrap">{column.user.name || column.user.email}</th>
+              {:else}
+                {const open = $derived(openGroups.has(column.group))}
+                <th class="p-2 whitespace-nowrap">
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1"
+                    aria-label="{open ? text.hide_people : text.show_people} {column.group || text.no_group}"
+                    aria-expanded={open}
+                    onclick={() => toggleGroup(column.group)}
+                  >
+                    <Icon icon={open ? mdiChevronDown : mdiChevronRight} size="18" />
+                    {column.group || text.no_group}
+                    <span class="font-normal opacity-60">({membersOf(column.group).length})</span>
+                  </button>
+                </th>
+              {/if}
             {/each}
           </tr>
         </thead>
@@ -362,30 +388,47 @@
                 <td class="p-2 text-center font-semibold" class:opacity-60={level === 'none'}>{levelText(level)}</td>
               {/if}
               {#if isPrivate(path)}
-                <td class="p-2 opacity-60" colspan={groupNames.length + peopleColumns.length}>{text.private_note}</td>
+                <td class="p-2 opacity-60" colspan={columns.length}>{text.private_note}</td>
               {:else if own}
-                {#each groupNames as group (group)}
-                  <td class="p-2 text-center">{@render levelSelect(path, 'groups', group, own.groups[group])}</td>
-                {/each}
-                {#each peopleColumns as user (user.id)}
-                  <td class="p-2 text-center">
-                    {@render levelSelect(
-                      path,
-                      'people',
-                      user.email.toLowerCase(),
-                      own.people[user.email.toLowerCase()],
-                    )}
-                  </td>
+                {#each columns as column (`${column.group}:${column.user?.id ?? ''}`)}
+                  {#if column.user}
+                    <td class="bg-subtle p-2 text-center">
+                      {@render levelSelect(
+                        path,
+                        'people',
+                        column.user.email.toLowerCase(),
+                        own.people[column.user.email.toLowerCase()],
+                      )}
+                    </td>
+                  {:else}
+                    {const exceptions = $derived(openGroups.has(column.group) ? [] : getExceptions(path, column.group))}
+                    <td class="p-2 text-center whitespace-nowrap">
+                      {#if column.group !== NO_GROUP}
+                        {@render levelSelect(path, 'groups', column.group, own.groups[column.group])}
+                      {/if}
+                      {#if exceptions.length > 0}
+                        <button
+                          type="button"
+                          class="ms-1 text-xs text-primary underline"
+                          title={exceptions.map((user) => user.name || user.email).join(', ')}
+                          onclick={() => toggleGroup(column.group)}
+                        >
+                          {exceptions.length}
+                          {exceptions.length === 1 ? text.exception : text.exceptions}
+                        </button>
+                      {/if}
+                    </td>
+                  {/if}
                 {/each}
               {:else}
-                <td class="p-2 opacity-60" colspan={groupNames.length + peopleColumns.length}>
+                <td class="p-2 opacity-60" colspan={columns.length}>
                   {inherited ? `${text.same_as} ${inherited.path}` : text.not_shared}
                 </td>
               {/if}
             </tr>
           {:else}
             <tr>
-              <td class="p-4 opacity-60" colspan={3 + groupNames.length + peopleColumns.length}>{text.no_folders}</td>
+              <td class="p-4 opacity-60" colspan={3 + columns.length}>{text.no_folders}</td>
             </tr>
           {/each}
         </tbody>
