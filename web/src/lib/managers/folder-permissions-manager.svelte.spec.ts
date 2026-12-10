@@ -1,0 +1,48 @@
+import FolderPermissionsCanEdit from '#lib/managers/__test__/FolderPermissionsCanEdit.svelte';
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import { ACT_AS_HEADER, folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
+import { factory } from '#test/unit/factories.ts';
+import { render } from 'vitest-browser-svelte';
+
+describe('folderPermissionsManager', () => {
+  const unitId = 'unit-account-id';
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(Response.json({ editableOwnerIds: [unitId] }))),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('loads editing rights while rendering a component', async () => {
+    const user = factory.user();
+    authManager.setUser(user);
+    authManager.setPreferences(factory.preferences());
+
+    const screen = await render(FolderPermissionsCanEdit, { ownerId: unitId });
+
+    await expect.element(screen.getByTestId('can-edit')).toHaveTextContent('yes');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(folderPermissionsManager.canEdit(user.id)).toBe(true);
+    expect(folderPermissionsManager.canEdit('someone-else')).toBe(false);
+  });
+
+  it('groups changes by folder owner', () => {
+    const user = factory.user();
+    authManager.setUser(user);
+    folderPermissionsManager.remember([
+      { id: 'a', ownerId: unitId },
+      { id: 'b', ownerId: user.id },
+    ]);
+
+    const groups = folderPermissionsManager.groupByOwner(['a', 'b']);
+    expect(groups.get(unitId)).toEqual(['a']);
+    expect(groups.get(undefined)).toEqual(['b']);
+    expect(folderPermissionsManager.getRequestOptions(unitId)).toEqual({ headers: { [ACT_AS_HEADER]: unitId } });
+    expect(folderPermissionsManager.getRequestOptions()).toBeUndefined();
+  });
+});
