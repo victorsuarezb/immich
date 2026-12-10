@@ -1,6 +1,8 @@
 <script lang="ts">
   import {
     findUnit,
+    getAncestors,
+    getEffectiveLevel,
     getPanel,
     isSameOrBelow,
     parentOf,
@@ -11,7 +13,9 @@
     type PermissionTable,
   } from '#lib/folder-permissions/api.ts';
   import type { FolderPermissionsText } from '#lib/folder-permissions/text.ts';
-  import { Button, Heading, LoadingSpinner, Text, toastManager } from '@immich/ui';
+  import { Button, Heading, Icon, LoadingSpinner, Text, toastManager } from '@immich/ui';
+  import { mdiChevronDown, mdiChevronRight } from '@mdi/js';
+  import { SvelteSet } from 'svelte/reactivity';
 
   let { text }: { text: FolderPermissionsText } = $props();
 
@@ -22,12 +26,22 @@
   let problems = $state<string[]>([]);
   let result = $state<ApplyResult | null>(null);
   let newGroup = $state('');
+  let query = $state('');
+  let onlyShared = $state(false);
+  let showAllPeople = $state(false);
+  let checkEmail = $state('');
+  const expanded = new SvelteSet<string>();
 
   const load = async () => {
     try {
       const data = await getPanel();
       table = structuredClone(data.table);
       panel = data;
+      for (const path of [...data.table.units.map((unit) => unit.path), ...data.table.privatePaths]) {
+        for (const ancestor of getAncestors(path)) {
+          expanded.add(ancestor);
+        }
+      }
       loadError = null;
     } catch (error) {
       loadError = (error as Error).message;
@@ -45,6 +59,47 @@
     const extra = table.units.map(({ path }) => path).filter((path) => !panel?.folders.includes(path));
     return [...panel.folders, ...extra].sort((a, b) => a.localeCompare(b));
   });
+
+  const parents = $derived(new Set(folders.map((path) => parentOf(path))));
+  const hasOverride = (email: string) => table?.units.some((unit) => Object.hasOwn(unit.people, email)) ?? false;
+  const peopleColumns = $derived(
+    showAllPeople ? people : people.filter((user) => hasOverride(user.email.toLowerCase())),
+  );
+  const hiddenPeople = $derived(people.length - peopleColumns.length);
+  const isShared = (path: string) =>
+    !!getOwnUnit(path) || (table?.privatePaths.some((value) => value.toLowerCase() === path.toLowerCase()) ?? false);
+  const flat = $derived(query.trim().length > 0 || onlyShared);
+  const rows = $derived.by(() => {
+    const needle = query.trim().toLowerCase();
+    return folders.filter((path) => {
+      if (insidePrivate(path)) {
+        return false;
+      }
+      if (onlyShared && !isShared(path)) {
+        return false;
+      }
+      if (needle) {
+        return path.toLowerCase().includes(needle);
+      }
+      return onlyShared || getAncestors(path).every((ancestor) => expanded.has(ancestor));
+    });
+  });
+
+  const toggleExpanded = (path: string) => {
+    if (expanded.has(path)) {
+      expanded.delete(path);
+    } else {
+      expanded.add(path);
+    }
+  };
+
+  const expandAll = () => {
+    for (const path of parents) {
+      expanded.add(path);
+    }
+  };
+
+  const levelText = (level: AccessLevel) => (level === 'edit' ? text.edit : level === 'view' ? text.view : text.none);
 
   const isPrivate = (path: string) => table?.privatePaths.some((value) => isSameOrBelow(path, value)) ?? false;
   const insidePrivate = (path: string) =>
@@ -208,63 +263,128 @@
     <Heading size="small" class="mb-1">{text.folders}</Heading>
     <Text size="small" color="muted" class="mb-4">{text.folders_help}</Text>
 
-    <div class="overflow-x-auto">
+    <div class="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+      <input
+        class="rounded-lg border border-gray-300 bg-transparent px-3 py-2 dark:border-gray-600"
+        placeholder={text.search}
+        type="search"
+        bind:value={query}
+      />
+      <label class="flex items-center gap-2">
+        <input type="checkbox" bind:checked={onlyShared} />
+        {text.only_shared}
+      </label>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" bind:checked={showAllPeople} />
+        {text.show_all_people}
+        {#if hiddenPeople > 0}
+          <span class="opacity-60">({hiddenPeople} {text.hidden})</span>
+        {/if}
+      </label>
+      <label class="flex items-center gap-2">
+        {text.check_access}
+        <select
+          class="rounded-lg border border-gray-300 bg-transparent px-2 py-1 dark:border-gray-600"
+          bind:value={checkEmail}
+        >
+          <option value="">—</option>
+          {#each people as user (user.id)}
+            <option value={user.email.toLowerCase()}>{user.name || user.email}</option>
+          {/each}
+        </select>
+      </label>
+      {#if !flat}
+        <Button size="small" variant="ghost" onclick={expandAll}>{text.expand_all}</Button>
+        <Button size="small" variant="ghost" onclick={() => expanded.clear()}>{text.collapse_all}</Button>
+      {/if}
+    </div>
+
+    <div class="max-h-[70vh] overflow-auto rounded-xl border border-gray-200 dark:border-gray-700">
       <table class="w-full text-sm" data-testid="folder-permissions-table">
-        <thead>
+        <thead class="sticky top-0 z-20 bg-light">
           <tr class="border-b border-gray-300 dark:border-gray-600">
-            <th class="p-2 text-start">{text.folder}</th>
+            <th class="sticky inset-s-0 z-30 bg-light p-2 text-start">{text.folder}</th>
             <th class="p-2">{text.private}</th>
             <th class="p-2">{text.own}</th>
+            {#if checkEmail}
+              <th class="p-2 whitespace-nowrap">
+                {text.access_of}
+                {people.find((user) => user.email.toLowerCase() === checkEmail)?.name || checkEmail}
+              </th>
+            {/if}
             {#each groupNames as group (group)}
               <th class="p-2 whitespace-nowrap">{group} <span class="font-normal opacity-60">({text.group})</span></th>
             {/each}
-            {#each people as user (user.id)}
+            {#each peopleColumns as user (user.id)}
               <th class="p-2 whitespace-nowrap">{user.name || user.email}</th>
             {/each}
           </tr>
         </thead>
         <tbody>
-          {#each folders as path (path)}
-            {#if !insidePrivate(path)}
-              {const own = $derived(getOwnUnit(path))}
-              {const inherited = $derived(own ? undefined : findUnit(table, path))}
-              <tr class="border-b border-gray-200 dark:border-gray-700">
-                <td
-                  class="p-2 whitespace-nowrap"
-                  style:padding-inline-start="{0.5 + depth(path) * 1.25}rem"
-                  title={path}
-                >
-                  {leaf(path)}
-                </td>
-                <td class="p-2 text-center">
-                  <input type="checkbox" checked={isPrivate(path)} onchange={() => togglePrivate(path)} />
-                </td>
-                <td class="p-2 text-center">
-                  <input type="checkbox" checked={!!own} disabled={isPrivate(path)} onchange={() => toggleOwn(path)} />
-                </td>
-                {#if isPrivate(path)}
-                  <td class="p-2 opacity-60" colspan={groupNames.length + people.length}>{text.private_note}</td>
-                {:else if own}
-                  {#each groupNames as group (group)}
-                    <td class="p-2 text-center">{@render levelSelect(path, 'groups', group, own.groups[group])}</td>
-                  {/each}
-                  {#each people as user (user.id)}
-                    <td class="p-2 text-center">
-                      {@render levelSelect(
-                        path,
-                        'people',
-                        user.email.toLowerCase(),
-                        own.people[user.email.toLowerCase()],
-                      )}
-                    </td>
-                  {/each}
+          {#each rows as path (path)}
+            {const own = $derived(getOwnUnit(path))}
+            {const inherited = $derived(own ? undefined : findUnit(table, path))}
+            <tr class="border-b border-gray-200 dark:border-gray-700">
+              <td
+                class="sticky inset-s-0 z-10 bg-light p-2 whitespace-nowrap"
+                style:padding-inline-start={flat ? undefined : `${0.5 + depth(path) * 1.25}rem`}
+                title={path}
+              >
+                {#if flat}
+                  {path}
                 {:else}
-                  <td class="p-2 opacity-60" colspan={groupNames.length + people.length}>
-                    {inherited ? `${text.same_as} ${inherited.path}` : text.not_shared}
-                  </td>
+                  <span class="inline-flex items-center gap-1">
+                    {#if parents.has(path) && !isPrivate(path)}
+                      <button
+                        type="button"
+                        aria-label="{expanded.has(path) ? text.collapse : text.expand} {path}"
+                        onclick={() => toggleExpanded(path)}
+                      >
+                        <Icon icon={expanded.has(path) ? mdiChevronDown : mdiChevronRight} size="18" />
+                      </button>
+                    {:else}
+                      <span class="inline-block w-[18px]"></span>
+                    {/if}
+                    {leaf(path)}
+                  </span>
                 {/if}
-              </tr>
-            {/if}
+              </td>
+              <td class="p-2 text-center">
+                <input type="checkbox" checked={isPrivate(path)} onchange={() => togglePrivate(path)} />
+              </td>
+              <td class="p-2 text-center">
+                <input type="checkbox" checked={!!own} disabled={isPrivate(path)} onchange={() => toggleOwn(path)} />
+              </td>
+              {#if checkEmail}
+                {const level = $derived(getEffectiveLevel(table, path, checkEmail))}
+                <td class="p-2 text-center font-semibold" class:opacity-60={level === 'none'}>{levelText(level)}</td>
+              {/if}
+              {#if isPrivate(path)}
+                <td class="p-2 opacity-60" colspan={groupNames.length + peopleColumns.length}>{text.private_note}</td>
+              {:else if own}
+                {#each groupNames as group (group)}
+                  <td class="p-2 text-center">{@render levelSelect(path, 'groups', group, own.groups[group])}</td>
+                {/each}
+                {#each peopleColumns as user (user.id)}
+                  <td class="p-2 text-center">
+                    {@render levelSelect(
+                      path,
+                      'people',
+                      user.email.toLowerCase(),
+                      own.people[user.email.toLowerCase()],
+                    )}
+                  </td>
+                {/each}
+              {:else}
+                <td class="p-2 opacity-60" colspan={groupNames.length + peopleColumns.length}>
+                  {inherited ? `${text.same_as} ${inherited.path}` : text.not_shared}
+                </td>
+              {/if}
+            </tr>
+          {:else}
+            <tr>
+              <td class="p-4 opacity-60" colspan={3 + groupNames.length + peopleColumns.length}>{text.no_folders}</td>
+            </tr>
           {/each}
         </tbody>
       </table>
