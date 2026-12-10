@@ -1,4 +1,4 @@
-import { load as loadYaml } from 'js-yaml';
+import { dump as dumpYaml, load as loadYaml } from 'js-yaml';
 import { posix } from 'node:path';
 import { z } from 'zod';
 
@@ -237,4 +237,23 @@ export const getMembers = (table: PermissionTable, unit: PermissionUnit) => {
     }
   }
   return members;
+};
+
+export const serializePermissionTable = (table: PermissionTable): string => {
+  const units: Record<string, { groups?: Record<string, AccessLevel>; people?: Record<string, AccessLevel> }> = {};
+  for (const unit of table.units) {
+    const entry: { groups?: Record<string, AccessLevel>; people?: Record<string, AccessLevel> } = {};
+    if (Object.keys(unit.groups).length > 0) {
+      entry.groups = unit.groups;
+    }
+    if (Object.keys(unit.people).length > 0) {
+      entry.people = unit.people;
+    }
+    units[unit.path] = entry;
+  }
+
+  return dumpYaml(
+    { root: table.root, private: table.privatePaths, units, groups: table.groups },
+    { lineWidth: -1, noRefs: true, sortKeys: false },
+  );
 };

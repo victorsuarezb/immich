@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
@@ -19,5 +19,50 @@ export class FolderPermissionsController {
   })
   getMyFolderPermissions(@Auth() auth: AuthDto): Promise<{ editableOwnerIds: string[] }> {
     return this.service.getMine(auth);
+  }
+
+  @Get('panel')
+  @Authenticated({ admin: true })
+  @Endpoint({
+    summary: 'Get the permission table',
+    description: 'Get the permission table, the users and the folders that can be shared.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getFolderPermissionsPanel() {
+    return this.service.getPanel();
+  }
+
+  @Put('table')
+  @Authenticated({ admin: true })
+  @Endpoint({
+    summary: 'Save the permission table',
+    description: 'Validate and save the permission table, then apply it.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  saveFolderPermissionsTable(@Body() body: unknown) {
+    return this.service.saveTable(body);
+  }
+
+  @Get('changes')
+  @Authenticated({ admin: true })
+  @Endpoint({
+    summary: 'Get the change log',
+    description: 'List the latest changes made by editors of shared folders.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getFolderPermissionsChanges() {
+    return this.service.getChanges();
+  }
+
+  @Post('changes/undo')
+  @Authenticated({ admin: true })
+  @HttpCode(HttpStatus.OK)
+  @Endpoint({
+    summary: 'Undo a change',
+    description: 'Restore the values that photos had before a change made by an editor.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  undoFolderPermissionsChange(@Auth() auth: AuthDto, @Body() body: { at: string }) {
+    return this.service.undoChange(auth, body?.at ?? '');
   }
 }

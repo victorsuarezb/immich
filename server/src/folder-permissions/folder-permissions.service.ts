@@ -1,6 +1,7 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
-import { appendFile, mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { dump as dumpYaml } from 'js-yaml';
+import { appendFile, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { dirname, posix } from 'node:path';
 import { OnEvent } from 'src/decorators.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { PersonUserRole } from 'src/dtos/person.dto.js';
@@ -12,22 +13,34 @@ import {
   getAlbumName,
   planAlbums,
 } from 'src/folder-permissions/album-plan.js';
-import { ApplierAction, ApplierPlan, planApply } from 'src/folder-permissions/applier-plan.js';
+import { ApplierAction, ApplierPlan, isUnitEmail, planApply } from 'src/folder-permissions/applier-plan.js';
+import {
+  AssetSnapshot,
+  ChangeEntry,
+  UNDO_METHOD,
+  getUndoExif,
+  parseChangeLog,
+  summarizeChanges,
+} from 'src/folder-permissions/change-log.js';
 import { DelegationRequest, decideDelegation } from 'src/folder-permissions/delegation.js';
 import {
   AccessLevel,
   PermissionTable,
   PermissionTableError,
+  isSameOrBelow,
   parsePermissionTable,
+  serializePermissionTable,
 } from 'src/folder-permissions/permission-table.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
+import { updateLockedColumns } from 'src/utils/database.js';
 import { handlePromiseError } from 'src/utils/misc.js';
 
 export const FOLDER_PERMISSIONS_FILE = process.env.FOLDER_PERMISSIONS_FILE ?? '/folder-permissions/permissions.yaml';
 export const ALBUM_SYNC_DELAY_MS = 30_000;
 export const FOLDER_PERMISSIONS_LOG = process.env.FOLDER_PERMISSIONS_LOG ?? '/data/folder-permissions/changes.jsonl';
+export const FOLDER_PERMISSIONS_BACKUPS = process.env.FOLDER_PERMISSIONS_BACKUPS ?? '/data/folder-permissions/backups';
 export const FOLDER_PERMISSIONS_CRON = process.env.FOLDER_PERMISSIONS_CRON ?? '30 3 * * *';
 
 export type ApplyResult = {
@@ -47,8 +60,7 @@ export class FolderPermissionsService extends BaseService {
 
   @OnEvent({ name: 'JobSuccess', workers: [ImmichWorker.Microservices] })
   onJobSuccess({ job }: ArgOf<'JobSuccess'>) {
-    const table = this.table;
-    if (job.name !== JobName.LibrarySyncFiles || !table) {
+    if (job.name !== JobName.LibrarySyncFiles || !this.table) {
       return;
     }
 
@@ -56,11 +68,14 @@ export class FolderPermissionsService extends BaseService {
     this.albumSyncTimer = setTimeout(
       () =>
         handlePromiseError(
-          this.syncAlbums(table).then((errors) => {
-            for (const error of errors) {
-              this.logger.warn(`Folder permissions: ${error}`);
-            }
-          }),
+          this.loadTable()
+            .catch(() => this.table)
+            .then((table) => (table ? this.syncAlbums(table) : []))
+            .then((errors) => {
+              for (const error of errors) {
+                this.logger.warn(`Folder permissions: ${error}`);
+              }
+            }),
           this.logger,
         ),
       ALBUM_SYNC_DELAY_MS,
@@ -179,14 +194,14 @@ export class FolderPermissionsService extends BaseService {
     };
   }
 
-  private async recordChange(auth: AuthDto, ownerId: string, request: DelegationRequest, assetIds: string[]) {
-    const before = [];
+  private async snapshotAssets(ownerId: string, assetIds: string[]): Promise<AssetSnapshot[]> {
+    const before: AssetSnapshot[] = [];
     for (const assetId of assetIds.slice(0, 1000)) {
       const asset = await this.assetRepository.getById(assetId, { exifInfo: true });
       if (asset && asset.ownerId === ownerId) {
         before.push({
           id: asset.id,
-          dateTimeOriginal: asset.exifInfo?.dateTimeOriginal ?? null,
+          dateTimeOriginal: (asset.exifInfo?.dateTimeOriginal as unknown as string | null) ?? null,
           timeZone: asset.exifInfo?.timeZone ?? null,
           latitude: asset.exifInfo?.latitude ?? null,
           longitude: asset.exifInfo?.longitude ?? null,
@@ -195,6 +210,11 @@ export class FolderPermissionsService extends BaseService {
         });
       }
     }
+    return before;
+  }
+
+  private async recordChange(auth: AuthDto, ownerId: string, request: DelegationRequest, assetIds: string[]) {
+    const before = await this.snapshotAssets(ownerId, assetIds);
 
     const entry = {
       at: new Date().toISOString(),
@@ -203,17 +223,133 @@ export class FolderPermissionsService extends BaseService {
       ownerId,
       method: request.method,
       path: request.path,
-      body: request.body,
+      body: (request.body ?? {}) as Record<string, unknown>,
       before,
     };
 
     try {
-      await mkdir(dirname(FOLDER_PERMISSIONS_LOG), { recursive: true });
-      await appendFile(FOLDER_PERMISSIONS_LOG, `${JSON.stringify(entry)}\n`);
+      await this.appendChange(entry);
     } catch (error) {
       this.logger.error(`Folder permissions: could not write the change log: ${(error as Error).message}`);
       throw new ForbiddenException('Changes cannot be recorded right now, so editing is paused');
     }
+  }
+
+  private async appendChange(entry: ChangeEntry) {
+    await mkdir(dirname(FOLDER_PERMISSIONS_LOG), { recursive: true });
+    await appendFile(FOLDER_PERMISSIONS_LOG, `${JSON.stringify(entry)}\n`);
+  }
+
+  private async readChanges(): Promise<ChangeEntry[]> {
+    try {
+      return parseChangeLog(await readFile(FOLDER_PERMISSIONS_LOG, 'utf8'));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return [];
+      }
+      throw error;
+    }
+  }
+
+  async getChanges(limit = 300) {
+    const summaries = summarizeChanges(await this.readChanges());
+    return summaries.toReversed().slice(0, limit);
+  }
+
+  async undoChange(auth: AuthDto, at: string) {
+    const summaries = summarizeChanges(await this.readChanges());
+    const change = summaries.find((summary) => summary.at === at);
+    if (!change || change.undoOf) {
+      throw new BadRequestException('Change not found');
+    }
+    if (change.undone) {
+      throw new BadRequestException('This change was already undone');
+    }
+
+    const assetIds = change.before.map(({ id }) => id);
+    const current = await this.snapshotAssets(change.ownerId, assetIds);
+    await this.appendChange({
+      at: new Date().toISOString(),
+      userId: auth.user.id,
+      email: auth.user.email,
+      ownerId: change.ownerId,
+      method: UNDO_METHOD,
+      path: '',
+      body: {},
+      before: current,
+      undoOf: change.at,
+    });
+
+    const currentIds = new Set(current.map(({ id }) => id));
+    for (const snapshot of change.before) {
+      if (!currentIds.has(snapshot.id)) {
+        continue;
+      }
+      await this.assetRepository.upsertExif({
+        exif: updateLockedColumns({ assetId: snapshot.id, ...getUndoExif(snapshot, change.fields) }),
+        lockedPropertiesBehavior: 'append',
+      });
+      await this.jobRepository.queue({ name: JobName.SidecarWrite, data: { id: snapshot.id } });
+    }
+
+    return { restored: current.length };
+  }
+
+  async getPanel() {
+    const table = await this.loadTable();
+    const allUsers = await this.userRepository.getList();
+    const users = allUsers
+      .filter((user) => !isUnitEmail(user.email))
+      .map((user) => ({ id: user.id, email: user.email, name: user.name, isAdmin: user.isAdmin }));
+    return { table, users, folders: await this.listFolders(table) };
+  }
+
+  private async listFolders(table: PermissionTable, maxDepth = 3) {
+    const folders: string[] = [];
+    const walk = async (relative: string, depth: number) => {
+      let entries;
+      try {
+        entries = await readdir(posix.join(table.root, relative), { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name.startsWith('@')) {
+          continue;
+        }
+        const path = relative ? `${relative}/${entry.name}` : entry.name;
+        if (table.privatePaths.some((privatePath) => isSameOrBelow(path, privatePath))) {
+          continue;
+        }
+        folders.push(path);
+        if (depth < maxDepth) {
+          await walk(path, depth + 1);
+        }
+      }
+    };
+    await walk('', 1);
+    return folders.sort((a, b) => a.localeCompare(b));
+  }
+
+  async saveTable(input: unknown): Promise<ApplyResult> {
+    let table: PermissionTable;
+    try {
+      table = parsePermissionTable(dumpYaml(input ?? {}));
+    } catch (error) {
+      if (error instanceof PermissionTableError) {
+        throw new BadRequestException(error.problems.join('\n'));
+      }
+      throw error;
+    }
+
+    await mkdir(FOLDER_PERMISSIONS_BACKUPS, { recursive: true });
+    const stamp = new Date().toISOString().replaceAll(':', '-');
+    await copyFile(FOLDER_PERMISSIONS_FILE, posix.join(FOLDER_PERMISSIONS_BACKUPS, `permissions-${stamp}.yaml`)).catch(
+      () => {},
+    );
+    await writeFile(FOLDER_PERMISSIONS_FILE, serializePermissionTable(table));
+    this.snapshot = null;
+    return this.apply();
   }
 
   async loadTable(): Promise<PermissionTable> {

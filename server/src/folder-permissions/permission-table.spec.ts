@@ -7,6 +7,7 @@ import {
   getLibraryLayout,
   getMembers,
   parsePermissionTable,
+  serializePermissionTable,
 } from 'src/folder-permissions/permission-table.js';
 
 const example = `
@@ -211,5 +212,29 @@ describe('getLibraryLayout', () => {
   it('excludes private folders inside a unit', () => {
     const parsed = parsePermissionTable('private: [Familia/Diario]\nunits:\n  Familia:\n');
     expect(getLibraryLayout(parsed, parsed.units[0]).exclusionPatterns).toEqual(['/Familia/Diario/**']);
+  });
+});
+
+describe('serializePermissionTable', () => {
+  it('writes a table that reads back the same', () => {
+    const table = parsePermissionTable(`
+root: /mnt/nas
+private: [Personal]
+units:
+  Familia:
+    groups:
+      cercana: ver
+  Familia/Viajes:
+    people:
+      Andrea@x.com: edit
+  Vic_and_Girls:
+groups:
+  cercana: [padre@x.com, madre@x.com]
+`);
+
+    const text = serializePermissionTable(table);
+
+    expect(parsePermissionTable(text)).toEqual(table);
+    expect(text).toContain('Familia/Viajes:\n    people:\n      andrea@x.com: edit');
   });
 });
