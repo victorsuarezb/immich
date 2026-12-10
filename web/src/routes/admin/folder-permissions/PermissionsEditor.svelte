@@ -109,12 +109,12 @@
     table.units = table.units.filter((unit) => !isSameOrBelow(unit.path, path));
   };
 
-  const setLevel = (path: string, kind: 'groups' | 'people', key: string, level: AccessLevel) => {
+  const setLevel = (path: string, kind: 'groups' | 'people', key: string, level: AccessLevel | 'inherit') => {
     const unit = getOwnUnit(path);
     if (!unit) {
       return;
     }
-    if (level === 'none') {
+    if (level === 'inherit' || (kind === 'groups' && level === 'none')) {
       delete unit[kind][key];
     } else {
       unit[kind][key] = level;
@@ -147,9 +147,12 @@
 {#snippet levelSelect(path: string, kind: 'groups' | 'people', key: string, value: AccessLevel | undefined)}
   <select
     class="rounded-lg border border-gray-300 bg-transparent px-2 py-1 text-sm dark:border-gray-600"
-    value={value ?? 'none'}
-    onchange={(event) => setLevel(path, kind, key, event.currentTarget.value as AccessLevel)}
+    value={value ?? (kind === 'people' ? 'inherit' : 'none')}
+    onchange={(event) => setLevel(path, kind, key, event.currentTarget.value as AccessLevel | 'inherit')}
   >
+    {#if kind === 'people'}
+      <option value="inherit">{text.by_group}</option>
+    {/if}
     <option value="none">{text.none}</option>
     <option value="view">{text.view}</option>
     <option value="edit">{text.edit}</option>
