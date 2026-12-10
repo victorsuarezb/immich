@@ -1,9 +1,9 @@
 <script lang="ts">
   import Combobox, { type ComboBoxOption } from '#lib/components/shared-components/Combobox.svelte';
+  import { getSearchableTagsQuery } from '#lib/folder-permissions/tags.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { searchManager } from '#lib/managers/search-manager.svelte.ts';
   import { createQuery } from '#lib/queries/client.ts';
-  import { getAllTagsQuery } from '#lib/queries/tag.query.ts';
   import { Button, Text } from '@immich/ui';
   import { mdiClose } from '@mdi/js';
   import { t } from 'svelte-i18n';
@@ -19,7 +19,7 @@
 
   let container = $state<HTMLDivElement>();
   let selectedTags = $derived(searchManager.filter.tagIds);
-  const query = createQuery(getAllTagsQuery);
+  const query = createQuery(getSearchableTagsQuery);
   const allTags = $derived(query.data ?? []);
   let tagMap = $derived(Object.fromEntries(allTags.map((tag) => [tag.id, tag])));
   let selectedOption = $state(undefined);
@@ -53,7 +53,7 @@
   };
 </script>
 
-{#if authManager.authenticated && authManager.preferences.tags.enabled}
+{#if authManager.authenticated && (authManager.preferences.tags.enabled || allTags.length > 0)}
   <div data-testid="search-tags-section" bind:this={container} tabindex="-1">
     <form autocomplete="off" id="create-tag-form">
       <Text class="pb-5">{$t('search_filter_tags_description')}</Text>

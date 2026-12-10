@@ -57,6 +57,7 @@ const es = {
   location: 'ubicación',
   description: 'descripción',
   rating: 'estrellas',
+  tags: 'etiquetas',
 };
 
 const en: typeof es = {
@@ -117,6 +118,7 @@ const en: typeof es = {
   location: 'location',
   description: 'description',
   rating: 'rating',
+  tags: 'tags',
 };
 
 export type FolderPermissionsText = typeof es;
