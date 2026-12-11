@@ -2,21 +2,25 @@ import ContributePhotos from '#lib/folder-permissions/ContributePhotos.svelte';
 import { getFolderPermissionsText } from '#lib/folder-permissions/text.ts';
 import { render } from 'vitest-browser-svelte';
 
+const folders = {
+  inbox: 'Aportaciones/Jose Suarez',
+  folders: [
+    { ownerId: 'unit-a', path: 'Familia', albums: ['Familia'] },
+    { ownerId: 'unit-b', path: 'Familia Suarez', albums: ['Familia Suarez/Bodas'] },
+  ],
+};
+
+const photo = (name: string) => new File(['a'], name, { type: 'image/jpeg' });
+
 describe('ContributePhotos', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
+  let answer: unknown;
 
   beforeEach(() => {
+    answer = folders;
     fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url.endsWith('/folder-permissions/contributions')) {
-        return Promise.resolve(
-          Response.json({
-            folderName: 'Jose Suarez',
-            folders: [
-              { ownerId: 'unit-a', path: 'Familia', albums: [] },
-              { ownerId: 'unit-b', path: 'Familia Suarez', albums: ['Familia Suarez/Bodas'] },
-            ],
-          }),
-        );
+        return Promise.resolve(Response.json(answer));
       }
       if (url.includes('/contributions/files')) {
         const file = (init?.body as FormData).get('file') as File;
@@ -35,34 +39,27 @@ describe('ContributePhotos', () => {
     vi.unstubAllGlobals();
   });
 
-  it('uploads the chosen photos to the chosen folder and records them', async () => {
+  const finishBody = () =>
+    fetchMock.mock.calls.find(([url]) => String(url).includes('/contributions/finish'))?.[1]?.body as string;
+
+  it('uploads the chosen photos to an existing folder and records them', async () => {
     const screen = await render(ContributePhotos, { text: getFolderPermissionsText('es') });
 
-    await expect.element(screen.getByText('Se guardarán en: Familia/Aportaciones/Jose Suarez')).toBeVisible();
-    await screen.getByRole('combobox').first().selectOptions('Familia Suarez');
-    await expect.element(screen.getByText('Se guardarán en: Familia Suarez/Aportaciones/Jose Suarez')).toBeVisible();
-
-    await screen
-      .getByTestId('contribute-input')
-      .upload([
-        new File(['a'], 'boda.jpg', { type: 'image/jpeg' }),
-        new File(['b'], 'mala.jpg', { type: 'image/jpeg' }),
-      ]);
+    await expect.element(screen.getByText('Se guardarán en: Familia', { exact: true })).toBeVisible();
+    await screen.getByRole('combobox').selectOptions('Familia Suarez/Bodas');
+    await screen.getByTestId('contribute-input').upload([photo('boda.jpg'), photo('mala.jpg')]);
     await screen.getByRole('button', { name: 'Subir (2)' }).click();
 
     await expect.element(screen.getByText('No se pudo subir: Disk full')).toBeVisible();
     await expect.element(screen.getByText('Subida', { exact: true })).toBeVisible();
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/contributions/files?ownerId=unit-b'),
+      expect.stringContaining('/contributions/files?ownerId=unit-b&album=Familia+Suarez%2FBodas'),
       expect.objectContaining({ method: 'POST' }),
     );
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/contributions/finish'),
-      expect.objectContaining({ body: JSON.stringify({ ownerId: 'unit-b', files: ['boda.jpg'] }) }),
-    );
+    expect(JSON.parse(finishBody())).toEqual({ ownerId: 'unit-b', album: 'Familia Suarez/Bodas', files: ['boda.jpg'] });
   });
 
-  it('saves straight into the album it was opened from', async () => {
+  it('starts on the album it was opened from', async () => {
     const screen = await render(ContributePhotos, {
       text: getFolderPermissionsText('es'),
       initialOwnerId: 'unit-b',
@@ -70,25 +67,45 @@ describe('ContributePhotos', () => {
     });
 
     await expect.element(screen.getByText('Se guardarán en: Familia Suarez/Bodas')).toBeVisible();
-    await screen.getByTestId('contribute-input').upload(new File(['a'], 'boda.jpg', { type: 'image/jpeg' }));
+  });
+
+  it('creates a new folder inside the chosen one', async () => {
+    const screen = await render(ContributePhotos, { text: getFolderPermissionsText('es') });
+
+    await screen.getByLabelText('En una carpeta nueva').click();
+    await screen.getByRole('textbox').fill('Navidades 2027');
+    await expect.element(screen.getByText('Se guardarán en: Familia/Navidades 2027')).toBeVisible();
+    await screen.getByTestId('contribute-input').upload(photo('a.jpg'));
     await screen.getByRole('button', { name: 'Subir (1)' }).click();
 
-    await vi.waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining('/contributions/finish'),
-        expect.objectContaining({
-          body: JSON.stringify({ ownerId: 'unit-b', files: ['boda.jpg'], album: 'Familia Suarez/Bodas' }),
-        }),
-      ),
-    );
+    await vi.waitFor(() => expect(finishBody()).toBeDefined());
+    expect(JSON.parse(finishBody())).toEqual({
+      ownerId: 'unit-a',
+      album: 'Familia',
+      newFolder: 'Navidades 2027',
+      files: ['a.jpg'],
+    });
+  });
+
+  it('lets people who only view leave photos in their contributions', async () => {
+    answer = { inbox: 'Aportaciones/Madre', folders: [] };
+    const screen = await render(ContributePhotos, { text: getFolderPermissionsText('es') });
+
+    await expect.element(screen.getByText(/Solo las veréis tú y el administrador/)).toBeVisible();
+    await expect.element(screen.getByText('Se guardarán en: Aportaciones/Madre')).toBeVisible();
+    await screen.getByTestId('contribute-input').upload(photo('a.jpg'));
+    await screen.getByRole('button', { name: 'Subir (1)' }).click();
+
+    await vi.waitFor(() => expect(finishBody()).toBeDefined());
+    expect(JSON.parse(finishBody())).toEqual({ inbox: true, files: ['a.jpg'] });
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('album=Familia+Suarez%2FBodas'),
+      expect.stringContaining('/contributions/files?inbox=true'),
       expect.objectContaining({ method: 'POST' }),
     );
   });
 
-  it('explains when the user cannot add photos anywhere', async () => {
-    fetchMock.mockResolvedValue(Response.json({ folderName: 'Madre', folders: [] }));
+  it('explains when the user cannot add photos', async () => {
+    answer = { inbox: null, folders: [] };
 
     const screen = await render(ContributePhotos, { text: getFolderPermissionsText('es') });
 
