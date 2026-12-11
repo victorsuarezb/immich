@@ -207,7 +207,7 @@ export class FolderPermissionsService extends BaseService {
 
   async delegate(request: DelegationRequest, auth: AuthDto, afterSuccess: AfterSuccess = () => {}): Promise<AuthDto> {
     if (request.header === undefined) {
-      await this.refuseMerge(request, auth);
+      await this.watchMerge(request, auth, afterSuccess);
       await this.watchNameChanges(request, auth, afterSuccess);
       return auth;
     }
@@ -321,13 +321,75 @@ export class FolderPermissionsService extends BaseService {
     }));
   }
 
-  private async refuseMerge(request: DelegationRequest, auth: AuthDto) {
-    if (!isMergeRequest(request) || auth.user.isAdmin) {
+  private async watchMerge(request: DelegationRequest, auth: AuthDto, afterSuccess: AfterSuccess) {
+    if (!isMergeRequest(request)) {
       return;
     }
     await this.getEditableOwnerIds(auth.user.id);
     if (this.isMergeRestricted(auth)) {
       throw new ForbiddenException('Only the administrator can merge people');
+    }
+    if (!this.snapshot?.active) {
+      return;
+    }
+
+    const ids = (request.body as { ids?: unknown } | undefined)?.ids;
+    if (!Array.isArray(ids) || ids.length < 2 || ids.some((id) => typeof id !== 'string')) {
+      return;
+    }
+    const mine = new Set<string>();
+    for (const id of ids as string[]) {
+      if (await this.personRepository.getByGroupId({ ownerId: auth.user.id, personGroupId: id })) {
+        mine.add(id);
+      }
+    }
+    const [targetId, ...sourceIds] = (ids as string[]).filter((id) => mine.has(id));
+    if (targetId && sourceIds.length > 0) {
+      afterSuccess(() => this.completeMerge(targetId, sourceIds));
+    }
+  }
+
+  private async completeMerge(targetId: string, sourceIds: string[]) {
+    const ownerIds = new Set<string>();
+    for (const sourceId of sourceIds) {
+      await this.personRepository.reassignFaces({ oldPersonGroupId: sourceId, newPersonGroupId: targetId });
+      const people = await this.personRepository.getForMergePerson([sourceId, targetId]);
+      const targets = new Map(
+        people.filter((person) => person.personGroupId === targetId).map((person) => [person.ownerId, person]),
+      );
+      const sources = people.filter((person) => person.personGroupId === sourceId);
+
+      for (const source of sources) {
+        ownerIds.add(source.ownerId);
+        const target = targets.get(source.ownerId);
+        if (!target) {
+          await this.personRepository.updateGroupId({
+            ownerId: source.ownerId,
+            oldPersonGroupId: sourceId,
+            newPersonGroupId: targetId,
+          });
+          continue;
+        }
+        const name = !target.name && source.name ? source.name : undefined;
+        const birthDate = !target.birthDate && source.birthDate ? source.birthDate : undefined;
+        if (name !== undefined || birthDate !== undefined) {
+          await this.personRepository.update({ ownerId: source.ownerId, personGroupId: targetId, name, birthDate });
+        }
+        const deleted = await this.personRepository.delete([sourceId], source.ownerId);
+        for (const { thumbnailPath } of deleted) {
+          if (thumbnailPath) {
+            await this.storageRepository.unlink(thumbnailPath).catch(() => {});
+          }
+        }
+      }
+    }
+
+    await this.personRepository.deleteEmptyGroups();
+    if (ownerIds.size > 0) {
+      this.resourceRepository.send({
+        userIds: [...ownerIds],
+        changed: [Resource.people(), Resource.searchPerson(), Resource.faces()],
+      });
     }
   }
 

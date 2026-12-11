@@ -478,5 +478,44 @@ describe(FolderPermissionsService.name, () => {
         sut.delegate(request, { ...editor, user: { ...editor.user, isAdmin: true } }),
       ).resolves.toBeDefined();
     });
+
+    it('finishes a merge by the administrator in every account', async () => {
+      const ines = '00000000-0000-4000-8000-000000000005';
+      const admin = { user: { id: 'admin', email: 'victor@x.com', isAdmin: true }, session } as any;
+      const tasks: (() => Promise<void>)[] = [];
+      mocks.person.getByGroupId.mockResolvedValue({ name: 'x' } as any);
+      mocks.person.getForMergePerson.mockResolvedValue([
+        { ownerId: unitId, personGroupId: ana, name: 'Ana Pérez', birthDate: null },
+        { ownerId: unitId, personGroupId: ines, name: 'Ana Perez', birthDate: '1950-01-01' },
+        { ownerId: 'amiga', personGroupId: ines, name: 'Ana Perez', birthDate: null },
+      ] as any);
+      mocks.person.delete.mockResolvedValue([{ thumbnailPath: '/thumbs/x.jpeg' }] as any);
+      mocks.storage.unlink.mockResolvedValue();
+
+      await sut.delegate(
+        { method: 'POST', path: '/api/people/merge', body: { ids: [ana, ines] }, header: undefined },
+        admin,
+        (task) => {
+          tasks.push(task);
+        },
+      );
+      await tasks[0]();
+
+      expect(mocks.person.reassignFaces).toHaveBeenCalledWith({ oldPersonGroupId: ines, newPersonGroupId: ana });
+      expect(mocks.person.update).toHaveBeenCalledWith({
+        ownerId: unitId,
+        personGroupId: ana,
+        name: undefined,
+        birthDate: '1950-01-01',
+      });
+      expect(mocks.person.delete).toHaveBeenCalledWith([ines], unitId);
+      expect(mocks.storage.unlink).toHaveBeenCalledWith('/thumbs/x.jpeg');
+      expect(mocks.person.updateGroupId).toHaveBeenCalledWith({
+        ownerId: 'amiga',
+        oldPersonGroupId: ines,
+        newPersonGroupId: ana,
+      });
+      expect(mocks.person.deleteEmptyGroups).toHaveBeenCalled();
+    });
   });
 });
