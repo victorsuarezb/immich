@@ -15,6 +15,7 @@ import {
 } from 'node:fs/promises';
 import { dirname, posix } from 'node:path';
 import { OnEvent } from 'src/decorators.js';
+import { AssetResponseDto, mapAsset } from 'src/dtos/asset-response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { PersonUserRole } from 'src/dtos/person.dto.js';
 import { TagResponseDto, mapTag } from 'src/dtos/tag.dto.js';
@@ -60,11 +61,13 @@ import {
   MoveStep,
   addInboxUnits,
   cleanFolderName,
+  fromFolderViewPath,
   getFreeFileName,
   getInboxPath,
   isInboxPath,
   isSafeFileName,
   toFileName,
+  toFolderViewPath,
   toRelativeFolder,
 } from 'src/folder-permissions/contributions.js';
 import { DelegationRequest, decideDelegation, getMergeIds, getNameChanges } from 'src/folder-permissions/delegation.js';
@@ -256,6 +259,7 @@ export class FolderPermissionsService extends BaseService {
       editableOwnerIds: editableOwnerIds.values().toArray(),
       canMergePeople: !this.isMergeRestricted(auth),
       canContribute: this.canUseInbox(auth),
+      archiveRoot: this.snapshot?.active ? await this.getArchiveRoot() : null,
     };
   }
 
@@ -562,6 +566,51 @@ export class FolderPermissionsService extends BaseService {
   private async getTagValues(assetId: string) {
     const { tags } = await this.assetRepository.getForUpdateTags(assetId);
     return tags.map(({ value }) => value).sort((a, b) => a.localeCompare(b));
+  }
+
+  async getFolderPaths(auth: AuthDto): Promise<string[]> {
+    const root = await this.getArchiveRoot();
+    const paths = new Set<string>();
+    for (const ownerId of await this.getFolderOwnerIds(auth)) {
+      for (const path of await this.viewRepository.getUniqueOriginalPaths(ownerId)) {
+        paths.add(toFolderViewPath(root, path));
+      }
+    }
+    return paths
+      .values()
+      .toArray()
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  async getFolderAssets(auth: AuthDto, path = ''): Promise<AssetResponseDto[]> {
+    const root = await this.getArchiveRoot();
+    const absolute = fromFolderViewPath(root, path);
+    const assets = [];
+    for (const ownerId of await this.getFolderOwnerIds(auth)) {
+      assets.push(...(await this.viewRepository.getAssetsByOriginalPath(ownerId, absolute)));
+    }
+    return assets
+      .toSorted((a, b) => posix.basename(a.originalPath).localeCompare(posix.basename(b.originalPath)))
+      .map((asset) => mapAsset(asset, { auth }));
+  }
+
+  private async getFolderOwnerIds(auth: AuthDto) {
+    const ownerIds = new Set([auth.user.id, ...(await this.getVisibleOwnerIds(auth.user.id))]);
+    if (auth.user.isAdmin) {
+      for (const ownerId of this.snapshot?.units.keys() ?? []) {
+        ownerIds.add(ownerId);
+      }
+    }
+    return ownerIds;
+  }
+
+  private async getArchiveRoot() {
+    try {
+      const { root } = await this.readTable();
+      return root;
+    } catch {
+      return null;
+    }
   }
 
   async getSearchableTags(auth: AuthDto): Promise<TagResponseDto[]> {

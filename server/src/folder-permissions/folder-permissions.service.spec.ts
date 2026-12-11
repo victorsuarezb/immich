@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlbumUserRole, JobName } from 'src/enum.js';
 import { getUnitEmail } from 'src/folder-permissions/applier-plan.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
+import { AssetFactory } from 'test/factories/asset.factory.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
 
 const table = `
@@ -830,6 +831,67 @@ describe(FolderPermissionsService.name, () => {
         name: JobName.LibrarySyncFiles,
         data: { libraryId: 'inbox-library', paths: [join(folder, 'a.jpg')] },
       });
+    });
+  });
+
+  describe('folder view', () => {
+    const familiaId = '6f2b9c1e-3d4a-4b5c-8d6e-7f8091a2b3c4';
+    const viajesId = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+    const madre = { user: { id: 'madre', email: 'madre@x.com', name: 'Madre', isAdmin: false } } as any;
+    const admin = { user: { id: 'admin', email: 'victor@x.com', name: 'Víctor', isAdmin: true } } as any;
+
+    beforeEach(() => {
+      mocks.storage.readFile.mockResolvedValue(Buffer.from('root: /mnt/nas\nunits:\n  Familia: {}\n  Viajes: {}\n'));
+      (sut as any).snapshot = {
+        loadedAt: Date.now(),
+        active: true,
+        editable: new Map(),
+        visible: new Map([['madre', new Set([familiaId])]]),
+        units: new Map([
+          [familiaId, 'Familia'],
+          [viajesId, 'Viajes'],
+        ]),
+      };
+      mocks.view.getUniqueOriginalPaths.mockImplementation((ownerId: string) =>
+        Promise.resolve(
+          {
+            madre: ['/data/library/madre/2026'],
+            [familiaId]: ['/mnt/nas/Familia', '/mnt/nas/Familia/Bodas'],
+            [viajesId]: ['/mnt/nas/Viajes'],
+          }[ownerId] ?? [],
+        ),
+      );
+    });
+
+    it('lists the folders of the archive that each person can see, starting at the archive', async () => {
+      await expect(sut.getFolderPaths(madre)).resolves.toEqual([
+        '/data/library/madre/2026',
+        'Familia',
+        'Familia/Bodas',
+      ]);
+      await expect(sut.getFolderPaths(admin)).resolves.toEqual(['Familia', 'Familia/Bodas', 'Viajes']);
+    });
+
+    it('shows the photos of a shared folder', async () => {
+      const own = AssetFactory.create({ ownerId: 'madre', originalPath: '/mnt/nas/Familia/b.jpg' });
+      const shared = AssetFactory.create({ ownerId: familiaId, originalPath: '/mnt/nas/Familia/a.jpg' });
+      mocks.view.getAssetsByOriginalPath.mockImplementation((ownerId: string) =>
+        Promise.resolve((ownerId === familiaId ? [shared] : ownerId === 'madre' ? [own] : []) as any),
+      );
+
+      const assets = await sut.getFolderAssets(madre, 'Familia');
+
+      expect(assets.map(({ id }) => id)).toEqual([shared.id, own.id]);
+      expect(mocks.view.getAssetsByOriginalPath).toHaveBeenCalledWith(familiaId, '/mnt/nas/Familia');
+      expect(mocks.view.getAssetsByOriginalPath).not.toHaveBeenCalledWith(viajesId, expect.anything());
+    });
+
+    it('keeps the photos of the own library at their usual path', async () => {
+      mocks.view.getAssetsByOriginalPath.mockResolvedValue([]);
+
+      await sut.getFolderAssets(madre, '/data/library/madre/2026');
+
+      expect(mocks.view.getAssetsByOriginalPath).toHaveBeenCalledWith('madre', '/data/library/madre/2026');
     });
   });
 
