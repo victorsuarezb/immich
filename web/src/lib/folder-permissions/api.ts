@@ -29,7 +29,16 @@ export type ChangeSummary = {
   method: string;
   assetIds: string[];
   fields: Array<
-    'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags' | 'faces' | 'name' | 'merge' | 'contribution'
+    | 'dateTimeOriginal'
+    | 'location'
+    | 'description'
+    | 'rating'
+    | 'tags'
+    | 'faces'
+    | 'name'
+    | 'merge'
+    | 'contribution'
+    | 'move'
   >;
   body?: {
     add?: string[];
@@ -40,6 +49,7 @@ export type ChangeSummary = {
     merged?: string[];
     folder?: string;
     files?: string[];
+    moves?: { id: string; from: string; to: string }[];
   };
   personIds?: string[];
   undoOf?: string;
@@ -84,6 +94,11 @@ export const undoChange = (at: string) =>
 
 export const redoChange = (at: string) =>
   request<{ restored: number }>('changes/redo', { method: 'POST', body: JSON.stringify({ at }) });
+
+export const getMoveFolders = () => request<{ folders: string[] }>('folders');
+
+export const moveAssets = (body: { assetIds: string[]; folder: string; newFolder?: string }) =>
+  request<{ moved: number; skipped: number }>('move', { method: 'POST', body: JSON.stringify(body) });
 
 export const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 

@@ -25,7 +25,11 @@
     new Date(value).toLocaleString($locale ?? undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
   const photoCount = (change: ChangeSummary) =>
-    change.fields.includes('contribution') ? (change.body?.files?.length ?? 0) : change.assetIds.length;
+    change.fields.includes('contribution')
+      ? (change.body?.files?.length ?? 0)
+      : change.fields.includes('move')
+        ? (change.body?.moves?.length ?? 0)
+        : change.assetIds.length;
 
   const isWholeArchive = (change: ChangeSummary) => change.fields.includes('name') || change.fields.includes('merge');
 
@@ -115,11 +119,13 @@
                           ? `${text.name}: ${change.body?.name || '—'}${change.body?.birthDate ? ` (${change.body.birthDate})` : ''}`
                           : field === 'merge'
                             ? `${text.merged_people}: ${(change.body?.merged ?? []).map((value) => value || '—').join(', ')} → ${change.body?.into || '—'}`
-                            : field === 'contribution'
-                              ? `${text.contribution}: ${change.body?.folder ?? ''}`
-                              : field === 'faces'
-                                ? faceText(change)
-                                : text[field],
+                            : field === 'move'
+                              ? `${text.moved_to}: ${change.body?.folder ?? ''}`
+                              : field === 'contribution'
+                                ? `${text.contribution}: ${change.body?.folder ?? ''}`
+                                : field === 'faces'
+                                  ? faceText(change)
+                                  : text[field],
                     )
                     .join(', ')}
           </td>

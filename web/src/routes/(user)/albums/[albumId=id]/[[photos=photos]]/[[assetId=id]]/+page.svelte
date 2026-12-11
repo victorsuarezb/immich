@@ -436,6 +436,8 @@
           {/if}
 
           <ActionMenuItem action={Actions.Tag} />
+
+          <ActionMenuItem action={Actions.MoveToFolder} />
           <ActionMenuItem action={Actions.RemoveFromAlbum} />
           {#if assetMultiSelectManager.isAllUserOwned}
             <DeleteAssetsAction menuItem onAssetDelete={handleRemoveAssets} onUndoDelete={handleUndoRemoveAssets} />

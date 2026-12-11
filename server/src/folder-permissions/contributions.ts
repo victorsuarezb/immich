@@ -4,6 +4,10 @@ import { AccessLevel, PermissionTable, isSameOrBelow } from 'src/folder-permissi
 
 export const INBOX_FOLDER = 'Aportaciones';
 export const CONTRIBUTE_METHOD = 'CONTRIBUTE';
+export const MOVE_METHOD = 'MOVE';
+
+export type MoveStep = { id: string; from: string; to: string; ownerId: string };
+export type MoveBody = { folder: string; moves: MoveStep[] };
 
 export type ContributionBody = { folder: string; files: string[] };
 
