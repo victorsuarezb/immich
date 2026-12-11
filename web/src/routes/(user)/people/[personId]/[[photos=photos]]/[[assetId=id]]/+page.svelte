@@ -18,6 +18,7 @@
   import { PersonPageViewMode, QueryParameter, SessionStorageKey } from '#lib/constants.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
+  import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
   import { onResourceDelete } from '#lib/managers/resource-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
   import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
@@ -245,7 +246,7 @@
       ({ name, id }: PersonResponseDto) =>
         normalizeSearchString(name) === normalizedPersonName && id !== person.id && name,
     );
-    if (existingPerson) {
+    if (existingPerson && folderPermissionsManager.canMergePeople()) {
       personMerge2 = existingPerson;
       personMerge1 = person;
       potentialMergePeople = result
@@ -311,6 +312,7 @@
   const Merge: ActionItem = {
     title: $t('merge_people'),
     icon: mdiAccountMultipleCheckOutline,
+    $if: () => folderPermissionsManager.canMergePeople(),
     onAction: () => {
       viewMode = PersonPageViewMode.MERGE_PEOPLE;
     },

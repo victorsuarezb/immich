@@ -70,7 +70,7 @@
         <tr class="border-b border-gray-200 dark:border-gray-700">
           <td class="p-2 whitespace-nowrap">{formatDate(change.at)}</td>
           <td class="p-2">{change.email}</td>
-          <td class="p-2">{folderName(change)}</td>
+          <td class="p-2">{change.fields.includes('name') ? text.whole_archive : folderName(change)}</td>
           <td class="p-2">
             {change.undoOf
               ? `${text.undo_of} (${formatDate(change.undoOf)})`
@@ -82,11 +82,13 @@
                           ...(change.body?.add ?? []).map((value) => `+${value}`),
                           ...(change.body?.remove ?? []).map((value) => `−${value}`),
                         ].join(' ')
-                      : text[field],
+                      : field === 'name'
+                        ? `${text.name}: ${change.body?.name || '—'}${change.body?.birthDate ? ` (${change.body.birthDate})` : ''}`
+                        : text[field],
                   )
                   .join(', ')}
           </td>
-          <td class="p-2">{change.assetIds.length}</td>
+          <td class="p-2">{change.fields.includes('name') ? '—' : change.assetIds.length}</td>
           <td class="p-2 text-end">
             {#if change.undoOf}
               <span></span>

@@ -421,8 +421,14 @@ export const getAssetActions = (
   const TagPeople: ActionItem = {
     title: $t('tag_people'),
     icon: mdiFaceRecognition,
-    $if: () => isOwner && asset.type === AssetTypeEnum.Image && !asset.isTrashed,
-    onAction: () => assetViewerManager.toggleFaceEditMode(),
+    $if: () =>
+      (isOwner || folderPermissionsManager.canEdit(asset.ownerId)) &&
+      asset.type === AssetTypeEnum.Image &&
+      !asset.isTrashed,
+    onAction: () => {
+      folderPermissionsManager.remember([asset]);
+      assetViewerManager.toggleFaceEditMode();
+    },
     shortcuts: { key: 'p' },
   };
 

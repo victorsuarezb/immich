@@ -44,5 +44,23 @@ describe('folderPermissionsManager', () => {
     expect(groups.get(undefined)).toEqual(['b']);
     expect(folderPermissionsManager.getRequestOptions(unitId)).toEqual({ headers: { [ACT_AS_HEADER]: unitId } });
     expect(folderPermissionsManager.getRequestOptions()).toBeUndefined();
+    expect(folderPermissionsManager.getRequestOptionsForAsset('a')).toEqual({ headers: { [ACT_AS_HEADER]: unitId } });
+    expect(folderPermissionsManager.getRequestOptionsForAsset('b')).toBeUndefined();
+    expect(folderPermissionsManager.getRequestOptionsForAsset('unknown')).toBeUndefined();
+  });
+
+  it('leaves merging people to the administrator when the server says so', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(Response.json({ editableOwnerIds: [], canMergePeople: false }))),
+    );
+    const user = factory.user({ isAdmin: false });
+    authManager.setUser(user);
+
+    folderPermissionsManager.canMergePeople();
+    await vi.waitFor(() => expect(folderPermissionsManager.canMergePeople()).toBe(false));
+
+    authManager.setUser({ ...user, isAdmin: true });
+    expect(folderPermissionsManager.canMergePeople()).toBe(true);
   });
 });

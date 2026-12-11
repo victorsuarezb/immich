@@ -3,6 +3,7 @@
   import { timeBeforeShowLoadingSpinner } from '#lib/constants.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+  import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
   import { languageManager } from '#lib/managers/language-manager.svelte.ts';
   import { createQuery, executeMutation } from '#lib/queries/client.ts';
   import { deleteFaceMutation, getFacesQuery, reassignFacesByIdMutation } from '#lib/queries/face.query.ts';
@@ -27,6 +28,8 @@
   }
 
   let { assetId, assetType, onClose, onRefresh }: Props = $props();
+
+  const requestOptions = $derived(folderPermissionsManager.getRequestOptionsForAsset(assetId));
 
   // keep track of the changes
   let peopleToCreate: string[] = [];
@@ -90,7 +93,7 @@
         if (!personId && Object.hasOwn(selectedPersonToCreate, personWithFace.id)) {
           await executeMutation(
             () => createPersonMutation({ error: { toast: 'errors.cant_apply_changes' } }),
-            [{ personCreateDto: {} }],
+            [{ personCreateDto: {} }, requestOptions],
             {
               onSuccess: ({ id }) => {
                 personId = id;
@@ -109,9 +112,11 @@
           continue;
         }
 
-        await executeMutation(reassignFacesByIdMutation, [{ id: personId, faceDto: { id: personWithFace.id } }], {
-          onError,
-        });
+        await executeMutation(
+          reassignFacesByIdMutation,
+          [{ id: personId, faceDto: { id: personWithFace.id } }, requestOptions],
+          { onError },
+        );
 
         if (failed) {
           break;
@@ -157,7 +162,7 @@
       return;
     }
 
-    await executeMutation(deleteFaceMutation, [{ id: face.id, assetFaceDeleteDto: { force: false } }], {
+    await executeMutation(deleteFaceMutation, [{ id: face.id, assetFaceDeleteDto: { force: false } }, requestOptions], {
       confirm: { prompt: $t('confirm_delete_face', { values: { name: person.name } }) },
       onSuccess: () => {
         eventManager.emit('PersonAssetDelete', { id: person.id, assetId });

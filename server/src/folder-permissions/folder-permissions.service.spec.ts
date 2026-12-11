@@ -469,5 +469,14 @@ describe(FolderPermissionsService.name, () => {
         birthDate: undefined,
       });
     });
+
+    it('only lets the administrator merge people', async () => {
+      const request = { method: 'POST', path: '/api/people/merge', body: { ids: [ana] }, header: undefined };
+
+      await expect(sut.delegate(request, viewer)).rejects.toThrow('Only the administrator can merge people');
+      await expect(
+        sut.delegate(request, { ...editor, user: { ...editor.user, isAdmin: true } }),
+      ).resolves.toBeDefined();
+    });
   });
 });

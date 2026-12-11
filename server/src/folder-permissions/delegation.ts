@@ -146,3 +146,6 @@ export const getNameChanges = ({ method, path, body }: Pick<DelegationRequest, '
   }
   return [];
 };
+
+export const isMergeRequest = ({ method, path }: Pick<DelegationRequest, 'method' | 'path'>) =>
+  method.toUpperCase() === 'POST' && /^\/api\/people\/merge$/i.test(path);

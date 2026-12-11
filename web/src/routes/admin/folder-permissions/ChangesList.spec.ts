@@ -51,4 +51,23 @@ describe('ChangesList', () => {
       ),
     );
   });
+
+  it('describes face and name changes', async () => {
+    fetchMock.mockResolvedValue(
+      Response.json([
+        change('2026-12-11T10:00:00.000Z', { fields: ['faces'], assetIds: ['a'] }),
+        change('2026-12-11T09:00:00.000Z', {
+          fields: ['name'],
+          assetIds: [],
+          body: { name: 'María Suárez Ballesteros', birthDate: null },
+        }),
+      ]),
+    );
+
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+
+    await expect.element(screen.getByText('caras')).toBeVisible();
+    await expect.element(screen.getByText('nombre de persona: María Suárez Ballesteros')).toBeVisible();
+    await expect.element(screen.getByText('Todo el archivo')).toBeVisible();
+  });
 });
