@@ -18,10 +18,13 @@ import { ApplierAction, ApplierPlan, isUnitEmail, planApply } from 'src/folder-p
 import {
   AssetSnapshot,
   ChangeEntry,
+  ChangeSummary,
+  FaceScope,
   FaceUndo,
   MERGE_METHOD,
   PERSON_METHOD,
   PersonSnapshot,
+  REDO_METHOD,
   TAGS_METHOD,
   UNDO_METHOD,
   getFaceScope,
@@ -52,6 +55,14 @@ import { updateLockedColumns } from 'src/utils/database.js';
 import { asDateString } from 'src/utils/date.js';
 import { handlePromiseError } from 'src/utils/misc.js';
 import { upsertTags } from 'src/utils/tag.js';
+
+type RestorePlan = {
+  method: string;
+  target: AssetSnapshot[];
+  people: PersonSnapshot[];
+  scope: FaceScope;
+  expected: (person: PersonSnapshot) => { name?: string; birthDate?: string | null };
+};
 
 export const FOLDER_PERMISSIONS_FILE = process.env.FOLDER_PERMISSIONS_FILE ?? '/folder-permissions/permissions.yaml';
 export const ALBUM_SYNC_DELAY_MS = 30_000;
@@ -710,58 +721,100 @@ export class FolderPermissionsService extends BaseService {
   }
 
   async undoChange(auth: AuthDto, at: string) {
-    const summaries = summarizeChanges(await this.readChanges());
-    const change = summaries.find((summary) => summary.at === at);
-    if (!change || change.undoOf) {
-      throw new BadRequestException('Change not found');
-    }
+    const change = await this.getActionTarget(at);
     if (change.undone) {
       throw new BadRequestException('This change was already undone');
     }
     if (change.fields.includes('merge')) {
       throw new BadRequestException('Merging people cannot be undone');
     }
+    const wanted = change.body as { name?: string; birthDate?: string | null };
+    return this.restoreChange(auth, change, {
+      method: UNDO_METHOD,
+      target: change.before,
+      people: change.people ?? [],
+      scope: getFaceScope(change),
+      expected: () => wanted,
+    });
+  }
 
-    const assetIds = change.before.map(({ id }) => id);
+  async redoChange(auth: AuthDto, at: string) {
+    const summaries = summarizeChanges(await this.readChanges());
+    const change = await this.getActionTarget(at, summaries);
+    const undo = summaries.find((summary) => summary.at === change.undoneBy);
+    if (!undo) {
+      throw new BadRequestException('This change is not undone');
+    }
+    const faceIds = (undo.body as { faceIds?: string[] }).faceIds;
+    return this.restoreChange(auth, change, {
+      method: REDO_METHOD,
+      target: undo.before,
+      people: undo.people ?? [],
+      scope: faceIds ? { faceIds } : getFaceScope(change),
+      expected: ({ ownerId, personId }) =>
+        (change.people ?? []).find((person) => person.ownerId === ownerId && person.personId === personId) ?? {},
+    });
+  }
+
+  private async getActionTarget(at: string, known?: ChangeSummary[]) {
+    const summaries = known ?? summarizeChanges(await this.readChanges());
+    const change = summaries.find((summary) => summary.at === at);
+    if (!change || change.undoOf || change.redoOf) {
+      throw new BadRequestException('Change not found');
+    }
+    return change;
+  }
+
+  private async restoreChange(
+    auth: AuthDto,
+    change: ChangeSummary,
+    { method, target, people: wantedPeople, scope, expected }: RestorePlan,
+  ) {
+    const assetIds = target.map(({ id }) => id);
     const withTags = change.fields.includes('tags');
     const withFaces = change.fields.includes('faces');
     const current = await this.snapshotAssets(change.ownerId, assetIds, { withTags, withFaces });
     const snapshots = await Promise.all(change.personIds.map((id) => this.getPeopleSnapshot(id)));
     const people = snapshots.flat();
+    const faceSteps = new Map<string, FaceUndo[]>();
+    const faceIds: string[] = [];
+    for (const snapshot of target) {
+      const now = current.find(({ id }) => id === snapshot.id);
+      if (!withFaces || !snapshot.faces || !now) {
+        continue;
+      }
+      const steps = getFaceUndo(snapshot.faces, now.faces ?? [], scope);
+      faceSteps.set(snapshot.id, steps);
+      faceIds.push(...steps.map(({ faceId }) => faceId));
+    }
     await this.appendChange({
       at: new Date().toISOString(),
       userId: auth.user.id,
       email: auth.user.email,
       ownerId: change.ownerId,
-      method: UNDO_METHOD,
+      method,
       path: '',
-      body: {},
+      body: withFaces ? { faceIds } : {},
       before: current,
       ...(change.people && { people }),
-      undoOf: change.at,
+      ...(method === UNDO_METHOD ? { undoOf: change.at } : { redoOf: change.at }),
     });
 
     if (change.fields.includes('name')) {
-      await this.undoNames(change, people);
+      await this.restoreNames(wantedPeople, people, expected);
     }
 
     let failed = 0;
-    const currentIds = new Set(current.map(({ id }) => id));
-    for (const snapshot of change.before) {
-      if (!currentIds.has(snapshot.id)) {
+    for (const snapshot of target) {
+      const now = current.find(({ id }) => id === snapshot.id);
+      if (!now) {
         continue;
       }
-      const now = current.find(({ id }) => id === snapshot.id);
       if (withTags && snapshot.tags) {
-        const { add, remove } = getTagDifference(now?.tags ?? [], snapshot.tags);
+        const { add, remove } = getTagDifference(now.tags ?? [], snapshot.tags);
         await this.applyTagValues(change.ownerId, [snapshot.id], add, remove);
       }
-      if (withFaces && snapshot.faces) {
-        failed += await this.undoFaces(
-          change.ownerId,
-          getFaceUndo(snapshot.faces, now?.faces ?? [], getFaceScope(change)),
-        );
-      }
+      failed += await this.undoFaces(change.ownerId, faceSteps.get(snapshot.id) ?? []);
       if (change.fields.every((field) => field === 'tags' || field === 'faces')) {
         continue;
       }
@@ -782,16 +835,16 @@ export class FolderPermissionsService extends BaseService {
     return { restored: current.length + people.length };
   }
 
-  private async undoNames(change: ChangeEntry, current: PersonSnapshot[]) {
-    const wanted = change.body as { name?: string; birthDate?: string | null };
-    for (const earlier of change.people ?? []) {
-      const now = current.find((person) => person.ownerId === earlier.ownerId && person.personId === earlier.personId);
+  private async restoreNames(target: PersonSnapshot[], current: PersonSnapshot[], expected: RestorePlan['expected']) {
+    for (const wanted of target) {
+      const now = current.find((person) => person.ownerId === wanted.ownerId && person.personId === wanted.personId);
       if (!now) {
         continue;
       }
-      const name = now.name === wanted.name && now.name !== earlier.name ? earlier.name : undefined;
+      const { name: expectedName, birthDate: expectedBirthDate } = expected(wanted);
+      const name = now.name === expectedName && now.name !== wanted.name ? wanted.name : undefined;
       const birthDate =
-        now.birthDate === wanted.birthDate && now.birthDate !== earlier.birthDate ? earlier.birthDate : undefined;
+        now.birthDate === expectedBirthDate && now.birthDate !== wanted.birthDate ? wanted.birthDate : undefined;
       if (name === undefined && birthDate === undefined) {
         continue;
       }

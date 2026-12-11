@@ -486,6 +486,90 @@ describe(FolderPermissionsService.name, () => {
       });
     });
 
+    it('redoes an undone face change and remembers which faces an undo touched', async () => {
+      const change = {
+        at: '1',
+        userId: 'padre',
+        email: 'padre@x.com',
+        ownerId: unitId,
+        method: 'POST',
+        path: '/api/faces',
+        body: { assetId: photo, personId: ana },
+        before: [{ id: photo, faces: [] }],
+      };
+      vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change]);
+      faces.getFaces.mockResolvedValue([{ id: face, assetId: photo, personId: ana }]);
+
+      await sut.undoChange(editor, '1');
+
+      expect(faces.remove).toHaveBeenCalledWith(face);
+      const undo = appendChange.mock.calls.at(-1)[0];
+      expect(undo).toEqual(expect.objectContaining({ method: 'UNDO', undoOf: '1', body: { faceIds: [face] } }));
+
+      vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change, { ...undo, at: '2' }]);
+      faces.getFaces.mockResolvedValue([]);
+      mocks.person.getByGroupId.mockResolvedValue({ id: ana } as any);
+
+      await sut.redoChange(editor, '1');
+
+      expect(faces.restore).toHaveBeenCalledWith(face, ana);
+      expect(appendChange).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'REDO', redoOf: '1' }));
+    });
+
+    it('redoes a name change only where the undone name is still there', async () => {
+      vi.spyOn(sut as any, 'readChanges').mockResolvedValue([
+        {
+          at: '1',
+          userId: 'padre',
+          email: 'padre@x.com',
+          ownerId: 'padre',
+          method: 'PERSON',
+          path: `/api/people/${ana}`,
+          body: { name: 'Ana Pérez', birthDate: null },
+          before: [],
+          people: [
+            { ownerId: 'padre', personId: ana, name: 'Ana', birthDate: null },
+            { ownerId: 'amiga', personId: ana, name: '', birthDate: null },
+          ],
+        },
+        {
+          at: '2',
+          userId: 'admin',
+          email: 'admin@x.com',
+          ownerId: 'padre',
+          method: 'UNDO',
+          path: '',
+          body: {},
+          before: [],
+          people: [
+            { ownerId: 'padre', personId: ana, name: 'Ana Pérez', birthDate: null },
+            { ownerId: 'amiga', personId: ana, name: 'Ana Pérez', birthDate: null },
+          ],
+          undoOf: '1',
+        },
+      ]);
+      mocks.person.getForMergePerson.mockResolvedValue([person('padre', 'Ana'), person('amiga', 'Anita')] as any);
+
+      await expect(sut.undoChange(editor, '1')).rejects.toThrow('This change was already undone');
+      await sut.redoChange(editor, '1');
+
+      expect(mocks.person.update).toHaveBeenCalledTimes(1);
+      expect(mocks.person.update).toHaveBeenCalledWith({
+        ownerId: 'padre',
+        personGroupId: ana,
+        name: 'Ana Pérez',
+        birthDate: undefined,
+      });
+    });
+
+    it('refuses to redo a change that is not undone', async () => {
+      vi.spyOn(sut as any, 'readChanges').mockResolvedValue([
+        { at: '1', userId: 'p', email: 'p@x.com', ownerId: 'p', method: 'PATCH', path: '', body: {}, before: [] },
+      ]);
+
+      await expect(sut.redoChange(editor, '1')).rejects.toThrow('This change is not undone');
+    });
+
     it('only lets the administrator merge people', async () => {
       const request = { method: 'POST', path: '/api/people/merge', body: { ids: [ana] }, header: undefined };
 

@@ -116,4 +116,16 @@ export class FolderPermissionsAdminController {
   undoFolderPermissionsChange(@Auth() auth: AuthDto, @Body() body: { at: string }) {
     return this.service.undoChange(auth, body?.at ?? '');
   }
+
+  @Post('changes/redo')
+  @Authenticated({ admin: true })
+  @HttpCode(HttpStatus.OK)
+  @Endpoint({
+    summary: 'Redo an undone change',
+    description: 'Apply again a change that the administrator undid.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  redoFolderPermissionsChange(@Auth() auth: AuthDto, @Body() body: { at: string }) {
+    return this.service.redoChange(auth, body?.at ?? '');
+  }
 }

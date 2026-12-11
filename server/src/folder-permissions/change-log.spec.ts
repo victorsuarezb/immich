@@ -86,6 +86,19 @@ describe('change log', () => {
     expect(summary[4].fields).toEqual([]);
   });
 
+  it('follows undo and redo of the same change', () => {
+    const undo = entry('2', {}, ['a'], '1');
+    const redo = { ...entry('3', {}, ['a']), redoOf: '1' };
+
+    expect(summarizeChanges([entry('1', { description: 'x' }, ['a']), undo])[0]).toEqual(
+      expect.objectContaining({ undone: true, undoneBy: '2' }),
+    );
+    expect(summarizeChanges([entry('1', { description: 'x' }, ['a']), undo, redo])[0].undone).toBe(false);
+    expect(
+      summarizeChanges([entry('1', { description: 'x' }, ['a']), undo, redo, entry('4', {}, ['a'], '1')])[0].undoneBy,
+    ).toBe('4');
+  });
+
   it('restores only the fields that changed', () => {
     expect(getUndoExif(snapshot('a'), ['description', 'location'])).toEqual({
       description: 'old',

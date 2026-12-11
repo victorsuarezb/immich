@@ -39,6 +39,7 @@ export type ChangeSummary = {
   };
   personIds?: string[];
   undoOf?: string;
+  redoOf?: string;
   undone: boolean;
   supersededBy: string[];
 };
@@ -76,6 +77,9 @@ export const getDuplicatePeople = () => request<DuplicatePeople[]>('people/dupli
 
 export const undoChange = (at: string) =>
   request<{ restored: number }>('changes/undo', { method: 'POST', body: JSON.stringify({ at }) });
+
+export const redoChange = (at: string) =>
+  request<{ restored: number }>('changes/redo', { method: 'POST', body: JSON.stringify({ at }) });
 
 export const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 

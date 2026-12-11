@@ -22,7 +22,7 @@ describe('ChangesList', () => {
     fetchMock = vi.fn((url: string) =>
       Promise.resolve(
         Response.json(
-          url.endsWith('/undo')
+          url.endsWith('/undo') || url.endsWith('/redo')
             ? { restored: 2 }
             : [change('2026-12-10T10:00:00.000Z'), change('2026-12-10T09:00:00.000Z', { undone: true })],
         ),
@@ -52,10 +52,26 @@ describe('ChangesList', () => {
     );
   });
 
+  it('redoes an undone change', async () => {
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+
+    await screen.getByRole('button', { name: 'Rehacer' }).click();
+
+    await vi.waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/changes/redo'),
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ at: '2026-12-10T09:00:00.000Z' }) }),
+      ),
+    );
+  });
+
   it('describes face and name changes', async () => {
     fetchMock.mockResolvedValue(
       Response.json([
-        change('2026-12-11T10:00:00.000Z', { fields: ['faces'], assetIds: ['a'] }),
+        change('2026-12-11T10:00:00.000Z', { method: 'PUT', fields: ['faces'], assetIds: ['a'] }),
+        change('2026-12-11T10:01:00.000Z', { method: 'DELETE', fields: ['faces'], assetIds: ['a'] }),
+        change('2026-12-11T10:02:00.000Z', { method: 'POST', fields: ['faces'], assetIds: ['a'] }),
+        change('2026-12-11T10:03:00.000Z', { method: 'REDO', fields: [], redoOf: '2026-12-11T10:01:00.000Z' }),
         change('2026-12-11T09:00:00.000Z', {
           fields: ['name'],
           assetIds: [],
@@ -66,7 +82,10 @@ describe('ChangesList', () => {
 
     const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
 
-    await expect.element(screen.getByText('caras')).toBeVisible();
+    await expect.element(screen.getByText('cara asignada a otra persona')).toBeVisible();
+    await expect.element(screen.getByText('cara quitada')).toBeVisible();
+    await expect.element(screen.getByText('cara marcada a mano')).toBeVisible();
+    await expect.element(screen.getByText(/^Rehace un cambio/)).toBeVisible();
     await expect.element(screen.getByText('nombre de persona: María Suárez Ballesteros')).toBeVisible();
     await expect.element(screen.getByText('Todo el archivo')).toBeVisible();
   });
