@@ -374,6 +374,14 @@
               <ActionMenuItem action={Actions.RefreshMetadataJob} />
               <ActionMenuItem action={Actions.TranscodeVideoJob} />
             </ButtonContextMenu>
+          {:else if assetMultiSelectManager.isAllEditable}
+            <ButtonContextMenu icon={mdiDotsVertical} title={$t('menu')}>
+              <DownloadAction menuItem />
+              <ActionMenuItem action={Actions.ChangeDate} />
+              <ActionMenuItem action={Actions.ChangeDescription} />
+              <ActionMenuItem action={Actions.ChangeLocation} />
+              <ActionMenuItem action={Actions.Tag} />
+            </ButtonContextMenu>
           {:else}
             <DownloadAction />
           {/if}
