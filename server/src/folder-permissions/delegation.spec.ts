@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { decideDelegation } from 'src/folder-permissions/delegation.js';
+import { decideDelegation, getNameChanges } from 'src/folder-permissions/delegation.js';
 
 const unit = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
 const asset = '33333333-3333-4333-8333-333333333333';
+const face = '44444444-4444-4444-8444-444444444444';
+const person = '55555555-5555-4555-8555-555555555555';
 const editor = { isSession: true, editableOwnerIds: new Set([unit]) };
 
 const request = (overrides: Partial<Parameters<typeof decideDelegation>[0]> = {}) => ({
@@ -20,7 +22,13 @@ describe('decideDelegation', () => {
   });
 
   it('delegates a metadata change to an editable folder', () => {
-    expect(decideDelegation(request(), editor)).toEqual({ type: 'delegate', ownerId: unit, assetIds: [asset] });
+    expect(decideDelegation(request(), editor)).toEqual({
+      type: 'delegate',
+      ownerId: unit,
+      assetIds: [asset],
+      faceIds: [],
+      personIds: [],
+    });
   });
 
   it('delegates date, location and rating changes', () => {
@@ -34,6 +42,8 @@ describe('decideDelegation', () => {
       type: 'delegate',
       ownerId: unit,
       assetIds: [asset, other],
+      faceIds: [],
+      personIds: [],
     });
   });
 
@@ -85,5 +95,67 @@ describe('decideDelegation', () => {
       type: 'reject',
       reason: 'Invalid folder owner',
     });
+  });
+
+  it('delegates moving a face to another person', () => {
+    expect(
+      decideDelegation(request({ method: 'PUT', path: `/api/faces/${person}`, body: { id: face } }), editor),
+    ).toEqual({
+      type: 'delegate',
+      ownerId: unit,
+      assetIds: [],
+      faceIds: [face],
+      personIds: [person],
+    });
+  });
+
+  it('delegates marking a new face and creating a person', () => {
+    const body = { assetId: asset, personId: person, imageWidth: 10, imageHeight: 10, x: 1, y: 1, width: 2, height: 2 };
+    expect(decideDelegation(request({ method: 'POST', path: '/api/faces', body }), editor)).toMatchObject({
+      type: 'delegate',
+      assetIds: [asset],
+      personIds: [person],
+    });
+    expect(decideDelegation(request({ method: 'POST', path: '/api/people', body: {} }), editor).type).toBe('delegate');
+  });
+
+  it('only lets faces be removed, not erased', () => {
+    const path = `/api/faces/${face}`;
+    expect(decideDelegation(request({ method: 'DELETE', path, body: { force: false } }), editor)).toMatchObject({
+      type: 'delegate',
+      faceIds: [face],
+    });
+    expect(decideDelegation(request({ method: 'DELETE', path, body: { force: true } }), editor).type).toBe('reject');
+  });
+
+  it.each([
+    ['POST', '/api/faces', { assetId: asset, personId: person, userId: other }],
+    ['POST', '/api/people', { isHidden: true }],
+    ['PUT', `/api/people/${person}`, { name: 'Ana' }],
+    ['POST', '/api/people/merge', { ids: [person] }],
+  ])('rejects %s %s with %o', (method, path, body) => {
+    expect(decideDelegation(request({ method, path, body }), editor).type).toBe('reject');
+  });
+
+  it('notices name changes that apply to everyone', () => {
+    expect(getNameChanges({ method: 'PATCH', path: `/api/people/${person}`, body: { name: 'Ana' } })).toEqual([
+      { personId: person },
+    ]);
+    expect(
+      getNameChanges({ method: 'PUT', path: `/api/people/${person}`, body: { name: 'Ana', userId: other } }),
+    ).toEqual([]);
+    expect(getNameChanges({ method: 'PATCH', path: `/api/people/${person}`, body: { isHidden: true } })).toEqual([]);
+    expect(
+      getNameChanges({
+        method: 'PUT',
+        path: '/api/people',
+        body: {
+          people: [
+            { id: person, birthDate: '1950-01-01' },
+            { id: other, isFavorite: true },
+          ],
+        },
+      }),
+    ).toEqual([{ personId: person }]);
   });
 });
