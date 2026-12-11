@@ -4,12 +4,15 @@
     getContributionFolders,
     uploadContribution,
     type ContributionFolders,
+    type ContributionTarget,
   } from '#lib/folder-permissions/contributions.ts';
   import type { FolderPermissionsText } from '#lib/folder-permissions/text.ts';
-  import { Button, LoadingSpinner, Text, toastManager } from '@immich/ui';
+  import { Button, Input, LoadingSpinner, Text, toastManager } from '@immich/ui';
   import { mdiImagePlusOutline, mdiUpload } from '@mdi/js';
 
   type Item = { file: File; status: 'pending' | 'uploading' | 'uploaded' | 'failed'; error?: string; savedAs?: string };
+  type Mode = 'existing' | 'new' | 'inbox';
+  type Place = { key: string; ownerId: string; path: string };
 
   let {
     text,
@@ -19,22 +22,38 @@
 
   let data = $state<ContributionFolders | null>(null);
   let error = $state<string | null>(null);
-  let ownerId = $state('');
-  let album = $state('');
+  let mode = $state<Mode>('existing');
+  let placeKey = $state('');
+  let newName = $state('');
   let items = $state<Item[]>([]);
   let busy = $state(false);
   let input = $state<HTMLInputElement>();
 
-  const selected = $derived(data?.folders.find((folder) => folder.ownerId === ownerId));
+  const places = $derived(
+    (data?.folders ?? []).flatMap(({ ownerId, path, albums }) =>
+      [...new Set([path, ...albums])].map((name): Place => ({ key: `${ownerId}|${name}`, ownerId, path: name })),
+    ),
+  );
+  const place = $derived(places.find(({ key }) => key === placeKey));
+  const target = $derived<ContributionTarget | null>(
+    mode === 'inbox'
+      ? { inbox: true }
+      : place && (mode === 'existing' || newName.trim())
+        ? { ownerId: place.ownerId, album: place.path, ...(mode === 'new' && { newFolder: newName.trim() }) }
+        : null,
+  );
+  const savedIn = $derived(
+    mode === 'inbox' ? data?.inbox : mode === 'new' ? `${place?.path ?? ''}/${newName.trim()}` : place?.path,
+  );
   const pending = $derived(items.filter((item) => item.status === 'pending' || item.status === 'failed'));
   const uploaded = $derived(items.filter((item) => item.status === 'uploaded').length);
 
   const load = async () => {
     try {
       data = await getContributionFolders();
-      const initial = data.folders.find((folder) => folder.ownerId === initialOwnerId);
-      ownerId = initial?.ownerId ?? data.folders[0]?.ownerId ?? '';
-      album = initial?.albums.includes(initialAlbum) ? initialAlbum : '';
+      const initial = places.find(({ key }) => key === `${initialOwnerId}|${initialAlbum}`);
+      placeKey = initial?.key ?? places[0]?.key ?? '';
+      mode = places.length > 0 ? 'existing' : 'inbox';
     } catch (loadError) {
       error = (loadError as Error).message;
     }
@@ -50,6 +69,10 @@
   };
 
   const handleUpload = async () => {
+    if (!target) {
+      return;
+    }
+    const destination = target;
     busy = true;
     const saved: string[] = [];
     for (const item of items) {
@@ -58,7 +81,7 @@
       }
       item.status = 'uploading';
       try {
-        const { file } = await uploadContribution(ownerId, item.file, album || undefined);
+        const { file } = await uploadContribution(destination, item.file);
         item.savedAs = file;
         item.status = 'uploaded';
         saved.push(file);
@@ -69,7 +92,7 @@
     }
     try {
       if (saved.length > 0) {
-        await finishContribution(ownerId, saved, album || undefined);
+        await finishContribution(destination, saved);
         toastManager.success(text.contribute_done);
       }
     } catch (finishError) {
@@ -87,6 +110,8 @@
         : item.status === 'uploaded'
           ? text.contribute_uploaded
           : `${text.contribute_failed}: ${item.error ?? ''}`;
+
+  const selectClass = 'rounded-lg border border-gray-300 bg-white p-2 dark:border-gray-700 dark:bg-gray-900';
 </script>
 
 <div class="m-auto flex w-full max-w-2xl flex-col gap-4 p-4" data-testid="folder-permissions-contribute">
@@ -94,42 +119,54 @@
     <Text color="danger">{error}</Text>
   {:else if !data}
     <LoadingSpinner />
-  {:else if data.folders.length === 0}
+  {:else if places.length === 0 && !data.inbox}
     <Text>{text.contribute_none}</Text>
   {:else}
     <Text>{text.contribute_help}</Text>
 
-    <label class="flex flex-col gap-1">
-      <Text size="small" fontWeight="semi-bold">{text.contribute_folder}</Text>
-      <select
-        class="rounded-lg border border-gray-300 bg-white p-2 dark:border-gray-700 dark:bg-gray-900"
-        bind:value={ownerId}
-        disabled={busy}
-        onchange={() => (album = '')}
-      >
-        {#each data.folders as folder (folder.ownerId)}
-          <option value={folder.ownerId}>{folder.path}</option>
-        {/each}
-      </select>
-    </label>
+    <fieldset class="flex flex-col gap-2" disabled={busy}>
+      <legend class="mb-1"><Text fontWeight="semi-bold">{text.contribute_where}</Text></legend>
+      {#if places.length > 0}
+        <label class="flex items-center gap-2">
+          <input type="radio" name="mode" value="existing" bind:group={mode} />
+          {text.contribute_mode_existing}
+        </label>
+        <label class="flex items-center gap-2">
+          <input type="radio" name="mode" value="new" bind:group={mode} />
+          {text.contribute_mode_new}
+        </label>
+      {/if}
+      {#if data.inbox}
+        <label class="flex items-center gap-2">
+          <input type="radio" name="mode" value="inbox" bind:group={mode} />
+          {text.contribute_mode_inbox}
+        </label>
+      {/if}
+    </fieldset>
 
-    {#if selected}
+    {#if mode === 'inbox'}
+      <Text size="small">{text.contribute_inbox_help}</Text>
+    {:else}
       <label class="flex flex-col gap-1">
-        <Text size="small" fontWeight="semi-bold">{text.contribute_where}</Text>
-        <select
-          class="rounded-lg border border-gray-300 bg-white p-2 dark:border-gray-700 dark:bg-gray-900"
-          bind:value={album}
-          disabled={busy}
-        >
-          <option value="">{text.contribute_unsorted}</option>
-          {#each selected.albums as name (name)}
-            <option value={name}>{name}</option>
+        <Text size="small" fontWeight="semi-bold">
+          {mode === 'new' ? text.contribute_parent : text.contribute_folder}
+        </Text>
+        <select class={selectClass} bind:value={placeKey} disabled={busy}>
+          {#each places as option (option.key)}
+            <option value={option.key}>{option.path}</option>
           {/each}
         </select>
       </label>
-      <Text size="small" color="muted">
-        {text.contribute_saved_in}: {album || `${selected.path}/Aportaciones/${data.folderName}`}
-      </Text>
+      {#if mode === 'new'}
+        <label class="flex flex-col gap-1">
+          <Text size="small" fontWeight="semi-bold">{text.contribute_new_name}</Text>
+          <Input bind:value={newName} placeholder={text.contribute_new_placeholder} disabled={busy} />
+        </label>
+      {/if}
+    {/if}
+
+    {#if target && savedIn}
+      <Text size="small" color="muted">{text.contribute_saved_in}: {savedIn}</Text>
     {/if}
 
     <input
@@ -148,7 +185,7 @@
       </Button>
       <Button
         leadingIcon={mdiUpload}
-        disabled={busy || pending.length === 0 || !ownerId}
+        disabled={busy || pending.length === 0 || !target}
         loading={busy}
         onclick={handleUpload}
       >

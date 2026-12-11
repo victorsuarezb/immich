@@ -1,13 +1,15 @@
 import { posix } from 'node:path';
+import { isUnitEmail } from 'src/folder-permissions/applier-plan.js';
+import { AccessLevel, PermissionTable, isSameOrBelow } from 'src/folder-permissions/permission-table.js';
 
-export const CONTRIBUTIONS_FOLDER = 'Aportaciones';
+export const INBOX_FOLDER = 'Aportaciones';
 export const CONTRIBUTE_METHOD = 'CONTRIBUTE';
 
 export type ContributionBody = { folder: string; files: string[] };
 
 const removeAccents = (value: string) => value.normalize('NFD').replaceAll(/\p{Diacritic}/gu, '');
 
-const cleanFolderName = (value: string) =>
+export const cleanFolderName = (value: string) =>
   removeAccents(value)
     .replaceAll(/[\\/:*?"<>|\p{Cc}]/gu, ' ')
     .replaceAll(/\s+/g, ' ')
@@ -26,8 +28,36 @@ export const toFileName = (name: string) => {
   return clean || 'foto';
 };
 
-export const getContributionFolder = (unitPath: string, folderName: string) =>
-  posix.join(unitPath, CONTRIBUTIONS_FOLDER, folderName);
+export const getInboxPath = (user: { name: string; email: string }) =>
+  posix.join(INBOX_FOLDER, toFolderName(user.name, user.email));
+
+export const isInboxPath = (path: string) => isSameOrBelow(path, INBOX_FOLDER);
+
+export const addInboxUnits = (
+  table: PermissionTable,
+  folders: string[],
+  users: { name: string; email: string }[],
+): PermissionTable => {
+  const owners = new Map<string, string[]>();
+  for (const user of users) {
+    if (isUnitEmail(user.email)) {
+      continue;
+    }
+    const key = toFolderName(user.name, user.email).toLowerCase();
+    owners.set(key, [...(owners.get(key) ?? []), user.email.toLowerCase()]);
+  }
+  const taken = new Set(table.units.map(({ path }) => path.toLowerCase()));
+  const units = [...table.units];
+  for (const folder of folders) {
+    const emails = owners.get(folder.toLowerCase()) ?? [];
+    const path = posix.join(INBOX_FOLDER, folder);
+    if (emails.length !== 1 || taken.has(path.toLowerCase())) {
+      continue;
+    }
+    units.push({ path, groups: {}, people: { [emails[0]]: AccessLevel.Edit } });
+  }
+  return { ...table, units };
+};
 
 export const getFreeFileName = (wanted: string, taken: Set<string>) => {
   const lower = new Set([...taken].map((name) => name.toLowerCase()));

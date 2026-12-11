@@ -1,6 +1,17 @@
 import { BadRequestException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { dump as dumpYaml } from 'js-yaml';
-import { appendFile, chmod, copyFile, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  chmod,
+  copyFile,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rmdir,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, posix } from 'node:path';
 import { OnEvent } from 'src/decorators.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
@@ -40,11 +51,14 @@ import {
 import {
   CONTRIBUTE_METHOD,
   ContributionBody,
-  getContributionFolder,
+  INBOX_FOLDER,
+  addInboxUnits,
+  cleanFolderName,
   getFreeFileName,
+  getInboxPath,
+  isInboxPath,
   isSafeFileName,
   toFileName,
-  toFolderName,
 } from 'src/folder-permissions/contributions.js';
 import { DelegationRequest, decideDelegation, getMergeIds, getNameChanges } from 'src/folder-permissions/delegation.js';
 import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
@@ -53,6 +67,7 @@ import {
   AccessLevel,
   PermissionTable,
   PermissionTableError,
+  findUnit,
   isSameOrBelow,
   parsePermissionTable,
   serializePermissionTable,
@@ -65,6 +80,8 @@ import { asDateString } from 'src/utils/date.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
 import { handlePromiseError } from 'src/utils/misc.js';
 import { upsertTags } from 'src/utils/tag.js';
+
+type ContributionTarget = { album?: string; newFolder?: string; inbox?: boolean };
 
 type RestorePlan = {
   method: string;
@@ -223,7 +240,15 @@ export class FolderPermissionsService extends BaseService {
 
   async getMine(auth: AuthDto) {
     const editableOwnerIds = await this.getEditableOwnerIds(auth.user.id);
-    return { editableOwnerIds: editableOwnerIds.values().toArray(), canMergePeople: !this.isMergeRestricted(auth) };
+    return {
+      editableOwnerIds: editableOwnerIds.values().toArray(),
+      canMergePeople: !this.isMergeRestricted(auth),
+      canContribute: this.canUseInbox(auth),
+    };
+  }
+
+  private canUseInbox(auth: AuthDto) {
+    return !!this.snapshot?.active && (auth.user.isAdmin || (this.snapshot.visible.get(auth.user.id)?.size ?? 0) > 0);
   }
 
   private isMergeRestricted(auth: AuthDto) {
@@ -924,19 +949,24 @@ export class FolderPermissionsService extends BaseService {
     const folders: { ownerId: string; path: string; albums: string[] }[] = [];
     for (const ownerId of editable) {
       const path = this.snapshot?.units.get(ownerId);
-      if (path) {
+      if (path && !isInboxPath(path)) {
         folders.push({ ownerId, path, albums: await this.getContributionAlbums(ownerId, path) });
       }
     }
     return {
-      folderName: toFolderName(auth.user.name, auth.user.email),
+      inbox: this.canUseInbox(auth) ? getInboxPath(auth.user) : null,
       folders: folders.toSorted((a, b) => a.path.localeCompare(b.path)),
     };
   }
 
-  async contribute(auth: AuthDto, ownerId: string, file: { path: string; originalname: string }, album?: string) {
+  async contribute(
+    auth: AuthDto,
+    ownerId: string,
+    file: { path: string; originalname: string },
+    destination: ContributionTarget = {},
+  ) {
     try {
-      const { library, folder } = await this.getContributionTarget(auth, ownerId, album);
+      const { library, folder, relative } = await this.getContributionTarget(auth, ownerId, destination);
       const wanted = toFileName(Buffer.from(file.originalname, 'latin1').toString('utf8'));
       if (!mimeTypes.isAsset(wanted)) {
         throw new BadRequestException(`${wanted} is not a photo or video`);
@@ -946,10 +976,14 @@ export class FolderPermissionsService extends BaseService {
       const target = posix.join(folder, fileName);
       await this.moveFile(file.path, target);
       await chmod(target, 0o664).catch(() => {});
-      await this.jobRepository.queue({
-        name: JobName.LibrarySyncFiles,
-        data: { libraryId: library.id, paths: [target] },
-      });
+      if (library) {
+        await this.jobRepository.queue({
+          name: JobName.LibrarySyncFiles,
+          data: { libraryId: library.id, paths: [target] },
+        });
+      } else {
+        await this.createInbox(relative);
+      }
       return { file: fileName };
     } finally {
       await unlink(file.path).catch(() => {});
@@ -957,17 +991,22 @@ export class FolderPermissionsService extends BaseService {
   }
 
   async finishContribution(auth: AuthDto, body: unknown) {
-    const { ownerId, files, album } = (body ?? {}) as { ownerId?: unknown; files?: unknown; album?: unknown };
+    const { ownerId = '', files, album, newFolder, inbox } = (body ?? {}) as Record<string, unknown>;
     if (
       typeof ownerId !== 'string' ||
       !Array.isArray(files) ||
       files.length === 0 ||
       files.length > 1000 ||
-      (album !== undefined && typeof album !== 'string')
+      (album !== undefined && typeof album !== 'string') ||
+      (newFolder !== undefined && typeof newFolder !== 'string')
     ) {
       throw new BadRequestException('Expected an owner and a list of files');
     }
-    const { folder, relative } = await this.getContributionTarget(auth, ownerId, album);
+    const target = await this.getContributionTarget(auth, ownerId, { album, newFolder, inbox: inbox === true });
+    const { folder, relative } = target;
+    if (!target.ownerId) {
+      throw new BadRequestException('The contributions folder is not ready yet');
+    }
     const present = new Set(await readdir(folder).catch(() => []));
     const names = files.filter((name): name is string => typeof name === 'string' && isSafeFileName(name));
     const missing = names.filter((name) => !present.has(name));
@@ -979,7 +1018,7 @@ export class FolderPermissionsService extends BaseService {
       at: new Date().toISOString(),
       userId: auth.user.id,
       email: auth.user.email,
-      ownerId,
+      ownerId: target.ownerId,
       method: CONTRIBUTE_METHOD,
       path: '',
       body: contribution,
@@ -996,7 +1035,37 @@ export class FolderPermissionsService extends BaseService {
       .toSorted((a, b) => a.localeCompare(b));
   }
 
-  private async getContributionTarget(auth: AuthDto, ownerId: string, album?: string) {
+  private async createInbox(relative: string) {
+    this.logger.log(`Folder permissions: preparing the contributions folder ${relative}`);
+    this.snapshot = null;
+    await this.apply();
+    this.snapshot = null;
+  }
+
+  private findUnitOwner(path: string) {
+    for (const [ownerId, unitPath] of this.snapshot?.units ?? []) {
+      if (unitPath === path) {
+        return ownerId;
+      }
+    }
+  }
+
+  private async getContributionTarget(
+    auth: AuthDto,
+    ownerId: string,
+    { album, newFolder, inbox }: ContributionTarget,
+  ): Promise<{ ownerId?: string; library?: { id: string }; relative: string; folder: string }> {
+    if (inbox) {
+      await this.getEditableOwnerIds(auth.user.id);
+      if (!this.canUseInbox(auth)) {
+        throw new ForbiddenException('You cannot add photos');
+      }
+      const table = await this.loadTable();
+      const relative = getInboxPath(auth.user);
+      const inboxOwnerId = this.findUnitOwner(relative);
+      const library = inboxOwnerId ? await this.getLibrary(inboxOwnerId) : undefined;
+      return { ownerId: inboxOwnerId, library, relative, folder: posix.join(table.root, relative) };
+    }
     const editable = await this.getEditableOwnerIds(auth.user.id);
     const unitPath = this.snapshot?.units.get(ownerId);
     if (!editable.has(ownerId) || !unitPath) {
@@ -1007,12 +1076,22 @@ export class FolderPermissionsService extends BaseService {
     if (!library) {
       throw new BadRequestException('This folder has no library yet');
     }
-    const albums = album ? await this.getContributionAlbums(ownerId, unitPath) : [];
-    if (album && !albums.includes(album)) {
+    const albums = album && album !== unitPath ? await this.getContributionAlbums(ownerId, unitPath) : [];
+    if (album && album !== unitPath && !albums.includes(album)) {
       throw new BadRequestException('This album does not belong to the folder');
     }
-    const relative = album || getContributionFolder(unitPath, toFolderName(auth.user.name, auth.user.email));
-    return { library, relative, folder: posix.join(table.root, relative) };
+    let relative = album || unitPath;
+    if (newFolder !== undefined) {
+      const name = cleanFolderName(newFolder);
+      if (!name) {
+        throw new BadRequestException('The new folder needs a name');
+      }
+      relative = posix.join(album || unitPath, name);
+      if (findUnit(table, relative)?.path !== unitPath) {
+        throw new BadRequestException('That folder has its own permissions');
+      }
+    }
+    return { ownerId, library, relative, folder: posix.join(table.root, relative) };
   }
 
   private async getLibrary(ownerId: string) {
@@ -1063,6 +1142,7 @@ export class FolderPermissionsService extends BaseService {
     const folder = posix.join(table.root, relative);
     const trash = posix.join(this.trashFolder, change.at.replaceAll(/[^\dA-Za-z]/g, ''));
     const moved = await this.moveContribution(folder, trash, files);
+    await rmdir(folder).catch(() => {});
     if (library) {
       await this.jobRepository.queue({
         name: JobName.LibraryRemoveAsset,
@@ -1111,7 +1191,7 @@ export class FolderPermissionsService extends BaseService {
   }
 
   async getPanel() {
-    const table = await this.loadTable();
+    const table = await this.readTable();
     const allUsers = await this.userRepository.getList();
     const users = allUsers
       .filter((user) => !isUnitEmail(user.email))
@@ -1167,10 +1247,20 @@ export class FolderPermissionsService extends BaseService {
     return this.apply();
   }
 
-  async loadTable(): Promise<PermissionTable> {
+  async readTable(): Promise<PermissionTable> {
     const buffer = await this.storageRepository.readFile(FOLDER_PERMISSIONS_FILE);
     const text = buffer.toString('utf8');
     return parsePermissionTable(text);
+  }
+
+  async loadTable(): Promise<PermissionTable> {
+    const table = await this.readTable();
+    const entries = await readdir(posix.join(table.root, INBOX_FOLDER), { withFileTypes: true }).catch(() => []);
+    const folders = entries.filter((entry) => entry.isDirectory()).map(({ name }) => name);
+    if (folders.length === 0) {
+      return table;
+    }
+    return addInboxUnits(table, folders, await this.userRepository.getList());
   }
 
   async apply(): Promise<ApplyResult> {

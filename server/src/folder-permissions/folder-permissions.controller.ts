@@ -104,12 +104,18 @@ export class FolderPermissionsController {
     @Auth() auth: AuthDto,
     @Query('ownerId') ownerId: string,
     @Query('album') album?: string,
+    @Query('newFolder') newFolder?: string,
+    @Query('inbox') inbox?: string,
     @UploadedFile() file?: Express.Multer.File,
   ) {
     if (!file) {
       throw new BadRequestException('No file was sent');
     }
-    return this.service.contribute(auth, ownerId ?? '', file, album || undefined);
+    return this.service.contribute(auth, ownerId ?? '', file, {
+      album: album || undefined,
+      newFolder,
+      inbox: inbox === 'true',
+    });
   }
 
   @Post('contributions/finish')

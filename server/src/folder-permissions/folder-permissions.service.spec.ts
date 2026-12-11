@@ -631,6 +631,8 @@ describe(FolderPermissionsService.name, () => {
 
   describe('contributions', () => {
     const unitId = '6f2b9c1e-3d4a-4b5c-8d6e-7f8091a2b3c4';
+    const inboxId = '0b9c4d2e-1f3a-4c5b-9d8e-6f7081a2b3c5';
+    const inbox = 'Aportaciones/Jose Suarez';
     const editor = { user: { id: 'padre', email: 'padre@x.com', name: 'José Suárez', isAdmin: false } } as any;
     const viewer = { user: { id: 'madre', email: 'madre@x.com', name: 'Madre', isAdmin: false } } as any;
     const admin = { user: { id: 'admin', email: 'victor@x.com', name: 'Víctor', isAdmin: true } } as any;
@@ -647,7 +649,14 @@ describe(FolderPermissionsService.name, () => {
       root = await mkdtemp(join(tmpdir(), 'contributions-'));
       await mkdir(join(root, 'nas', 'Familia'), { recursive: true });
       mocks.storage.readFile.mockResolvedValue(Buffer.from(`root: ${join(root, 'nas')}\nunits:\n  Familia: {}\n`));
-      mocks.library.getAll.mockResolvedValue([{ id: 'library', ownerId: unitId }] as any);
+      mocks.library.getAll.mockResolvedValue([
+        { id: 'library', ownerId: unitId },
+        { id: 'inbox-library', ownerId: inboxId },
+      ] as any);
+      mocks.user.getList.mockResolvedValue([
+        { id: 'padre', email: 'padre@x.com', name: 'José Suárez' },
+        { id: 'madre', email: 'madre@x.com', name: 'Madre' },
+      ] as any);
       mocks.album.getAll.mockResolvedValue([
         { albumName: 'Familia/Bodas' },
         { albumName: 'Familia' },
@@ -656,12 +665,15 @@ describe(FolderPermissionsService.name, () => {
       (sut as any).snapshot = {
         loadedAt: Date.now(),
         active: true,
-        editable: new Map([['padre', new Set([unitId])]]),
+        editable: new Map([['padre', new Set([unitId, inboxId])]]),
         visible: new Map([
-          ['padre', new Set([unitId])],
+          ['padre', new Set([unitId, inboxId])],
           ['madre', new Set([unitId])],
         ]),
-        units: new Map([[unitId, 'Familia']]),
+        units: new Map([
+          [unitId, 'Familia'],
+          [inboxId, inbox],
+        ]),
       };
       sut.trashFolder = join(root, 'trash');
       appendChange = vi.spyOn(sut as any, 'appendChange').mockResolvedValue(undefined);
@@ -673,19 +685,21 @@ describe(FolderPermissionsService.name, () => {
 
     it('lists the folders where the user can add photos', async () => {
       await expect(sut.getContributionFolders(editor)).resolves.toEqual({
-        folderName: 'Jose Suarez',
+        inbox,
         folders: [{ ownerId: unitId, path: 'Familia', albums: ['Familia', 'Familia/Bodas'] }],
       });
-      await expect(sut.getContributionFolders(viewer)).resolves.toEqual({ folderName: 'Madre', folders: [] });
+      await expect(sut.getContributionFolders(viewer)).resolves.toEqual({ inbox: 'Aportaciones/Madre', folders: [] });
+      const stranger = { user: { id: 'x', email: 'x@x.com', name: 'X', isAdmin: false } } as any;
+      await expect(sut.getContributionFolders(stranger)).resolves.toEqual({ inbox: null, folders: [] });
     });
 
-    it('saves photos in the folder of the person who adds them and imports them', async () => {
-      const folder = join(root, 'nas', 'Familia', 'Aportaciones', 'Jose Suarez');
+    it('saves photos in the contributions folder of the person who adds them and imports them', async () => {
+      const folder = join(root, 'nas', 'Aportaciones', 'Jose Suarez');
 
-      await expect(sut.contribute(editor, unitId, await upload('Boda 1978.jpg'))).resolves.toEqual({
+      await expect(sut.contribute(editor, '', await upload('Boda 1978.jpg'), { inbox: true })).resolves.toEqual({
         file: 'Boda 1978.jpg',
       });
-      await expect(sut.contribute(editor, unitId, await upload('boda 1978.JPG'))).resolves.toEqual({
+      await expect(sut.contribute(editor, '', await upload('boda 1978.JPG'), { inbox: true })).resolves.toEqual({
         file: 'boda 1978 (2).JPG',
       });
 
@@ -693,15 +707,28 @@ describe(FolderPermissionsService.name, () => {
       expect(saved.toSorted()).toEqual(['Boda 1978.jpg', 'boda 1978 (2).JPG']);
       expect(mocks.job.queue).toHaveBeenCalledWith({
         name: JobName.LibrarySyncFiles,
-        data: { libraryId: 'library', paths: [join(folder, 'Boda 1978.jpg')] },
+        data: { libraryId: 'inbox-library', paths: [join(folder, 'Boda 1978.jpg')] },
       });
+    });
+
+    it('prepares the contributions folder the first time someone uses it, even if they only view', async () => {
+      const apply = vi.spyOn(sut, 'apply').mockResolvedValue({} as any);
+
+      await sut.contribute(viewer, '', await upload('a.jpg'), { inbox: true });
+
+      expect(await readdir(join(root, 'nas', 'Aportaciones', 'Madre'))).toEqual(['a.jpg']);
+      expect(apply).toHaveBeenCalled();
+      expect(mocks.job.queue).not.toHaveBeenCalled();
+      const table = await sut.loadTable();
+      expect(table.units.map(({ path }) => path)).toEqual(['Familia', 'Aportaciones/Madre']);
+      expect(table.units[1].people).toEqual({ 'madre@x.com': 'edit' });
     });
 
     it('saves photos straight into an album of the folder', async () => {
       await mkdir(join(root, 'nas', 'Familia', 'Bodas'));
 
-      await sut.contribute(editor, unitId, await upload('a.jpg'), 'Familia/Bodas');
-      await expect(sut.contribute(editor, unitId, await upload('b.jpg'), 'Otra carpeta')).rejects.toThrow(
+      await sut.contribute(editor, unitId, await upload('a.jpg'), { album: 'Familia/Bodas' });
+      await expect(sut.contribute(editor, unitId, await upload('b.jpg'), { album: 'Otra carpeta' })).rejects.toThrow(
         'This album does not belong to the folder',
       );
       await sut.finishContribution(editor, { ownerId: unitId, files: ['a.jpg'], album: 'Familia/Bodas' });
@@ -709,6 +736,32 @@ describe(FolderPermissionsService.name, () => {
       expect(await readdir(join(root, 'nas', 'Familia', 'Bodas'))).toEqual(['a.jpg']);
       expect(appendChange).toHaveBeenCalledWith(
         expect.objectContaining({ body: { folder: 'Familia/Bodas', files: ['a.jpg'] } }),
+      );
+    });
+
+    it('creates a new folder inside a folder the editor can edit', async () => {
+      mocks.storage.readFile.mockResolvedValue(
+        Buffer.from(`root: ${join(root, 'nas')}\nunits:\n  Familia: {}\n  Familia/Rama: {}\n`),
+      );
+
+      await sut.contribute(editor, unitId, await upload('a.jpg'), { newFolder: 'Navidades 2027' });
+      await sut.contribute(editor, unitId, await upload('b.jpg'), {
+        album: 'Familia/Bodas',
+        newFolder: 'Boda de Ana',
+      });
+      await expect(sut.contribute(editor, unitId, await upload('c.jpg'), { newFolder: 'Rama' })).rejects.toThrow(
+        'That folder has its own permissions',
+      );
+      await expect(sut.contribute(editor, unitId, await upload('c.jpg'), { newFolder: ' / ' })).rejects.toThrow(
+        'The new folder needs a name',
+      );
+
+      expect(await readdir(join(root, 'nas', 'Familia', 'Navidades 2027'))).toEqual(['a.jpg']);
+      expect(await readdir(join(root, 'nas', 'Familia', 'Bodas', 'Boda de Ana'))).toEqual(['b.jpg']);
+
+      await sut.finishContribution(editor, { ownerId: unitId, files: ['a.jpg'], newFolder: 'Navidades 2027' });
+      expect(appendChange).toHaveBeenCalledWith(
+        expect.objectContaining({ body: { folder: 'Familia/Navidades 2027', files: ['a.jpg'] } }),
       );
     });
 
@@ -724,44 +777,44 @@ describe(FolderPermissionsService.name, () => {
     });
 
     it('logs a contribution and refuses files that are not there', async () => {
-      await sut.contribute(editor, unitId, await upload('a.jpg'));
+      await sut.contribute(editor, '', await upload('a.jpg'), { inbox: true });
 
-      await expect(sut.finishContribution(editor, { ownerId: unitId, files: ['../a.jpg'] })).rejects.toThrow(
+      await expect(sut.finishContribution(editor, { files: ['../a.jpg'], inbox: true })).rejects.toThrow(
         'Some files were not found',
       );
-      await sut.finishContribution(editor, { ownerId: unitId, files: ['a.jpg'] });
+      await sut.finishContribution(editor, { files: ['a.jpg'], inbox: true });
 
       expect(appendChange).toHaveBeenCalledWith(
         expect.objectContaining({
           method: 'CONTRIBUTE',
-          ownerId: unitId,
-          body: { folder: 'Familia/Aportaciones/Jose Suarez', files: ['a.jpg'] },
+          ownerId: inboxId,
+          body: { folder: inbox, files: ['a.jpg'] },
         }),
       );
     });
 
     it('undoes a contribution by moving the photos to the trash and redoes it', async () => {
-      const folder = join(root, 'nas', 'Familia', 'Aportaciones', 'Jose Suarez');
-      await sut.contribute(editor, unitId, await upload('a.jpg'));
+      const folder = join(root, 'nas', 'Aportaciones', 'Jose Suarez');
+      await sut.contribute(editor, '', await upload('a.jpg'), { inbox: true });
       await writeFile(join(folder, 'a.jpg.xmp'), 'xmp');
       const change = {
         at: '2026-12-11T12:00:00.000Z',
         userId: 'padre',
         email: 'padre@x.com',
-        ownerId: unitId,
+        ownerId: inboxId,
         method: 'CONTRIBUTE',
         path: '',
-        body: { folder: 'Familia/Aportaciones/Jose Suarez', files: ['a.jpg'] },
+        body: { folder: inbox, files: ['a.jpg'] },
         before: [],
       };
       vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change]);
 
       await expect(sut.undoChange(admin, change.at)).resolves.toEqual({ restored: 1 });
 
-      expect(await readdir(folder)).toEqual([]);
+      expect(existsSync(folder)).toBe(false);
       expect(mocks.job.queue).toHaveBeenCalledWith({
         name: JobName.LibraryRemoveAsset,
-        data: { libraryId: 'library', paths: [join(folder, 'a.jpg')] },
+        data: { libraryId: 'inbox-library', paths: [join(folder, 'a.jpg')] },
       });
       const undo = appendChange.mock.calls.at(-1)[0];
       expect(undo).toEqual(
@@ -775,7 +828,7 @@ describe(FolderPermissionsService.name, () => {
       expect(restored.toSorted()).toEqual(['a.jpg', 'a.jpg.xmp']);
       expect(mocks.job.queue).toHaveBeenLastCalledWith({
         name: JobName.LibrarySyncFiles,
-        data: { libraryId: 'library', paths: [join(folder, 'a.jpg')] },
+        data: { libraryId: 'inbox-library', paths: [join(folder, 'a.jpg')] },
       });
     });
   });
