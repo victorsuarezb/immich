@@ -140,6 +140,7 @@
         <ActionMenuItem action={Actions.ChangeDate} />
         <ActionMenuItem action={Actions.ChangeDescription} />
         <ActionMenuItem action={Actions.ChangeLocation} />
+        <ActionMenuItem action={Actions.Tag} />
       </ButtonContextMenu>
     {:else}
       <DownloadAction />
