@@ -28,8 +28,15 @@ export type ChangeSummary = {
   ownerName: string | null;
   method: string;
   assetIds: string[];
-  fields: Array<'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags' | 'faces' | 'name'>;
-  body?: { add?: string[]; remove?: string[]; name?: string; birthDate?: string | null };
+  fields: Array<'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags' | 'faces' | 'name' | 'merge'>;
+  body?: {
+    add?: string[];
+    remove?: string[];
+    name?: string;
+    birthDate?: string | null;
+    into?: string;
+    merged?: string[];
+  };
   personIds?: string[];
   undoOf?: string;
   undone: boolean;
