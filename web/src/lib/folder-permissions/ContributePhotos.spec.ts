@@ -72,7 +72,7 @@ describe('ContributePhotos', () => {
   it('creates a new folder inside the chosen one', async () => {
     const screen = await render(ContributePhotos, { text: getFolderPermissionsText('es') });
 
-    await screen.getByLabelText('En una carpeta nueva').click();
+    await screen.getByLabelText('En una carpeta nueva dentro de una existente').click();
     await screen.getByRole('textbox').fill('Navidades 2027');
     await expect.element(screen.getByText('Se guardarán en: Familia/Navidades 2027')).toBeVisible();
     await screen.getByTestId('contribute-input').upload(photo('a.jpg'));
