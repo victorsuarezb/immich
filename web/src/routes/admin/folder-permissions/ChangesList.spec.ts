@@ -70,4 +70,23 @@ describe('ChangesList', () => {
     await expect.element(screen.getByText('nombre de persona: María Suárez Ballesteros')).toBeVisible();
     await expect.element(screen.getByText('Todo el archivo')).toBeVisible();
   });
+
+  it('shows merges as changes that cannot be undone', async () => {
+    fetchMock.mockResolvedValue(
+      Response.json([
+        change('2026-12-11T11:00:00.000Z', {
+          method: 'MERGE',
+          fields: ['merge'],
+          assetIds: [],
+          body: { into: 'Ana Pérez', merged: ['Ana Perez', ''] },
+        }),
+      ]),
+    );
+
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+
+    await expect.element(screen.getByText('fusión de personas: Ana Perez, — → Ana Pérez')).toBeVisible();
+    await expect.element(screen.getByText('No se puede deshacer')).toBeVisible();
+    expect(screen.container.querySelector('button')).toBeNull();
+  });
 });

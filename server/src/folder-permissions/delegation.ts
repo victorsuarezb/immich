@@ -149,5 +149,15 @@ export const getNameChanges = ({ method, path, body }: Pick<DelegationRequest, '
   return [];
 };
 
-export const isMergeRequest = ({ method, path }: Pick<DelegationRequest, 'method' | 'path'>) =>
-  method.toUpperCase() === 'POST' && /^\/api\/people\/merge$/i.test(path);
+export const getMergeIds = ({ method, path, body }: Pick<DelegationRequest, 'method' | 'path' | 'body'>) => {
+  if (method.toUpperCase() !== 'POST') {
+    return;
+  }
+  const ids = (body as { ids?: unknown } | undefined)?.ids;
+  const list = Array.isArray(ids) ? ids.map(String) : [];
+  if (/^\/api\/people\/merge$/i.test(path)) {
+    return list;
+  }
+  const legacy = new RegExp(`^/api/people/(${UUID})/merge$`, 'i').exec(path);
+  return legacy ? [legacy[1].toLowerCase(), ...list] : undefined;
+};
