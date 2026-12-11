@@ -7,7 +7,14 @@ export const CONTRIBUTE_METHOD = 'CONTRIBUTE';
 export const MOVE_METHOD = 'MOVE';
 
 export type MoveStep = { id: string; from: string; to: string; ownerId: string };
-export type MoveBody = { folder: string; moves: MoveStep[] };
+export type AlbumRename = { id: string; from: string; to: string };
+export type MoveBody = {
+  folder: string;
+  moves: MoveStep[];
+  source?: string;
+  files?: string[];
+  albums?: AlbumRename[];
+};
 
 export type ContributionBody = { folder: string; files: string[] };
 
@@ -80,3 +87,8 @@ export const getFreeFileName = (wanted: string, taken: Set<string>) => {
 
 export const isSafeFileName = (name: string) =>
   name.length > 0 && name === posix.basename(name) && name !== '.' && name !== '..' && !name.includes('\\');
+
+export const toRelativeFolder = (value: string) => {
+  const path = posix.normalize(value.trim()).replaceAll(/^\/+|\/+$/g, '');
+  return path === '.' || path === '..' || path.startsWith('../') ? '' : path;
+};

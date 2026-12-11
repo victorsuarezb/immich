@@ -5,6 +5,7 @@ import {
   isSafeFileName,
   toFileName,
   toFolderName,
+  toRelativeFolder,
 } from 'src/folder-permissions/contributions.js';
 import { parsePermissionTable } from 'src/folder-permissions/permission-table.js';
 
@@ -49,5 +50,15 @@ describe('contributions', () => {
 
     expect(units.map(({ path }) => path)).toEqual(['Familia', 'Aportaciones/Tia Carmen', 'Aportaciones/Jose Suarez']);
     expect(units[2]).toEqual({ path: 'Aportaciones/Jose Suarez', groups: {}, people: { 'jose@x.com': 'edit' } });
+  });
+});
+
+describe('toRelativeFolder', () => {
+  it('keeps folders inside the archive', () => {
+    expect(toRelativeFolder('/Familia/Cumple/')).toBe('Familia/Cumple');
+    expect(toRelativeFolder('Familia/./Cumple')).toBe('Familia/Cumple');
+    expect(toRelativeFolder('../etc')).toBe('');
+    expect(toRelativeFolder('Familia/../..')).toBe('');
+    expect(toRelativeFolder('  ')).toBe('');
   });
 });
