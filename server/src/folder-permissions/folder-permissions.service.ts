@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { dump as dumpYaml } from 'js-yaml';
-import { appendFile, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, copyFile, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, posix } from 'node:path';
 import { OnEvent } from 'src/decorators.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
@@ -37,6 +37,15 @@ import {
   parseTagValues,
   summarizeChanges,
 } from 'src/folder-permissions/change-log.js';
+import {
+  CONTRIBUTE_METHOD,
+  ContributionBody,
+  getContributionFolder,
+  getFreeFileName,
+  isSafeFileName,
+  toFileName,
+  toFolderName,
+} from 'src/folder-permissions/contributions.js';
 import { DelegationRequest, decideDelegation, getMergeIds, getNameChanges } from 'src/folder-permissions/delegation.js';
 import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
 import { findDuplicateNames } from 'src/folder-permissions/people.js';
@@ -53,6 +62,7 @@ import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
 import { updateLockedColumns } from 'src/utils/database.js';
 import { asDateString } from 'src/utils/date.js';
+import { mimeTypes } from 'src/utils/mime-types.js';
 import { handlePromiseError } from 'src/utils/misc.js';
 import { upsertTags } from 'src/utils/tag.js';
 
@@ -68,6 +78,9 @@ export const FOLDER_PERMISSIONS_FILE = process.env.FOLDER_PERMISSIONS_FILE ?? '/
 export const ALBUM_SYNC_DELAY_MS = 30_000;
 export const FOLDER_PERMISSIONS_LOG = process.env.FOLDER_PERMISSIONS_LOG ?? '/data/folder-permissions/changes.jsonl';
 export const FOLDER_PERMISSIONS_BACKUPS = process.env.FOLDER_PERMISSIONS_BACKUPS ?? '/data/folder-permissions/backups';
+export const FOLDER_PERMISSIONS_TRASH = process.env.FOLDER_PERMISSIONS_TRASH ?? '/data/folder-permissions/trash';
+export const FOLDER_PERMISSIONS_INCOMING =
+  process.env.FOLDER_PERMISSIONS_INCOMING ?? '/data/folder-permissions/incoming';
 export const FOLDER_PERMISSIONS_CRON = process.env.FOLDER_PERMISSIONS_CRON ?? '30 3 * * *';
 
 export type AfterSuccess = (task: () => Promise<void>) => void;
@@ -88,7 +101,9 @@ export class FolderPermissionsService extends BaseService {
     active: boolean;
     editable: Map<string, Set<string>>;
     visible: Map<string, Set<string>>;
+    units: Map<string, string>;
   } | null = null;
+  trashFolder = FOLDER_PERMISSIONS_TRASH;
   private albumSyncTimer?: NodeJS.Timeout;
   private peopleSyncTimer?: NodeJS.Timeout;
 
@@ -179,6 +194,7 @@ export class FolderPermissionsService extends BaseService {
     if (!this.snapshot || Date.now() - this.snapshot.loadedAt > 60_000) {
       const editable = new Map<string, Set<string>>();
       const visible = new Map<string, Set<string>>();
+      const units = new Map<string, string>();
       let active = false;
       try {
         const table = await this.loadTable();
@@ -188,6 +204,7 @@ export class FolderPermissionsService extends BaseService {
           if (!ownerId) {
             continue;
           }
+          units.set(ownerId, unitPath);
           for (const [memberId, level] of members) {
             visible.set(memberId, (visible.get(memberId) ?? new Set()).add(ownerId));
             if (level === AccessLevel.Edit) {
@@ -199,7 +216,7 @@ export class FolderPermissionsService extends BaseService {
       } catch (error) {
         this.logger.warn(`Folder permissions: no editing rights loaded: ${(error as Error).message}`);
       }
-      this.snapshot = { loadedAt: Date.now(), active, editable, visible };
+      this.snapshot = { loadedAt: Date.now(), active, editable, visible, units };
     }
     return this.snapshot.editable.get(userId) ?? new Set();
   }
@@ -728,6 +745,9 @@ export class FolderPermissionsService extends BaseService {
     if (change.fields.includes('merge')) {
       throw new BadRequestException('Merging people cannot be undone');
     }
+    if (change.fields.includes('contribution')) {
+      return this.undoContribution(auth, change);
+    }
     const wanted = change.body as { name?: string; birthDate?: string | null };
     return this.restoreChange(auth, change, {
       method: UNDO_METHOD,
@@ -744,6 +764,9 @@ export class FolderPermissionsService extends BaseService {
     const undo = summaries.find((summary) => summary.at === change.undoneBy);
     if (!undo) {
       throw new BadRequestException('This change is not undone');
+    }
+    if (change.fields.includes('contribution')) {
+      return this.redoContribution(auth, change, undo);
     }
     const faceIds = (undo.body as { faceIds?: string[] }).faceIds;
     return this.restoreChange(auth, change, {
@@ -894,6 +917,197 @@ export class FolderPermissionsService extends BaseService {
       people.push({ ownerId: person.ownerId, personId: person.personGroupId, name: person.name });
     }
     return findDuplicateNames(people, auth.user.id);
+  }
+
+  async getContributionFolders(auth: AuthDto) {
+    const editable = await this.getEditableOwnerIds(auth.user.id);
+    const folders: { ownerId: string; path: string; albums: string[] }[] = [];
+    for (const ownerId of editable) {
+      const path = this.snapshot?.units.get(ownerId);
+      if (path) {
+        folders.push({ ownerId, path, albums: await this.getContributionAlbums(ownerId, path) });
+      }
+    }
+    return {
+      folderName: toFolderName(auth.user.name, auth.user.email),
+      folders: folders.toSorted((a, b) => a.path.localeCompare(b.path)),
+    };
+  }
+
+  async contribute(auth: AuthDto, ownerId: string, file: { path: string; originalname: string }, album?: string) {
+    try {
+      const { library, folder } = await this.getContributionTarget(auth, ownerId, album);
+      const wanted = toFileName(Buffer.from(file.originalname, 'latin1').toString('utf8'));
+      if (!mimeTypes.isAsset(wanted)) {
+        throw new BadRequestException(`${wanted} is not a photo or video`);
+      }
+      await mkdir(folder, { recursive: true });
+      const fileName = getFreeFileName(wanted, new Set(await readdir(folder)));
+      const target = posix.join(folder, fileName);
+      await this.moveFile(file.path, target);
+      await chmod(target, 0o664).catch(() => {});
+      await this.jobRepository.queue({
+        name: JobName.LibrarySyncFiles,
+        data: { libraryId: library.id, paths: [target] },
+      });
+      return { file: fileName };
+    } finally {
+      await unlink(file.path).catch(() => {});
+    }
+  }
+
+  async finishContribution(auth: AuthDto, body: unknown) {
+    const { ownerId, files, album } = (body ?? {}) as { ownerId?: unknown; files?: unknown; album?: unknown };
+    if (
+      typeof ownerId !== 'string' ||
+      !Array.isArray(files) ||
+      files.length === 0 ||
+      files.length > 1000 ||
+      (album !== undefined && typeof album !== 'string')
+    ) {
+      throw new BadRequestException('Expected an owner and a list of files');
+    }
+    const { folder, relative } = await this.getContributionTarget(auth, ownerId, album);
+    const present = new Set(await readdir(folder).catch(() => []));
+    const names = files.filter((name): name is string => typeof name === 'string' && isSafeFileName(name));
+    const missing = names.filter((name) => !present.has(name));
+    if (missing.length > 0 || names.length !== files.length) {
+      throw new BadRequestException('Some files were not found in the contribution folder');
+    }
+    const contribution: ContributionBody = { folder: relative, files: names };
+    await this.appendChange({
+      at: new Date().toISOString(),
+      userId: auth.user.id,
+      email: auth.user.email,
+      ownerId,
+      method: CONTRIBUTE_METHOD,
+      path: '',
+      body: contribution,
+      before: [],
+    });
+    return { files: names.length };
+  }
+
+  private async getContributionAlbums(ownerId: string, unitPath: string) {
+    const albums = await this.albumRepository.getAll(ownerId, { isOwned: true });
+    return albums
+      .map(({ albumName }) => albumName)
+      .filter((name) => isSameOrBelow(name, unitPath))
+      .toSorted((a, b) => a.localeCompare(b));
+  }
+
+  private async getContributionTarget(auth: AuthDto, ownerId: string, album?: string) {
+    const editable = await this.getEditableOwnerIds(auth.user.id);
+    const unitPath = this.snapshot?.units.get(ownerId);
+    if (!editable.has(ownerId) || !unitPath) {
+      throw new ForbiddenException('You cannot add photos to this folder');
+    }
+    const library = await this.getLibrary(ownerId);
+    const table = await this.loadTable();
+    if (!library) {
+      throw new BadRequestException('This folder has no library yet');
+    }
+    const albums = album ? await this.getContributionAlbums(ownerId, unitPath) : [];
+    if (album && !albums.includes(album)) {
+      throw new BadRequestException('This album does not belong to the folder');
+    }
+    const relative = album || getContributionFolder(unitPath, toFolderName(auth.user.name, auth.user.email));
+    return { library, relative, folder: posix.join(table.root, relative) };
+  }
+
+  private async getLibrary(ownerId: string) {
+    const libraries = await this.libraryRepository.getAll();
+    return libraries.find((item) => item.ownerId === ownerId);
+  }
+
+  private async moveFile(source: string, target: string) {
+    await mkdir(dirname(target), { recursive: true });
+    try {
+      await rename(source, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EXDEV') {
+        throw error;
+      }
+      await copyFile(source, target);
+      await unlink(source);
+    }
+  }
+
+  private async moveContribution(from: string, to: string, names: string[]) {
+    const moved: string[] = [];
+    for (const name of names) {
+      for (const file of [name, `${name}.xmp`]) {
+        const source = posix.join(from, file);
+        try {
+          await this.moveFile(source, posix.join(to, file));
+          if (file === name) {
+            moved.push(name);
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            this.logger.warn(`Folder permissions: could not move ${source}: ${(error as Error).message}`);
+          }
+        }
+      }
+    }
+    if (moved.length === 0) {
+      throw new BadRequestException('The contributed files are no longer where they were left');
+    }
+    return moved;
+  }
+
+  private async undoContribution(auth: AuthDto, change: ChangeSummary) {
+    const { folder: relative, files } = change.body as ContributionBody;
+    const table = await this.loadTable();
+    const library = await this.getLibrary(change.ownerId);
+    const folder = posix.join(table.root, relative);
+    const trash = posix.join(this.trashFolder, change.at.replaceAll(/[^\dA-Za-z]/g, ''));
+    const moved = await this.moveContribution(folder, trash, files);
+    if (library) {
+      await this.jobRepository.queue({
+        name: JobName.LibraryRemoveAsset,
+        data: { libraryId: library.id, paths: moved.map((name) => posix.join(folder, name)) },
+      });
+    }
+    await this.appendChange({
+      at: new Date().toISOString(),
+      userId: auth.user.id,
+      email: auth.user.email,
+      ownerId: change.ownerId,
+      method: UNDO_METHOD,
+      path: '',
+      body: { trash, files: moved },
+      before: [],
+      undoOf: change.at,
+    });
+    return { restored: moved.length };
+  }
+
+  private async redoContribution(auth: AuthDto, change: ChangeSummary, undo: ChangeSummary) {
+    const { folder: relative } = change.body as ContributionBody;
+    const { trash, files } = undo.body as { trash: string; files: string[] };
+    const table = await this.loadTable();
+    const library = await this.getLibrary(change.ownerId);
+    const folder = posix.join(table.root, relative);
+    const moved = await this.moveContribution(trash, folder, files);
+    if (library) {
+      await this.jobRepository.queue({
+        name: JobName.LibrarySyncFiles,
+        data: { libraryId: library.id, paths: moved.map((name) => posix.join(folder, name)) },
+      });
+    }
+    await this.appendChange({
+      at: new Date().toISOString(),
+      userId: auth.user.id,
+      email: auth.user.email,
+      ownerId: change.ownerId,
+      method: REDO_METHOD,
+      path: '',
+      body: { files: moved },
+      before: [],
+      redoOf: change.at,
+    });
+    return { restored: moved.length };
   }
 
   async getPanel() {

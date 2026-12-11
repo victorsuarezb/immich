@@ -18,6 +18,7 @@
   import SelectAllAction from '#lib/components/timeline/actions/SelectAllAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import { AlbumPageViewMode } from '#lib/constants.ts';
+  import ContributeHereButton from '#lib/folder-permissions/ContributeHereButton.svelte';
   import { AssetMultiSelectManager, assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -483,6 +484,7 @@
               />
             {/if}
             <ActionButton action={Actions.Download} />
+            <ContributeHereButton {album} />
 
             {#if isOwned || album.albumUsers.length > 1}
               <ButtonContextMenu

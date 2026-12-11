@@ -28,6 +28,14 @@ class FolderPermissionsManager {
     return this.#editable.userId === authManager.user.id && this.#editable.ownerIds.includes(ownerId);
   }
 
+  canContribute() {
+    if (!authManager.authenticated || authManager.isSharedLink) {
+      return false;
+    }
+    this.load();
+    return this.#editable.userId === authManager.user.id && this.#editable.ownerIds.length > 0;
+  }
+
   canMergePeople() {
     if (!authManager.authenticated) {
       return false;

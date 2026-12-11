@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlbumUserRole, JobName } from 'src/enum.js';
 import { getUnitEmail } from 'src/folder-permissions/applier-plan.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
@@ -622,6 +626,157 @@ describe(FolderPermissionsService.name, () => {
       expect(appendChange).toHaveBeenCalledWith(
         expect.objectContaining({ method: 'MERGE', body: { into: 'x', merged: ['x'] } }),
       );
+    });
+  });
+
+  describe('contributions', () => {
+    const unitId = '6f2b9c1e-3d4a-4b5c-8d6e-7f8091a2b3c4';
+    const editor = { user: { id: 'padre', email: 'padre@x.com', name: 'José Suárez', isAdmin: false } } as any;
+    const viewer = { user: { id: 'madre', email: 'madre@x.com', name: 'Madre', isAdmin: false } } as any;
+    const admin = { user: { id: 'admin', email: 'victor@x.com', name: 'Víctor', isAdmin: true } } as any;
+    let root: string;
+    let appendChange: any;
+
+    const upload = async (name: string) => {
+      const path = join(root, `upload-${Math.random()}`);
+      await writeFile(path, 'jpeg');
+      return { path, originalname: Buffer.from(name, 'utf8').toString('latin1') };
+    };
+
+    beforeEach(async () => {
+      root = await mkdtemp(join(tmpdir(), 'contributions-'));
+      await mkdir(join(root, 'nas', 'Familia'), { recursive: true });
+      mocks.storage.readFile.mockResolvedValue(Buffer.from(`root: ${join(root, 'nas')}\nunits:\n  Familia: {}\n`));
+      mocks.library.getAll.mockResolvedValue([{ id: 'library', ownerId: unitId }] as any);
+      mocks.album.getAll.mockResolvedValue([
+        { albumName: 'Familia/Bodas' },
+        { albumName: 'Familia' },
+        { albumName: 'Otra carpeta' },
+      ] as any);
+      (sut as any).snapshot = {
+        loadedAt: Date.now(),
+        active: true,
+        editable: new Map([['padre', new Set([unitId])]]),
+        visible: new Map([
+          ['padre', new Set([unitId])],
+          ['madre', new Set([unitId])],
+        ]),
+        units: new Map([[unitId, 'Familia']]),
+      };
+      sut.trashFolder = join(root, 'trash');
+      appendChange = vi.spyOn(sut as any, 'appendChange').mockResolvedValue(undefined);
+    });
+
+    afterEach(async () => {
+      await rm(root, { recursive: true, force: true });
+    });
+
+    it('lists the folders where the user can add photos', async () => {
+      await expect(sut.getContributionFolders(editor)).resolves.toEqual({
+        folderName: 'Jose Suarez',
+        folders: [{ ownerId: unitId, path: 'Familia', albums: ['Familia', 'Familia/Bodas'] }],
+      });
+      await expect(sut.getContributionFolders(viewer)).resolves.toEqual({ folderName: 'Madre', folders: [] });
+    });
+
+    it('saves photos in the folder of the person who adds them and imports them', async () => {
+      const folder = join(root, 'nas', 'Familia', 'Aportaciones', 'Jose Suarez');
+
+      await expect(sut.contribute(editor, unitId, await upload('Boda 1978.jpg'))).resolves.toEqual({
+        file: 'Boda 1978.jpg',
+      });
+      await expect(sut.contribute(editor, unitId, await upload('boda 1978.JPG'))).resolves.toEqual({
+        file: 'boda 1978 (2).JPG',
+      });
+
+      const saved = await readdir(folder);
+      expect(saved.toSorted()).toEqual(['Boda 1978.jpg', 'boda 1978 (2).JPG']);
+      expect(mocks.job.queue).toHaveBeenCalledWith({
+        name: JobName.LibrarySyncFiles,
+        data: { libraryId: 'library', paths: [join(folder, 'Boda 1978.jpg')] },
+      });
+    });
+
+    it('saves photos straight into an album of the folder', async () => {
+      await mkdir(join(root, 'nas', 'Familia', 'Bodas'));
+
+      await sut.contribute(editor, unitId, await upload('a.jpg'), 'Familia/Bodas');
+      await expect(sut.contribute(editor, unitId, await upload('b.jpg'), 'Otra carpeta')).rejects.toThrow(
+        'This album does not belong to the folder',
+      );
+      await sut.finishContribution(editor, { ownerId: unitId, files: ['a.jpg'], album: 'Familia/Bodas' });
+
+      expect(await readdir(join(root, 'nas', 'Familia', 'Bodas'))).toEqual(['a.jpg']);
+      expect(appendChange).toHaveBeenCalledWith(
+        expect.objectContaining({ body: { folder: 'Familia/Bodas', files: ['a.jpg'] } }),
+      );
+    });
+
+    it('refuses viewers and files that are not photos or videos', async () => {
+      const file = await upload('foto.jpg');
+      await expect(sut.contribute(viewer, unitId, file)).rejects.toThrow('You cannot add photos to this folder');
+      expect(existsSync(file.path)).toBe(false);
+
+      await expect(sut.contribute(editor, unitId, await upload('notas.txt'))).rejects.toThrow(
+        'notas.txt is not a photo or video',
+      );
+      expect(mocks.job.queue).not.toHaveBeenCalled();
+    });
+
+    it('logs a contribution and refuses files that are not there', async () => {
+      await sut.contribute(editor, unitId, await upload('a.jpg'));
+
+      await expect(sut.finishContribution(editor, { ownerId: unitId, files: ['../a.jpg'] })).rejects.toThrow(
+        'Some files were not found',
+      );
+      await sut.finishContribution(editor, { ownerId: unitId, files: ['a.jpg'] });
+
+      expect(appendChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          method: 'CONTRIBUTE',
+          ownerId: unitId,
+          body: { folder: 'Familia/Aportaciones/Jose Suarez', files: ['a.jpg'] },
+        }),
+      );
+    });
+
+    it('undoes a contribution by moving the photos to the trash and redoes it', async () => {
+      const folder = join(root, 'nas', 'Familia', 'Aportaciones', 'Jose Suarez');
+      await sut.contribute(editor, unitId, await upload('a.jpg'));
+      await writeFile(join(folder, 'a.jpg.xmp'), 'xmp');
+      const change = {
+        at: '2026-12-11T12:00:00.000Z',
+        userId: 'padre',
+        email: 'padre@x.com',
+        ownerId: unitId,
+        method: 'CONTRIBUTE',
+        path: '',
+        body: { folder: 'Familia/Aportaciones/Jose Suarez', files: ['a.jpg'] },
+        before: [],
+      };
+      vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change]);
+
+      await expect(sut.undoChange(admin, change.at)).resolves.toEqual({ restored: 1 });
+
+      expect(await readdir(folder)).toEqual([]);
+      expect(mocks.job.queue).toHaveBeenCalledWith({
+        name: JobName.LibraryRemoveAsset,
+        data: { libraryId: 'library', paths: [join(folder, 'a.jpg')] },
+      });
+      const undo = appendChange.mock.calls.at(-1)[0];
+      expect(undo).toEqual(
+        expect.objectContaining({ undoOf: change.at, body: expect.objectContaining({ files: ['a.jpg'] }) }),
+      );
+
+      vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change, { ...undo, at: '2026-12-11T12:01:00.000Z' }]);
+      await expect(sut.redoChange(admin, change.at)).resolves.toEqual({ restored: 1 });
+
+      const restored = await readdir(folder);
+      expect(restored.toSorted()).toEqual(['a.jpg', 'a.jpg.xmp']);
+      expect(mocks.job.queue).toHaveBeenLastCalledWith({
+        name: JobName.LibrarySyncFiles,
+        data: { libraryId: 'library', paths: [join(folder, 'a.jpg')] },
+      });
     });
   });
 });

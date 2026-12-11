@@ -2,7 +2,9 @@
   import BottomInfo from '#lib/components/shared-components/side-bar/BottomInfo.svelte';
   import RecentAlbums from '#lib/components/shared-components/side-bar/RecentAlbums.svelte';
   import Sidebar from '#lib/components/sidebar/Sidebar.svelte';
+  import { getFolderPermissionsText } from '#lib/folder-permissions/text.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
   import { createPreloadedQuery } from '#lib/queries/client.ts';
   import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
   import { Route } from '#lib/route.ts';
@@ -23,6 +25,7 @@
     mdiImageAlbum,
     mdiImageMultiple,
     mdiImageMultipleOutline,
+    mdiImagePlusOutline,
     mdiLink,
     mdiLock,
     mdiLockOutline,
@@ -36,11 +39,12 @@
     mdiTrashCanOutline,
     mdiUploadOutline,
   } from '@mdi/js';
-  import { t } from 'svelte-i18n';
+  import { locale, t } from 'svelte-i18n';
   import { fly } from 'svelte/transition';
 
   const query = createPreloadedQuery(getUserConfigQuery);
   const config = $derived(query.data);
+  const folderPermissionsText = $derived(getFolderPermissionsText($locale));
 </script>
 
 <Sidebar ariaLabel={$t('primary')}>
@@ -70,6 +74,10 @@
     icon={mdiAccountMultipleOutline}
     activeIcon={mdiAccountMultiple}
   />
+
+  {#if folderPermissionsManager.canContribute()}
+    <NavbarItem title={folderPermissionsText.contribute_title} href={Route.contribute()} icon={mdiImagePlusOutline} />
+  {/if}
 
   <NavbarGroup title={$t('library')} size="tiny" />
 

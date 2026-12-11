@@ -90,6 +90,25 @@ describe('ChangesList', () => {
     await expect.element(screen.getByText('Todo el archivo')).toBeVisible();
   });
 
+  it('describes photos added by the family', async () => {
+    fetchMock.mockResolvedValue(
+      Response.json([
+        change('2026-12-11T12:00:00.000Z', {
+          method: 'CONTRIBUTE',
+          fields: ['contribution'],
+          assetIds: [],
+          body: { folder: 'Familia/Aportaciones/Jose Suarez', files: ['a.jpg', 'b.jpg', 'c.jpg'] },
+        }),
+      ]),
+    );
+
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+
+    await expect.element(screen.getByText('fotos aportadas: Familia/Aportaciones/Jose Suarez')).toBeVisible();
+    await expect.element(screen.getByText('3', { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Deshacer' })).toBeVisible();
+  });
+
   it('shows merges as changes that cannot be undone', async () => {
     fetchMock.mockResolvedValue(
       Response.json([

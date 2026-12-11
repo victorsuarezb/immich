@@ -28,7 +28,9 @@ export type ChangeSummary = {
   ownerName: string | null;
   method: string;
   assetIds: string[];
-  fields: Array<'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags' | 'faces' | 'name' | 'merge'>;
+  fields: Array<
+    'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags' | 'faces' | 'name' | 'merge' | 'contribution'
+  >;
   body?: {
     add?: string[];
     remove?: string[];
@@ -36,6 +38,8 @@ export type ChangeSummary = {
     birthDate?: string | null;
     into?: string;
     merged?: string[];
+    folder?: string;
+    files?: string[];
   };
   personIds?: string[];
   undoOf?: string;
