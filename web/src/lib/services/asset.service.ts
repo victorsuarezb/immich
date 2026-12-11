@@ -1,5 +1,7 @@
 import { ProjectionType } from '#lib/constants.ts';
 import FolderTagModal from '#lib/folder-permissions/FolderTagModal.svelte';
+import MoveToFolderModal from '#lib/folder-permissions/MoveToFolderModal.svelte';
+import { getFolderPermissionsText } from '#lib/folder-permissions/text.ts';
 import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
 import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -59,6 +61,7 @@ import {
   mdiDownload,
   mdiDownloadBox,
   mdiFaceRecognition,
+  mdiFolderMoveOutline,
   mdiHeadSyncOutline,
   mdiHeart,
   mdiHeartMinusOutline,
@@ -84,7 +87,7 @@ import {
   mdiTune,
 } from '@mdi/js';
 import { DateTime } from 'luxon';
-import { type MessageFormatter } from 'svelte-i18n';
+import { locale, type MessageFormatter } from 'svelte-i18n';
 import { get } from 'svelte/store';
 import { goto } from '$app/navigation';
 
@@ -202,6 +205,17 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
     shortcuts: { key: 't' },
   };
 
+  const MoveToFolder: ActionItem = {
+    title: getFolderPermissionsText(get(locale)).move_title,
+    icon: mdiFolderMoveOutline,
+    $if: () => authManager.authenticated && authManager.user.isAdmin && !authManager.isSharedLink,
+    onAction: async () => {
+      if (await modalManager.show(MoveToFolderModal, { assetIds })) {
+        assetMultiSelectManager.clear();
+      }
+    },
+  };
+
   const Unarchive: ActionItem = {
     title: $t('unarchive'),
     icon: mdiArchiveArrowUpOutline,
@@ -252,6 +266,7 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
     Favorite,
     RemoveFromAlbum,
     Tag,
+    MoveToFolder,
     Unarchive,
     Unfavorite,
     RefreshFacesJob,

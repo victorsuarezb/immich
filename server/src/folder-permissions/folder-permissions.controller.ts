@@ -192,6 +192,29 @@ export class FolderPermissionsAdminController {
     return this.service.undoChange(auth, body?.at ?? '');
   }
 
+  @Get('folders')
+  @Authenticated({ admin: true })
+  @Endpoint({
+    summary: 'List archive folders',
+    description: 'List the folders of the archive where photos can be moved.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getFolderPermissionsFolders() {
+    return this.service.getMoveFolders();
+  }
+
+  @Post('move')
+  @Authenticated({ admin: true })
+  @HttpCode(HttpStatus.OK)
+  @Endpoint({
+    summary: 'Move photos to a folder',
+    description: 'Move photos of the archive to another folder on disk, keeping everything Immich knows about them.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  moveFolderPermissionsAssets(@Auth() auth: AuthDto, @Body() body: unknown) {
+    return this.service.moveAssets(auth, body);
+  }
+
   @Post('changes/redo')
   @Authenticated({ admin: true })
   @HttpCode(HttpStatus.OK)

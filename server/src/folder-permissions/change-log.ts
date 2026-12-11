@@ -1,4 +1,4 @@
-import { CONTRIBUTE_METHOD } from 'src/folder-permissions/contributions.js';
+import { CONTRIBUTE_METHOD, MOVE_METHOD } from 'src/folder-permissions/contributions.js';
 
 export type AssetSnapshot = {
   id: string;
@@ -40,7 +40,16 @@ export type ChangeSummary = ChangeEntry & {
 };
 
 export type UndoField =
-  'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags' | 'faces' | 'name' | 'merge' | 'contribution';
+  | 'dateTimeOriginal'
+  | 'location'
+  | 'description'
+  | 'rating'
+  | 'tags'
+  | 'faces'
+  | 'name'
+  | 'merge'
+  | 'contribution'
+  | 'move';
 
 export const UNDO_METHOD = 'UNDO';
 export const REDO_METHOD = 'REDO';
@@ -78,6 +87,9 @@ export const getChangedFields = ({ method, path, body = {} }: Pick<ChangeEntry, 
   }
   if (method === CONTRIBUTE_METHOD) {
     return ['contribution'] as UndoField[];
+  }
+  if (method === MOVE_METHOD) {
+    return ['move'] as UndoField[];
   }
   const fields = new Set<UndoField>();
   const has = (key: string) => body[key] !== undefined;
