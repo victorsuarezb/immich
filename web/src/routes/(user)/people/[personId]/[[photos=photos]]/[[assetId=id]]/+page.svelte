@@ -192,6 +192,11 @@
 
   const handleSuggestPeople = async (person2: PersonResponseDto) => {
     isEditingName = false;
+    if (person.id !== person2.id && !folderPermissionsManager.canMergePeople()) {
+      personName = person2.name;
+      await updateName();
+      return;
+    }
     if (person.id !== person2.id) {
       potentialMergePeople = [];
       personMerge1 = person;
