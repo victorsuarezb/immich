@@ -17,6 +17,7 @@ import { diskStorage } from 'multer';
 import { mkdir } from 'node:fs/promises';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
+import { Permission } from 'src/enum.js';
 import {
   FOLDER_PERMISSIONS_INCOMING,
   FolderPermissionsService,
@@ -79,6 +80,28 @@ export class FolderPermissionsController {
   })
   updateTagsForAssets(@Auth() auth: AuthDto, @Body() body: unknown) {
     return this.service.updateTagsForAssets(auth, body);
+  }
+
+  @Get('view/paths')
+  @Authenticated({ permission: Permission.FolderRead })
+  @Endpoint({
+    summary: 'Get folder paths',
+    description: 'List the folders with photos of the current user and of the shared folders they can see.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getFolderPermissionsFolderPaths(@Auth() auth: AuthDto) {
+    return this.service.getFolderPaths(auth);
+  }
+
+  @Get('view/assets')
+  @Authenticated({ permission: Permission.FolderRead })
+  @Endpoint({
+    summary: 'Get the photos of a folder',
+    description: 'List the photos directly inside a folder, including shared folders the current user can see.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getFolderPermissionsFolderAssets(@Auth() auth: AuthDto, @Query('path') path?: string) {
+    return this.service.getFolderAssets(auth, path);
   }
 
   @Get('contributions')

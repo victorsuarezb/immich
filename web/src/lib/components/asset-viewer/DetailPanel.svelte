@@ -98,7 +98,7 @@
 
   const getAssetFolderHref = (asset: AssetResponseDto) => {
     // Remove the last part of the path to get the parent path
-    return Route.folders({ path: getParentPath(asset.originalPath) });
+    return Route.folders({ path: folderPermissionsManager.toFolderViewPath(getParentPath(asset.originalPath)) });
   };
 
   onDestroy(() => {

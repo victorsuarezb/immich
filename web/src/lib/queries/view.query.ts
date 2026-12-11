@@ -1,6 +1,6 @@
+import { getFolderViewAssets, getFolderViewPaths } from '#lib/folder-permissions/folder-view.ts';
 import { QueryKeys } from '#lib/queries/query-keys.ts';
 import { TreeNode } from '#lib/utils/tree-utils.ts';
-import { getAssetsByOriginalPath, getUniqueOriginalPaths } from '@immich/sdk';
 import { queryOptions } from '@tanstack/svelte-query';
 
 const toTree = (paths: string[]) => {
@@ -12,7 +12,7 @@ const toTree = (paths: string[]) => {
 export const getUniqueOriginalPathsQuery = () =>
   queryOptions({
     queryKey: QueryKeys.folderPaths(),
-    queryFn: ({ signal }) => getUniqueOriginalPaths({ signal }),
+    queryFn: ({ signal }) => getFolderViewPaths(signal),
   });
 
 export const getFolderTreeQuery = () =>
@@ -24,5 +24,5 @@ export const getFolderTreeQuery = () =>
 export const getAssetsByOriginalPathQuery = (path: string) =>
   queryOptions({
     queryKey: QueryKeys.folderAssets({ path }),
-    queryFn: ({ signal }) => getAssetsByOriginalPath({ path }, { signal }),
+    queryFn: ({ signal }) => getFolderViewAssets(path, signal),
   });

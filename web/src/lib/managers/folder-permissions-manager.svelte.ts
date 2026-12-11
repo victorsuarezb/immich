@@ -7,11 +7,18 @@ export const ACT_AS_HEADER = 'x-folder-permissions-owner';
 type OwnedAsset = { id: string; ownerId: string };
 
 class FolderPermissionsManager {
-  #editable = $state<{ userId: string; ownerIds: string[]; canMergePeople: boolean; canContribute: boolean }>({
+  #editable = $state<{
+    userId: string;
+    ownerIds: string[];
+    canMergePeople: boolean;
+    canContribute: boolean;
+    archiveRoot: string | null;
+  }>({
     userId: '',
     ownerIds: [],
     canMergePeople: true,
     canContribute: false,
+    archiveRoot: null,
   });
   #loadedFor?: string;
   #owners = new Map<string, string>();
@@ -59,6 +66,12 @@ class FolderPermissionsManager {
     return authManager.user.isAdmin || sharedBy.length === 0 || sharedBy.some(({ role }) => role !== 'read');
   }
 
+  toFolderViewPath(path: string) {
+    this.load();
+    const root = this.#editable.archiveRoot;
+    return root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+  }
+
   load() {
     if (!authManager.authenticated || this.#loadedFor === authManager.user.id) {
       return;
@@ -74,13 +87,15 @@ class FolderPermissionsManager {
           editableOwnerIds,
           canMergePeople = true,
           canContribute = false,
+          archiveRoot = null,
         }: {
           editableOwnerIds: string[];
           canMergePeople?: boolean;
           canContribute?: boolean;
+          archiveRoot?: string | null;
         }) => {
           if (this.#loadedFor === userId) {
-            this.#editable = { userId, ownerIds: editableOwnerIds, canMergePeople, canContribute };
+            this.#editable = { userId, ownerIds: editableOwnerIds, canMergePeople, canContribute, archiveRoot };
           }
         },
       )

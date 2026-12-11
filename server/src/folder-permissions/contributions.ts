@@ -92,3 +92,9 @@ export const toRelativeFolder = (value: string) => {
   const path = posix.normalize(value.trim()).replaceAll(/^\/+|\/+$/g, '');
   return path === '.' || path === '..' || path.startsWith('../') ? '' : path;
 };
+
+export const toFolderViewPath = (root: string | null, path: string) =>
+  root && isSameOrBelow(path, root) && path !== root ? posix.relative(root, path) : path;
+
+export const fromFolderViewPath = (root: string | null, path: string) =>
+  root && path && !path.startsWith('/') ? posix.join(root, path) : path;
