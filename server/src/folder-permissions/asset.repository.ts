@@ -93,15 +93,15 @@ export class FolderPermissionsAssetRepository {
     await this.db.updateTable('album').set({ albumName }).where('id', '=', id).execute();
   }
 
-  async getPersonIds(assetId: string): Promise<string[]> {
+  async getFaces(assetId: string): Promise<{ id: string; personGroupId: string }[]> {
     const faces = await this.db
       .selectFrom('asset_face')
-      .select('asset_face.personGroupId')
+      .select(['asset_face.id', 'asset_face.personGroupId'])
       .where('asset_face.assetId', '=', assetId)
       .where('asset_face.personGroupId', 'is not', null)
       .where('asset_face.deletedAt', 'is', null)
       .execute();
-    return [...new Set(faces.map(({ personGroupId }) => personGroupId!))];
+    return faces.map(({ id, personGroupId }) => ({ id, personGroupId: personGroupId! }));
   }
 
   async move(asset: MovableAsset, move: AssetMove) {
