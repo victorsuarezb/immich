@@ -144,7 +144,7 @@
 
     <DetailPanelDescription {asset} isOwner={canEdit} />
     <DetailPanelStarRating {asset} isOwner={canEdit} />
-    <DetailPanelPeople {asset} {assetFaces} {isOwner} {previousRoute} />
+    <DetailPanelPeople {asset} {assetFaces} isOwner={canEdit} {previousRoute} />
 
     <div class="p-4">
       {#if asset.exifInfo}

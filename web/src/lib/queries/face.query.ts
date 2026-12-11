@@ -1,3 +1,4 @@
+import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
 import { asMutation, queryClient } from '#lib/queries/client.ts';
 import { QueryKeys } from '#lib/queries/query-keys.ts';
 import { removeById } from '#lib/utils/array-utils.ts';
@@ -11,8 +12,11 @@ export const getFacesQuery = (assetId: string) =>
     staleTime: 0,
   });
 
+const createFaceAsEditor = (params: Parameters<typeof createFace>[0]) =>
+  createFace(params, folderPermissionsManager.getRequestOptionsForAsset(params.assetFaceCreateDto.assetId));
+
 export const createFaceMutation = () =>
-  asMutation(createFace, {
+  asMutation(createFaceAsEditor, {
     onSuccess: (_, [{ assetFaceCreateDto }]) =>
       queryClient.invalidateQueries({ queryKey: QueryKeys.faces({ id: assetFaceCreateDto.assetId }) }),
   });

@@ -32,7 +32,12 @@ import {
   parseTagValues,
   summarizeChanges,
 } from 'src/folder-permissions/change-log.js';
-import { DelegationRequest, decideDelegation, getNameChanges } from 'src/folder-permissions/delegation.js';
+import {
+  DelegationRequest,
+  decideDelegation,
+  getNameChanges,
+  isMergeRequest,
+} from 'src/folder-permissions/delegation.js';
 import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
 import { findDuplicateNames } from 'src/folder-permissions/people.js';
 import {
@@ -193,11 +198,16 @@ export class FolderPermissionsService extends BaseService {
 
   async getMine(auth: AuthDto) {
     const editableOwnerIds = await this.getEditableOwnerIds(auth.user.id);
-    return { editableOwnerIds: editableOwnerIds.values().toArray() };
+    return { editableOwnerIds: editableOwnerIds.values().toArray(), canMergePeople: !this.isMergeRestricted(auth) };
+  }
+
+  private isMergeRestricted(auth: AuthDto) {
+    return !auth.user.isAdmin && !!this.snapshot?.active && (this.snapshot.visible.get(auth.user.id)?.size ?? 0) > 0;
   }
 
   async delegate(request: DelegationRequest, auth: AuthDto, afterSuccess: AfterSuccess = () => {}): Promise<AuthDto> {
     if (request.header === undefined) {
+      await this.refuseMerge(request, auth);
       await this.watchNameChanges(request, auth, afterSuccess);
       return auth;
     }
@@ -309,6 +319,16 @@ export class FolderPermissionsService extends BaseService {
       name: person.name,
       birthDate: asDateString(person.birthDate) ?? null,
     }));
+  }
+
+  private async refuseMerge(request: DelegationRequest, auth: AuthDto) {
+    if (!isMergeRequest(request) || auth.user.isAdmin) {
+      return;
+    }
+    await this.getEditableOwnerIds(auth.user.id);
+    if (this.isMergeRestricted(auth)) {
+      throw new ForbiddenException('Only the administrator can merge people');
+    }
   }
 
   private async watchNameChanges(request: DelegationRequest, auth: AuthDto, afterSuccess: AfterSuccess) {

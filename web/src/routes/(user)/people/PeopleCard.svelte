@@ -1,6 +1,7 @@
 <script lang="ts">
   import ImageThumbnail from '#lib/components/assets/thumbnail/ImageThumbnail.svelte';
   import PersonIndicator from '#lib/components/faces-page/PersonIndicator.svelte';
+  import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
   import { Route } from '#lib/route.ts';
   import { getPersonActions } from '#lib/services/person.service.ts';
   import { getPeopleThumbnailUrl } from '#lib/utils.ts';
@@ -24,6 +25,7 @@
     {
       icon: mdiAccountMultipleCheckOutline,
       title: $t('merge_people'),
+      $if: () => folderPermissionsManager.canMergePeople(),
       onAction: onMergePeople,
     },
     Favorite,

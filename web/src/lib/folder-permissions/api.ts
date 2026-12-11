@@ -28,8 +28,9 @@ export type ChangeSummary = {
   ownerName: string | null;
   method: string;
   assetIds: string[];
-  fields: Array<'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags'>;
-  body?: { add?: string[]; remove?: string[] };
+  fields: Array<'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags' | 'faces' | 'name'>;
+  body?: { add?: string[]; remove?: string[]; name?: string; birthDate?: string | null };
+  personIds?: string[];
   undoOf?: string;
   undone: boolean;
   supersededBy: string[];
@@ -61,6 +62,10 @@ export const saveTable = (table: PermissionTable) =>
   });
 
 export const getChanges = () => request<ChangeSummary[]>('changes');
+
+export type DuplicatePeople = { name: string; people: { id: string; name: string; canMerge: boolean }[] };
+
+export const getDuplicatePeople = () => request<DuplicatePeople[]>('people/duplicates');
 
 export const undoChange = (at: string) =>
   request<{ restored: number }>('changes/undo', { method: 'POST', body: JSON.stringify({ at }) });
