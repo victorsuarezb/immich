@@ -1000,5 +1000,184 @@ describe(FolderPermissionsService.name, () => {
       expect(existsSync(join(nas, 'Familia', 'Bodas', 'boda.jpg'))).toBe(true);
       expect(appendChange).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'REDO', redoOf: change.at }));
     });
+
+    it('moves the video of a live photo with it', async () => {
+      const video = '0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e';
+      await writeFile(join(nas, 'Familia', 'boda.mov'), 'mov');
+      assets.getForMove.mockImplementation((ids: string[]) =>
+        Promise.resolve(
+          ids[0] === photo
+            ? [
+                {
+                  id: photo,
+                  ownerId: familiaId,
+                  libraryId: 'familia-library',
+                  originalPath: join(nas, 'Familia', 'boda.jpg'),
+                  sidecarPath: null,
+                  livePhotoVideoId: video,
+                },
+              ]
+            : [
+                {
+                  id: video,
+                  ownerId: familiaId,
+                  libraryId: 'familia-library',
+                  originalPath: join(nas, 'Familia', 'boda.mov'),
+                  sidecarPath: null,
+                  livePhotoVideoId: null,
+                },
+              ],
+        ),
+      );
+
+      await expect(
+        sut.moveAssets(admin, { assetIds: [photo], folder: 'Familia', newFolder: 'Bodas' }),
+      ).resolves.toEqual({ moved: 1, skipped: 0 });
+
+      const moved = await readdir(join(nas, 'Familia', 'Bodas'));
+      expect(moved.toSorted()).toEqual(['boda.jpg', 'boda.jpg.xmp', 'boda.mov']);
+    });
+
+    describe('a whole folder', () => {
+      const photoA = '3e4f5a6b-7c8d-4e9f-8a0b-1c2d3e4f5a6b';
+      const photoB = '4f5a6b7c-8d9e-4f0a-9b1c-2d3e4f5a6b7c';
+      let paths: Map<string, { path: string; ownerId: string }>;
+      let albums: any[];
+
+      beforeEach(async () => {
+        const cumple = join(nas, 'Familia', 'Cumple');
+        await mkdir(join(cumple, 'Tarta'), { recursive: true });
+        await writeFile(join(cumple, 'a.jpg'), 'jpeg');
+        await writeFile(join(cumple, 'a.jpg.xmp'), 'xmp');
+        await writeFile(join(cumple, 'notas.txt'), 'text');
+        await writeFile(join(cumple, 'Tarta', 'b.jpg'), 'jpeg');
+        paths = new Map([
+          [photoA, { path: join(cumple, 'a.jpg'), ownerId: familiaId }],
+          [photoB, { path: join(cumple, 'Tarta', 'b.jpg'), ownerId: familiaId }],
+        ]);
+        albums = [
+          { id: 'album-cumple', albumName: 'Familia/Cumple', ownerId: familiaId, assetCount: 1 },
+          { id: 'album-tarta', albumName: 'Familia/Cumple/Tarta', ownerId: familiaId, assetCount: 1 },
+        ];
+        assets.getIdsUnder = vi.fn((folder: string) =>
+          Promise.resolve([...paths].filter(([, { path }]) => path.startsWith(`${folder}/`)).map(([id]) => id)),
+        );
+        assets.getForMove.mockImplementation((ids: string[]) =>
+          Promise.resolve(
+            ids.map((id) => ({
+              id,
+              ownerId: paths.get(id)!.ownerId,
+              libraryId: 'library',
+              originalPath: paths.get(id)!.path,
+              sidecarPath: null,
+              livePhotoVideoId: null,
+            })),
+          ),
+        );
+        assets.move.mockImplementation((_asset: any, move: any) => {
+          paths.set(move.id, { path: move.originalPath, ownerId: move.ownerId });
+          return Promise.resolve();
+        });
+        assets.getFolderAlbums = vi.fn((folder: string) =>
+          Promise.resolve(albums.filter(({ albumName }) => albumName === folder || albumName.startsWith(`${folder}/`))),
+        );
+        assets.renameAlbum = vi.fn((id: string, name: string) => {
+          albums.find((album) => album.id === id).albumName = name;
+          return Promise.resolve();
+        });
+        vi.spyOn(sut as any, 'getTagValues').mockResolvedValue([]);
+      });
+
+      it('moves the folder with its subfolders, other files and albums', async () => {
+        await expect(sut.moveFolder(admin, { source: 'Familia/Cumple', folder: 'Familia/Eventos' })).resolves.toEqual({
+          folder: 'Familia/Eventos/Cumple',
+          moved: 2,
+          files: 1,
+          albumId: 'album-cumple',
+        });
+
+        const target = join(nas, 'Familia', 'Eventos', 'Cumple');
+        const moved = await readdir(target);
+        expect(moved.toSorted()).toEqual(['Tarta', 'a.jpg', 'a.jpg.xmp', 'notas.txt']);
+        expect(await readdir(join(target, 'Tarta'))).toEqual(['b.jpg']);
+        expect(existsSync(join(nas, 'Familia', 'Cumple'))).toBe(false);
+        expect(albums.map(({ albumName }) => albumName)).toEqual([
+          'Familia/Eventos/Cumple',
+          'Familia/Eventos/Cumple/Tarta',
+        ]);
+        expect(mocks.album.delete).not.toHaveBeenCalled();
+        expect(appendChange).toHaveBeenCalledWith(
+          expect.objectContaining({
+            method: 'MOVE',
+            body: expect.objectContaining({
+              source: 'Familia/Cumple',
+              folder: 'Familia/Eventos/Cumple',
+              files: ['notas.txt'],
+              albums: [
+                { id: 'album-cumple', from: 'Familia/Cumple', to: 'Familia/Eventos/Cumple' },
+                { id: 'album-tarta', from: 'Familia/Cumple/Tarta', to: 'Familia/Eventos/Cumple/Tarta' },
+              ],
+            }),
+          }),
+        );
+      });
+
+      it('hands the photos to the account of another folder and removes the empty albums', async () => {
+        albums = albums.map((album) => ({ ...album, assetCount: 0 }));
+
+        await sut.moveFolder(admin, { source: 'Familia/Cumple', folder: 'Viajes', name: 'Cumple 2027' });
+
+        expect(existsSync(join(nas, 'Viajes', 'Cumple 2027', 'Tarta', 'b.jpg'))).toBe(true);
+        expect(paths.get(photoA)!.ownerId).toBe(viajesId);
+        expect(assets.renameAlbum).not.toHaveBeenCalled();
+        expect(mocks.album.delete).toHaveBeenCalledWith('album-cumple');
+        expect(mocks.album.delete).toHaveBeenCalledWith('album-tarta');
+      });
+
+      it('refuses folders that cannot be moved there', async () => {
+        await expect(sut.moveFolder(admin, { source: 'Familia', folder: 'Viajes' })).rejects.toThrow(
+          'Familia has its own permissions',
+        );
+        await expect(
+          sut.moveFolder(admin, { source: 'Familia/Cumple', folder: 'Familia/Cumple/Tarta' }),
+        ).rejects.toThrow('A folder cannot be moved inside itself');
+        await mkdir(join(nas, 'Familia', 'Tarta'));
+        await expect(sut.moveFolder(admin, { source: 'Familia/Cumple/Tarta', folder: 'Familia' })).rejects.toThrow(
+          'Familia/Tarta already exists',
+        );
+        await expect(sut.moveFolder(admin, { source: 'Familia/Nada', folder: 'Viajes' })).rejects.toThrow(
+          'Familia/Nada is not a folder of the archive',
+        );
+        await expect(sut.moveFolder(admin, { source: 'Familia/Cumple', folder: '../etc' })).rejects.toThrow(
+          'Choose a folder inside the archive',
+        );
+        expect(existsSync(join(nas, 'Familia', 'Cumple', 'a.jpg'))).toBe(true);
+      });
+
+      it('undoes and redoes a folder move', async () => {
+        await sut.moveFolder(admin, { source: 'Familia/Cumple', folder: 'Familia/Eventos' });
+        const change = { ...appendChange.mock.calls[0][0], at: '2026-12-11T19:00:00.000Z' };
+        vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change]);
+
+        await expect(sut.undoChange(admin, change.at)).resolves.toEqual({ restored: 2 });
+
+        const restored = await readdir(join(nas, 'Familia', 'Cumple'));
+        expect(restored.toSorted()).toEqual(['Tarta', 'a.jpg', 'a.jpg.xmp', 'notas.txt']);
+        expect(existsSync(join(nas, 'Familia', 'Eventos'))).toBe(true);
+        expect(existsSync(join(nas, 'Familia', 'Eventos', 'Cumple'))).toBe(false);
+        expect(albums.map(({ albumName }) => albumName)).toEqual(['Familia/Cumple', 'Familia/Cumple/Tarta']);
+
+        const undo = { ...appendChange.mock.calls.at(-1)[0], at: '2026-12-11T19:01:00.000Z' };
+        vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change, undo]);
+        await expect(sut.redoChange(admin, change.at)).resolves.toEqual({ restored: 2 });
+
+        expect(existsSync(join(nas, 'Familia', 'Eventos', 'Cumple', 'notas.txt'))).toBe(true);
+        expect(existsSync(join(nas, 'Familia', 'Cumple'))).toBe(false);
+        expect(albums.map(({ albumName }) => albumName)).toEqual([
+          'Familia/Eventos/Cumple',
+          'Familia/Eventos/Cumple/Tarta',
+        ]);
+      });
+    });
   });
 });

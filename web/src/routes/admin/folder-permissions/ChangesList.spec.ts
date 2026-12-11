@@ -133,6 +133,23 @@ describe('ChangesList', () => {
     await expect.element(screen.getByText('2', { exact: true })).toBeVisible();
   });
 
+  it('describes a moved folder', async () => {
+    fetchMock.mockResolvedValue(
+      Response.json([
+        change('2026-12-11T19:00:00.000Z', {
+          method: 'MOVE',
+          fields: ['move'],
+          assetIds: [],
+          body: { source: 'Aportaciones/Madre', folder: 'Familia/Cumple', moves: [], files: ['notas.txt'] },
+        }),
+      ]),
+    );
+
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+
+    await expect.element(screen.getByText('carpeta movida: Aportaciones/Madre a Familia/Cumple')).toBeVisible();
+  });
+
   it('shows merges as changes that cannot be undone', async () => {
     fetchMock.mockResolvedValue(
       Response.json([

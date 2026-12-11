@@ -215,6 +215,18 @@ export class FolderPermissionsAdminController {
     return this.service.moveAssets(auth, body);
   }
 
+  @Post('move-folder')
+  @Authenticated({ admin: true })
+  @HttpCode(HttpStatus.OK)
+  @Endpoint({
+    summary: 'Move a folder',
+    description: 'Move a folder of the archive with its subfolders, photos and albums to another folder.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  moveFolderPermissionsFolder(@Auth() auth: AuthDto, @Body() body: unknown) {
+    return this.service.moveFolder(auth, body);
+  }
+
   @Post('changes/redo')
   @Authenticated({ admin: true })
   @HttpCode(HttpStatus.OK)

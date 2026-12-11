@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Kysely } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { AlbumUserRole, AssetFileType } from 'src/enum.js';
 import { DB } from 'src/schema/index.js';
@@ -10,7 +10,10 @@ export type MovableAsset = {
   libraryId: string | null;
   originalPath: string;
   sidecarPath: string | null;
+  livePhotoVideoId: string | null;
 };
+
+export type FolderAlbum = { id: string; albumName: string; ownerId: string; assetCount: number };
 
 export type AssetMove = {
   id: string;
@@ -38,10 +41,56 @@ export class FolderPermissionsAssetRepository {
           .on('asset_file.type', '=', AssetFileType.Sidecar)
           .on('asset_file.isEdited', '=', false),
       )
-      .select(['asset.id', 'asset.ownerId', 'asset.libraryId', 'asset.originalPath', 'asset_file.path as sidecarPath'])
+      .select([
+        'asset.id',
+        'asset.ownerId',
+        'asset.libraryId',
+        'asset.originalPath',
+        'asset_file.path as sidecarPath',
+        'asset.livePhotoVideoId',
+      ])
       .where('asset.id', 'in', ids)
       .where('asset.deletedAt', 'is', null)
       .execute();
+  }
+
+  async getIdsUnder(folder: string): Promise<string[]> {
+    const assets = await this.db
+      .selectFrom('asset')
+      .select('asset.id')
+      .where(sql<boolean>`starts_with(asset."originalPath", ${`${folder}/`})`)
+      .where('asset.libraryId', 'is not', null)
+      .where('asset.deletedAt', 'is', null)
+      .execute();
+    return assets.map(({ id }) => id);
+  }
+
+  async getFolderAlbums(folder: string): Promise<FolderAlbum[]> {
+    const albums = await this.db
+      .selectFrom('album')
+      .innerJoin('album_user', (join) =>
+        join.onRef('album_user.albumId', '=', 'album.id').on('album_user.role', '=', AlbumUserRole.Owner),
+      )
+      .select((eb) => [
+        'album.id',
+        'album.albumName',
+        'album_user.userId as ownerId',
+        eb
+          .selectFrom('album_asset')
+          .select((count) => count.fn.countAll<string>().as('count'))
+          .whereRef('album_asset.albumId', '=', 'album.id')
+          .as('assetCount'),
+      ])
+      .where((eb) =>
+        eb.or([eb('album.albumName', '=', folder), sql<boolean>`starts_with(album."albumName", ${`${folder}/`})`]),
+      )
+      .where('album.deletedAt', 'is', null)
+      .execute();
+    return albums.map((album) => ({ ...album, assetCount: Number(album.assetCount ?? 0) }));
+  }
+
+  async renameAlbum(id: string, albumName: string) {
+    await this.db.updateTable('album').set({ albumName }).where('id', '=', id).execute();
   }
 
   async getPersonIds(assetId: string): Promise<string[]> {

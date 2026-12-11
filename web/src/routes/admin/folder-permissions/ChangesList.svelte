@@ -120,7 +120,9 @@
                           : field === 'merge'
                             ? `${text.merged_people}: ${(change.body?.merged ?? []).map((value) => value || '—').join(', ')} → ${change.body?.into || '—'}`
                             : field === 'move'
-                              ? `${text.moved_to}: ${change.body?.folder ?? ''}`
+                              ? change.body?.source
+                                ? `${text.folder_moved}: ${change.body.source} ${text.folder_moved_to} ${change.body.folder ?? ''}`
+                                : `${text.moved_to}: ${change.body?.folder ?? ''}`
                               : field === 'contribution'
                                 ? `${text.contribution}: ${change.body?.folder ?? ''}`
                                 : field === 'faces'

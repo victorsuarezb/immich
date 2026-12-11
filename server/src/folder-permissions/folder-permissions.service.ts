@@ -9,6 +9,7 @@ import {
   readdir,
   rename,
   rmdir,
+  stat,
   unlink,
   writeFile,
 } from 'node:fs/promises';
@@ -50,6 +51,7 @@ import {
   summarizeChanges,
 } from 'src/folder-permissions/change-log.js';
 import {
+  AlbumRename,
   CONTRIBUTE_METHOD,
   ContributionBody,
   INBOX_FOLDER,
@@ -63,6 +65,7 @@ import {
   isInboxPath,
   isSafeFileName,
   toFileName,
+  toRelativeFolder,
 } from 'src/folder-permissions/contributions.js';
 import { DelegationRequest, decideDelegation, getMergeIds, getNameChanges } from 'src/folder-permissions/delegation.js';
 import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
@@ -94,6 +97,8 @@ type RestorePlan = {
   scope: FaceScope;
   expected: (person: PersonSnapshot) => { name?: string; birthDate?: string | null };
 };
+
+type MoveItem = { id: string; folder: string; name?: string };
 
 export const FOLDER_PERMISSIONS_FILE = process.env.FOLDER_PERMISSIONS_FILE ?? '/folder-permissions/permissions.yaml';
 export const ALBUM_SYNC_DELAY_MS = 30_000;
@@ -1236,6 +1241,7 @@ export class FolderPermissionsService extends BaseService {
       table,
       (assetIds as string[]).map((id) => ({ id, folder: relative })),
     );
+    const moved = moves.filter(({ id }) => assetIds.includes(id)).length;
     if (moves.length > 0) {
       const move: MoveBody = { folder: relative, moves };
       await this.appendChange({
@@ -1249,11 +1255,151 @@ export class FolderPermissionsService extends BaseService {
         before: [],
       });
     }
-    return { moved: moves.length, skipped: assetIds.length - moves.length };
+    return { moved, skipped: assetIds.length - moved };
+  }
+
+  async moveFolder(auth: AuthDto, body: unknown) {
+    const { source, folder, name } = (body ?? {}) as Record<string, unknown>;
+    if (typeof source !== 'string' || typeof folder !== 'string' || (name !== undefined && typeof name !== 'string')) {
+      throw new BadRequestException('Expected a folder and where to move it');
+    }
+    const from = toRelativeFolder(source);
+    const parent = toRelativeFolder(folder);
+    const folderName = cleanFolderName(name?.trim() || posix.basename(from));
+    if (!from || !parent || !folderName) {
+      throw new BadRequestException('Choose a folder inside the archive');
+    }
+    const to = posix.join(parent, folderName);
+    if (isSameOrBelow(to, from)) {
+      throw new BadRequestException('A folder cannot be moved inside itself');
+    }
+    const configured = await this.readTable();
+    const ownUnit = configured.units.find((unit) => isSameOrBelow(unit.path, from));
+    if (ownUnit) {
+      throw new BadRequestException(
+        `${ownUnit.path} has its own permissions. Move it on the NAS and update the folder permissions table`,
+      );
+    }
+    const table = await this.loadTable();
+    const absoluteFrom = posix.join(table.root, from);
+    const absoluteTo = posix.join(table.root, to);
+    const found = await stat(absoluteFrom).catch(() => null);
+    if (!found?.isDirectory()) {
+      throw new BadRequestException(`${from} is not a folder of the archive`);
+    }
+    if (await this.storageRepository.checkFileExists(absoluteTo)) {
+      throw new BadRequestException(`${to} already exists`);
+    }
+    this.resolveLibrary(table, to, await this.libraryRepository.getAll());
+
+    const albums = await this.renameFolderAlbums(table, from, to);
+    const assetIds = await this.movableAssetRepository.getIdsUnder(absoluteFrom);
+    const assets = await this.movableAssetRepository.getForMove(assetIds);
+    const moves = await this.performMoves(
+      table,
+      assets.map(({ id, originalPath }) => ({
+        id,
+        folder: posix.join(to, posix.relative(absoluteFrom, posix.dirname(originalPath))),
+        name: posix.basename(originalPath),
+      })),
+    );
+    const files = await this.moveFolderFiles(absoluteFrom, absoluteTo);
+    await this.removeEmptyFolders(absoluteFrom);
+    await this.deleteEmptyAlbums(from);
+
+    const move: MoveBody = { folder: to, source: from, moves, files, albums };
+    await this.appendChange({
+      at: new Date().toISOString(),
+      userId: auth.user.id,
+      email: auth.user.email,
+      ownerId: moves[0]?.ownerId ?? this.resolveLibrary(table, to, await this.libraryRepository.getAll()).ownerId,
+      method: MOVE_METHOD,
+      path: '',
+      body: move,
+      before: [],
+    });
+    return {
+      folder: to,
+      moved: moves.length,
+      files: files.length,
+      albumId: albums.find((album) => album.from === from)?.id,
+    };
+  }
+
+  private async renameFolderAlbums(table: PermissionTable, from: string, to: string) {
+    const libraries = await this.libraryRepository.getAll();
+    const targetAlbums = await this.movableAssetRepository.getFolderAlbums(to);
+    const existing = new Set(targetAlbums.map(({ albumName, ownerId }) => `${ownerId}:${albumName}`));
+    const renamed: AlbumRename[] = [];
+    for (const album of await this.movableAssetRepository.getFolderAlbums(from)) {
+      const name = to + album.albumName.slice(from.length);
+      let ownerId: string;
+      try {
+        ownerId = this.resolveLibrary(table, name, libraries).ownerId;
+      } catch {
+        continue;
+      }
+      if (ownerId !== album.ownerId || existing.has(`${ownerId}:${name}`)) {
+        continue;
+      }
+      renamed.push({ id: album.id, from: album.albumName, to: name });
+      await this.movableAssetRepository.renameAlbum(album.id, name);
+    }
+    return renamed;
+  }
+
+  private async deleteEmptyAlbums(folder: string) {
+    for (const album of await this.movableAssetRepository.getFolderAlbums(folder)) {
+      if (album.assetCount > 0 || !this.snapshot?.units.has(album.ownerId)) {
+        continue;
+      }
+      await this.albumRepository.delete(album.id);
+      this.logger.log(`Folder permissions: delete empty album ${album.albumName} (${album.id})`);
+    }
+  }
+
+  private async moveFolderFiles(from: string, to: string) {
+    const files: string[] = [];
+    const walk = async (relative: string) => {
+      const entries = await readdir(posix.join(from, relative), { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        const path = relative ? posix.join(relative, entry.name) : entry.name;
+        if (entry.isDirectory()) {
+          await walk(path);
+          continue;
+        }
+        try {
+          await this.moveFile(posix.join(from, path), posix.join(to, path));
+          files.push(path);
+        } catch (error) {
+          this.logger.warn(`Folder permissions: could not move ${path}: ${(error as Error).message}`);
+        }
+      }
+    };
+    await walk('');
+    return files;
+  }
+
+  private async removeEmptyFolders(folder: string) {
+    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        await this.removeEmptyFolders(posix.join(folder, entry.name));
+      }
+    }
+    await rmdir(folder).catch(() => {});
   }
 
   private async undoMove(auth: AuthDto, change: ChangeSummary, redo?: ChangeSummary) {
-    const { moves } = change.body as MoveBody;
+    const { moves, source, folder, files = [], albums = [] } = change.body as MoveBody;
+    const { root } = await this.readTable();
+    const [back, away] = redo ? [folder, source] : [source, folder];
+    if (back) {
+      await mkdir(posix.join(root, back), { recursive: true });
+    }
+    for (const album of albums) {
+      await this.movableAssetRepository.renameAlbum(album.id, redo ? album.to : album.from);
+    }
     const table = await this.loadTable();
     const done = await this.performMoves(
       table,
@@ -1262,7 +1408,16 @@ export class FolderPermissionsService extends BaseService {
         return { id, folder: posix.dirname(path), name: posix.basename(path) };
       }),
     );
-    if (done.length === 0) {
+    if (back && away) {
+      for (const file of files) {
+        await this.moveFile(posix.join(root, away, file), posix.join(root, back, file)).catch((error: Error) =>
+          this.logger.warn(`Folder permissions: could not move ${file} back: ${error.message}`),
+        );
+      }
+      await this.removeEmptyFolders(posix.join(root, away));
+      await this.deleteEmptyAlbums(away);
+    }
+    if (done.length === 0 && moves.length > 0) {
       throw new BadRequestException('The photos could not be moved back');
     }
     await this.appendChange({
@@ -1306,13 +1461,22 @@ export class FolderPermissionsService extends BaseService {
     return candidates[0].library;
   }
 
-  private async performMoves(table: PermissionTable, items: { id: string; folder: string; name?: string }[]) {
+  private async performMoves(table: PermissionTable, items: MoveItem[]) {
     await this.getEditableOwnerIds('');
     const assets = await this.movableAssetRepository.getForMove(items.map(({ id }) => id));
+    const ids = new Set(items.map(({ id }) => id));
+    const videos = assets.flatMap((asset): MoveItem[] =>
+      asset.livePhotoVideoId && !ids.has(asset.livePhotoVideoId)
+        ? [{ id: asset.livePhotoVideoId, folder: items.find(({ id }) => id === asset.id)!.folder }]
+        : [],
+    );
+    if (videos.length > 0) {
+      assets.push(...(await this.movableAssetRepository.getForMove(videos.map(({ id }) => id))));
+    }
     const libraries = await this.libraryRepository.getAll();
     const owners = new Set<string>();
     const moves: MoveStep[] = [];
-    for (const item of items) {
+    for (const item of [...items, ...videos]) {
       const asset = assets.find(({ id }) => id === item.id);
       if (!asset?.libraryId || !isSameOrBelow(asset.originalPath, table.root)) {
         this.logger.warn(`Folder permissions: ${item.id} is not a photo of the archive, not moved`);
