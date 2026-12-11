@@ -31,6 +31,20 @@ describe('folderPermissionsManager', () => {
     expect(folderPermissionsManager.canEdit('someone-else')).toBe(false);
   });
 
+  it('shows archive folders in the folder view starting at the archive', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(Response.json({ editableOwnerIds: [], archiveRoot: '/mnt/nas' }))),
+    );
+    authManager.setUser(factory.user());
+
+    folderPermissionsManager.toFolderViewPath('/mnt/nas/Familia');
+    await vi.waitFor(() =>
+      expect(folderPermissionsManager.toFolderViewPath('/mnt/nas/Familia/Bodas')).toBe('Familia/Bodas'),
+    );
+    expect(folderPermissionsManager.toFolderViewPath('/data/library/user/2026')).toBe('/data/library/user/2026');
+  });
+
   it('groups changes by folder owner', () => {
     const user = factory.user();
     authManager.setUser(user);
