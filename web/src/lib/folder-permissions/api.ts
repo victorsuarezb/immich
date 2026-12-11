@@ -50,6 +50,7 @@ export type ChangeSummary = {
     folder?: string;
     files?: string[];
     moves?: { id: string; from: string; to: string }[];
+    source?: string;
   };
   personIds?: string[];
   undoOf?: string;
@@ -99,6 +100,12 @@ export const getMoveFolders = () => request<{ folders: string[] }>('folders');
 
 export const moveAssets = (body: { assetIds: string[]; folder: string; newFolder?: string }) =>
   request<{ moved: number; skipped: number }>('move', { method: 'POST', body: JSON.stringify(body) });
+
+export const moveFolder = (body: { source: string; folder: string; name?: string }) =>
+  request<{ folder: string; moved: number; files: number; albumId?: string }>('move-folder', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
 
 export const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 
