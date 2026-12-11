@@ -64,6 +64,22 @@ describe('folderPermissionsManager', () => {
     expect(folderPermissionsManager.canMergePeople()).toBe(true);
   });
 
+  it('offers adding photos only to editors of a shared folder', async () => {
+    const editor = factory.user({ isAdmin: false });
+    authManager.setUser(editor);
+    folderPermissionsManager.canContribute();
+    await vi.waitFor(() => expect(folderPermissionsManager.canContribute()).toBe(true));
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(Response.json({ editableOwnerIds: [] }))),
+    );
+    authManager.setUser(factory.user({ isAdmin: false }));
+    folderPermissionsManager.canContribute();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(folderPermissionsManager.canContribute()).toBe(false);
+  });
+
   it('lets only editors rename people of shared folders', () => {
     const user = factory.user({ isAdmin: false });
     authManager.setUser(user);

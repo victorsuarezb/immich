@@ -1,9 +1,35 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Put } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Put,
+  Query,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
+import { diskStorage } from 'multer';
+import { mkdir } from 'node:fs/promises';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
-import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
+import {
+  FOLDER_PERMISSIONS_INCOMING,
+  FolderPermissionsService,
+} from 'src/folder-permissions/folder-permissions.service.js';
 import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
+
+const incoming = diskStorage({
+  destination: (_request, _file, callback) => {
+    mkdir(FOLDER_PERMISSIONS_INCOMING, { recursive: true })
+      .then(() => callback(null, FOLDER_PERMISSIONS_INCOMING))
+      .catch((error: Error) => callback(error, FOLDER_PERMISSIONS_INCOMING));
+  },
+});
 
 @ApiTags('Folder permissions')
 @Controller('folder-permissions')
@@ -53,6 +79,49 @@ export class FolderPermissionsController {
   })
   updateTagsForAssets(@Auth() auth: AuthDto, @Body() body: unknown) {
     return this.service.updateTagsForAssets(auth, body);
+  }
+
+  @Get('contributions')
+  @Authenticated()
+  @Endpoint({
+    summary: 'Get contribution folders',
+    description: 'List the shared folders where the current user can add photos.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getContributionFolders(@Auth() auth: AuthDto) {
+    return this.service.getContributionFolders(auth);
+  }
+
+  @Post('contributions/files')
+  @Authenticated()
+  @UseInterceptors(FileInterceptor('file', { storage: incoming }))
+  @Endpoint({
+    summary: 'Add a photo to a shared folder',
+    description: 'Save one photo or video in the contributions folder of a shared folder the current user can edit.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  contributeFile(
+    @Auth() auth: AuthDto,
+    @Query('ownerId') ownerId: string,
+    @Query('album') album?: string,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    if (!file) {
+      throw new BadRequestException('No file was sent');
+    }
+    return this.service.contribute(auth, ownerId ?? '', file, album || undefined);
+  }
+
+  @Post('contributions/finish')
+  @Authenticated()
+  @HttpCode(HttpStatus.OK)
+  @Endpoint({
+    summary: 'Finish a contribution',
+    description: 'Record in the change log the photos that the current user just added to a shared folder.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  finishContribution(@Auth() auth: AuthDto, @Body() body: unknown) {
+    return this.service.finishContribution(auth, body);
   }
 }
 
