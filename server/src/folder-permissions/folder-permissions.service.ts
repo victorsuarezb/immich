@@ -18,11 +18,13 @@ import { ApplierAction, ApplierPlan, isUnitEmail, planApply } from 'src/folder-p
 import {
   AssetSnapshot,
   ChangeEntry,
-  FaceSnapshot,
+  FaceUndo,
+  MERGE_METHOD,
   PERSON_METHOD,
   PersonSnapshot,
   TAGS_METHOD,
   UNDO_METHOD,
+  getFaceScope,
   getFaceUndo,
   getNamePropagation,
   getPersonChanges,
@@ -32,12 +34,7 @@ import {
   parseTagValues,
   summarizeChanges,
 } from 'src/folder-permissions/change-log.js';
-import {
-  DelegationRequest,
-  decideDelegation,
-  getNameChanges,
-  isMergeRequest,
-} from 'src/folder-permissions/delegation.js';
+import { DelegationRequest, decideDelegation, getMergeIds, getNameChanges } from 'src/folder-permissions/delegation.js';
 import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
 import { findDuplicateNames } from 'src/folder-permissions/people.js';
 import {
@@ -322,30 +319,40 @@ export class FolderPermissionsService extends BaseService {
   }
 
   private async watchMerge(request: DelegationRequest, auth: AuthDto, afterSuccess: AfterSuccess) {
-    if (!isMergeRequest(request)) {
+    const ids = getMergeIds(request);
+    if (!ids) {
       return;
     }
     await this.getEditableOwnerIds(auth.user.id);
     if (this.isMergeRestricted(auth)) {
       throw new ForbiddenException('Only the administrator can merge people');
     }
-    if (!this.snapshot?.active) {
+    if (!this.snapshot?.active || ids.length < 2) {
       return;
     }
 
-    const ids = (request.body as { ids?: unknown } | undefined)?.ids;
-    if (!Array.isArray(ids) || ids.length < 2 || ids.some((id) => typeof id !== 'string')) {
-      return;
-    }
-    const mine = new Set<string>();
-    for (const id of ids as string[]) {
-      if (await this.personRepository.getByGroupId({ ownerId: auth.user.id, personGroupId: id })) {
-        mine.add(id);
+    const names = new Map<string, string>();
+    for (const id of ids) {
+      const person = await this.personRepository.getByGroupId({ ownerId: auth.user.id, personGroupId: id });
+      if (person) {
+        names.set(id, person.name);
       }
     }
-    const [targetId, ...sourceIds] = (ids as string[]).filter((id) => mine.has(id));
+    const [targetId, ...sourceIds] = ids.filter((id) => names.has(id));
     if (targetId && sourceIds.length > 0) {
-      afterSuccess(() => this.completeMerge(targetId, sourceIds));
+      afterSuccess(async () => {
+        await this.completeMerge(targetId, sourceIds);
+        await this.appendChange({
+          at: new Date().toISOString(),
+          userId: auth.user.id,
+          email: auth.user.email,
+          ownerId: auth.user.id,
+          method: MERGE_METHOD,
+          path: '/api/people/merge',
+          body: { into: names.get(targetId) ?? '', merged: sourceIds.map((id) => names.get(id) ?? '') },
+          before: [],
+        });
+      });
     }
   }
 
@@ -711,6 +718,9 @@ export class FolderPermissionsService extends BaseService {
     if (change.undone) {
       throw new BadRequestException('This change was already undone');
     }
+    if (change.fields.includes('merge')) {
+      throw new BadRequestException('Merging people cannot be undone');
+    }
 
     const assetIds = change.before.map(({ id }) => id);
     const withTags = change.fields.includes('tags');
@@ -735,6 +745,7 @@ export class FolderPermissionsService extends BaseService {
       await this.undoNames(change, people);
     }
 
+    let failed = 0;
     const currentIds = new Set(current.map(({ id }) => id));
     for (const snapshot of change.before) {
       if (!currentIds.has(snapshot.id)) {
@@ -746,7 +757,10 @@ export class FolderPermissionsService extends BaseService {
         await this.applyTagValues(change.ownerId, [snapshot.id], add, remove);
       }
       if (withFaces && snapshot.faces) {
-        await this.undoFaces(change.ownerId, snapshot.faces, now?.faces ?? []);
+        failed += await this.undoFaces(
+          change.ownerId,
+          getFaceUndo(snapshot.faces, now?.faces ?? [], getFaceScope(change)),
+        );
       }
       if (change.fields.every((field) => field === 'tags' || field === 'faces')) {
         continue;
@@ -760,6 +774,9 @@ export class FolderPermissionsService extends BaseService {
 
     if (withFaces) {
       this.resourceRepository.send({ userIds: [change.ownerId], changed: [Resource.faces(), Resource.people()] });
+    }
+    if (failed > 0) {
+      throw new BadRequestException(`${failed} faces could not be restored, see the server log`);
     }
 
     return { restored: current.length + people.length };
@@ -786,8 +803,9 @@ export class FolderPermissionsService extends BaseService {
     }
   }
 
-  private async undoFaces(ownerId: string, before: FaceSnapshot[], current: FaceSnapshot[]) {
-    for (const step of getFaceUndo(before, current)) {
+  private async undoFaces(ownerId: string, steps: FaceUndo[]) {
+    let failed = 0;
+    for (const step of steps) {
       try {
         if (step.personId && step.action !== 'remove') {
           const exists = await this.personRepository.getByGroupId({ ownerId, personGroupId: step.personId });
@@ -811,8 +829,10 @@ export class FolderPermissionsService extends BaseService {
         }
       } catch (error) {
         this.logger.warn(`Folder permissions: could not undo face ${step.faceId}: ${(error as Error).message}`);
+        failed++;
       }
     }
+    return failed;
   }
 
   async getDuplicatePeople(auth: AuthDto) {

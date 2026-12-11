@@ -35,11 +35,13 @@ export type ChangeSummary = ChangeEntry & {
   supersededBy: string[];
 };
 
-export type UndoField = 'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags' | 'faces' | 'name';
+export type UndoField =
+  'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags' | 'faces' | 'name' | 'merge';
 
 export const UNDO_METHOD = 'UNDO';
 export const TAGS_METHOD = 'TAGS';
 export const PERSON_METHOD = 'PERSON';
+export const MERGE_METHOD = 'MERGE';
 
 export const parseChangeLog = (text: string): ChangeEntry[] => {
   const entries: ChangeEntry[] = [];
@@ -65,6 +67,9 @@ export const getChangedFields = ({ method, path, body = {} }: Pick<ChangeEntry, 
   }
   if (method === PERSON_METHOD) {
     return ['name'] as UndoField[];
+  }
+  if (method === MERGE_METHOD) {
+    return ['merge'] as UndoField[];
   }
   const fields = new Set<UndoField>();
   const has = (key: string) => body[key] !== undefined;
@@ -146,7 +151,37 @@ export const parseTagValues = (value: unknown): string[] => {
 
 export type FaceUndo = { faceId: string; personId: string | null; action: 'assign' | 'remove' | 'restore' };
 
-export const getFaceUndo = (before: FaceSnapshot[], current: FaceSnapshot[]): FaceUndo[] => {
+export type FaceScope = { faceIds?: string[]; createdFor?: string };
+
+export const getFaceScope = ({ method, path, body = {} }: Pick<ChangeEntry, 'method' | 'path' | 'body'>): FaceScope => {
+  switch (method.toUpperCase()) {
+    case 'PUT': {
+      return { faceIds: [String(body.id)] };
+    }
+    case 'DELETE': {
+      return { faceIds: [path.split('/').at(-1)!] };
+    }
+    case 'POST': {
+      return { createdFor: String(body.personId) };
+    }
+    default: {
+      return {};
+    }
+  }
+};
+
+export const getFaceUndo = (before: FaceSnapshot[], current: FaceSnapshot[], scope: FaceScope = {}): FaceUndo[] =>
+  getAllFaceUndo(before, current).filter((step) => {
+    if (scope.faceIds) {
+      return scope.faceIds.includes(step.faceId);
+    }
+    if (scope.createdFor) {
+      return step.action === 'remove' && step.personId === scope.createdFor;
+    }
+    return true;
+  });
+
+const getAllFaceUndo = (before: FaceSnapshot[], current: FaceSnapshot[]): FaceUndo[] => {
   const steps: FaceUndo[] = [];
   const now = new Map(current.map((face) => [face.id, face.personId]));
   for (const face of before) {

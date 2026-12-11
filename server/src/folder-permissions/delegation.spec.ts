@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decideDelegation, getNameChanges } from 'src/folder-permissions/delegation.js';
+import { decideDelegation, getMergeIds, getNameChanges } from 'src/folder-permissions/delegation.js';
 
 const unit = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
@@ -157,5 +157,17 @@ describe('decideDelegation', () => {
         },
       }),
     ).toEqual([{ personId: person, personal: false }]);
+  });
+
+  it('recognises both ways of merging people', () => {
+    expect(getMergeIds({ method: 'POST', path: '/api/people/merge', body: { ids: [person, other] } })).toEqual([
+      person,
+      other,
+    ]);
+    expect(getMergeIds({ method: 'POST', path: `/api/people/${person}/merge`, body: { ids: [other] } })).toEqual([
+      person,
+      other,
+    ]);
+    expect(getMergeIds({ method: 'POST', path: '/api/people', body: {} })).toBeUndefined();
   });
 });

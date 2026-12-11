@@ -61,6 +61,8 @@ const es = {
   faces: 'caras',
   name: 'nombre de persona',
   whole_archive: 'Todo el archivo',
+  merged_people: 'fusión de personas',
+  cannot_undo: 'No se puede deshacer',
   tab_duplicates: 'Posibles duplicados',
   duplicates_help:
     'Fichas de personas que tienen el mismo nombre si se ignoran tildes, mayúsculas y espacios. Seguramente son la misma persona. Pulsa «Fusionar» para abrir la primera ficha y elegir con cuál juntarla.',
@@ -131,6 +133,8 @@ const en: typeof es = {
   faces: 'faces',
   name: 'person name',
   whole_archive: 'Whole archive',
+  merged_people: 'people merged',
+  cannot_undo: 'Cannot be undone',
   tab_duplicates: 'Possible duplicates',
   duplicates_help:
     'People who share a name once accents, case and spaces are ignored. They are probably the same person. Press "Merge" to open the first one and choose which one to join it with.',

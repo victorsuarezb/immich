@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   PERSON_METHOD,
   getChangedFields,
+  getFaceScope,
   getFaceUndo,
   getNamePropagation,
   getPersonChanges,
@@ -53,6 +54,8 @@ const named = (at: string, personId: string): ChangeEntry => ({
   before: [],
   people: [{ ownerId: 'u', personId, name: '', birthDate: null }],
 });
+
+const scope = (method: string, path: string, body: Record<string, unknown>) => getFaceScope({ method, path, body });
 
 const fieldsOf = (body: Record<string, unknown>) => getChangedFields({ method: 'PUT', path: '/api/assets', body });
 
@@ -109,6 +112,7 @@ describe('change log', () => {
   it('recognises face and name changes and how to undo face edits', () => {
     expect(getChangedFields({ method: 'PUT', path: '/api/faces/x', body: { id: 'f' } })).toEqual(['faces']);
     expect(getChangedFields({ method: PERSON_METHOD, path: '/api/people/x', body: { name: 'Ana' } })).toEqual(['name']);
+    expect(getChangedFields({ method: 'MERGE', path: '/api/people/merge', body: {} })).toEqual(['merge']);
     expect(
       getFaceUndo(
         [
@@ -162,5 +166,28 @@ describe('change log', () => {
     expect(summary[0].supersededBy).toEqual(['3']);
     expect(summary[1].supersededBy).toEqual([]);
     expect(summary[0].personIds).toEqual(['p']);
+  });
+
+  it('undoes only the faces a change touched', () => {
+    const before = [
+      { id: 'f1', personId: 'ana' },
+      { id: 'f2', personId: 'luis' },
+    ];
+    const current = [
+      { id: 'f1', personId: 'eva' },
+      { id: 'f2', personId: 'eva' },
+      { id: 'f3', personId: 'eva' },
+      { id: 'f4', personId: 'ana' },
+    ];
+
+    expect(getFaceUndo(before, current, scope('PUT', '/api/faces/eva', { id: 'f2' }))).toEqual([
+      { faceId: 'f2', personId: 'luis', action: 'assign' },
+    ]);
+    expect(getFaceUndo(before, current, scope('POST', '/api/faces', { personId: 'eva' }))).toEqual([
+      { faceId: 'f3', personId: 'eva', action: 'remove' },
+    ]);
+    expect(
+      getFaceUndo([...before, { id: 'f5', personId: null }], current, scope('DELETE', '/api/faces/f5', {})),
+    ).toEqual([{ faceId: 'f5', personId: null, action: 'restore' }]);
   });
 });

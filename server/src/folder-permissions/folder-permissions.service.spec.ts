@@ -491,6 +491,9 @@ describe(FolderPermissionsService.name, () => {
 
       await expect(sut.delegate(request, viewer)).rejects.toThrow('Only the administrator can merge people');
       await expect(
+        sut.delegate({ ...request, path: `/api/people/${ana}/merge`, body: { ids: [] } }, viewer),
+      ).rejects.toThrow('Only the administrator can merge people');
+      await expect(
         sut.delegate(request, { ...editor, user: { ...editor.user, isAdmin: true } }),
       ).resolves.toBeDefined();
     });
@@ -532,6 +535,9 @@ describe(FolderPermissionsService.name, () => {
         newPersonGroupId: ana,
       });
       expect(mocks.person.deleteEmptyGroups).toHaveBeenCalled();
+      expect(appendChange).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'MERGE', body: { into: 'x', merged: ['x'] } }),
+      );
     });
   });
 });
