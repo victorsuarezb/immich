@@ -1532,7 +1532,7 @@ export class FolderPermissionsService extends BaseService {
   private async moveOne(asset: MovableAsset, target: string, library: { id: string; ownerId: string }, root: string) {
     const ownerChanged = asset.ownerId !== library.ownerId;
     const tags = ownerChanged ? await this.getTagValues(asset.id) : [];
-    const personIds = ownerChanged ? await this.movableAssetRepository.getPersonIds(asset.id) : [];
+    const faces = ownerChanged ? await this.movableAssetRepository.getFaces(asset.id) : [];
     const sidecar = asset.sidecarPath ?? `${asset.originalPath}.xmp`;
     const sidecarTarget =
       sidecar === `${asset.originalPath}.xmp`
@@ -1566,17 +1566,25 @@ export class FolderPermissionsService extends BaseService {
       return;
     }
 
-    for (const personGroupId of personIds) {
-      if (await this.personRepository.getByGroupId({ ownerId: library.ownerId, personGroupId })) {
+    const ownerId = library.ownerId;
+    for (const { id: faceAssetId, personGroupId } of faces) {
+      const person = await this.personRepository.getByGroupId({ ownerId, personGroupId });
+      if (person?.faceAssetId) {
         continue;
       }
-      const known = await this.personRepository.getByGroupId({ ownerId: asset.ownerId, personGroupId });
-      await this.personRepository.create({
-        ownerId: library.ownerId,
-        personGroupId,
-        name: known?.name ?? '',
-        birthDate: known?.birthDate ?? null,
-      });
+      if (person) {
+        await this.personRepository.update({ ownerId, personGroupId, faceAssetId });
+      } else {
+        const known = await this.personRepository.getByGroupId({ ownerId: asset.ownerId, personGroupId });
+        await this.personRepository.create({
+          ownerId,
+          personGroupId,
+          faceAssetId,
+          name: known?.name ?? '',
+          birthDate: known?.birthDate ?? null,
+        });
+      }
+      await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { ownerId, personGroupId } });
     }
     if (tags.length > 0) {
       await this.applyTagValues(library.ownerId, [asset.id], tags, []);
