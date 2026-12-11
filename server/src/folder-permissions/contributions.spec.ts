@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { getFreeFileName, isSafeFileName, toFileName, toFolderName } from 'src/folder-permissions/contributions.js';
+import {
+  addInboxUnits,
+  getFreeFileName,
+  isSafeFileName,
+  toFileName,
+  toFolderName,
+} from 'src/folder-permissions/contributions.js';
+import { parsePermissionTable } from 'src/folder-permissions/permission-table.js';
 
 describe('contributions', () => {
   it('turns a name into a folder name without accents or forbidden characters', () => {
@@ -26,5 +33,21 @@ describe('contributions', () => {
     expect(isSafeFileName('../a.jpg')).toBe(false);
     expect(isSafeFileName('..')).toBe(false);
     expect(isSafeFileName('')).toBe(false);
+  });
+
+  it('gives each person a private contributions folder once it exists', () => {
+    const table = parsePermissionTable('root: /mnt/nas\nunits:\n  Familia: {}\n  Aportaciones/Tia Carmen: {}\n');
+    const users = [
+      { name: 'José Suárez', email: 'jose@x.com' },
+      { name: 'Ana López', email: 'ana1@x.com' },
+      { name: 'Ana Lopez', email: 'ana2@x.com' },
+      { name: 'Tía Carmen', email: 'carmen@x.com' },
+      { name: 'Carpeta: Familia', email: 'familia@folder-permissions.invalid' },
+    ];
+
+    const units = addInboxUnits(table, ['Jose Suarez', 'Ana Lopez', 'Tia Carmen', 'Nadie'], users).units;
+
+    expect(units.map(({ path }) => path)).toEqual(['Familia', 'Aportaciones/Tia Carmen', 'Aportaciones/Jose Suarez']);
+    expect(units[2]).toEqual({ path: 'Aportaciones/Jose Suarez', groups: {}, people: { 'jose@x.com': 'edit' } });
   });
 });
