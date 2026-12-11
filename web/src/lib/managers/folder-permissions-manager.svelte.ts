@@ -39,6 +39,14 @@ class FolderPermissionsManager {
     return this.#editable.userId === authManager.user.id && this.#editable.canMergePeople;
   }
 
+  canRenamePerson(person: { sharedBy?: { role?: string }[] }) {
+    if (!authManager.authenticated || authManager.isSharedLink) {
+      return false;
+    }
+    const sharedBy = person.sharedBy ?? [];
+    return authManager.user.isAdmin || sharedBy.length === 0 || sharedBy.some(({ role }) => role !== 'read');
+  }
+
   load() {
     if (!authManager.authenticated || this.#loadedFor === authManager.user.id) {
       return;

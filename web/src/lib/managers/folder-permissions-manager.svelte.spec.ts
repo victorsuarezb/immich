@@ -63,4 +63,16 @@ describe('folderPermissionsManager', () => {
     authManager.setUser({ ...user, isAdmin: true });
     expect(folderPermissionsManager.canMergePeople()).toBe(true);
   });
+
+  it('lets only editors rename people of shared folders', () => {
+    const user = factory.user({ isAdmin: false });
+    authManager.setUser(user);
+
+    expect(folderPermissionsManager.canRenamePerson({ sharedBy: [] })).toBe(true);
+    expect(folderPermissionsManager.canRenamePerson({ sharedBy: [{ role: 'read' }] })).toBe(false);
+    expect(folderPermissionsManager.canRenamePerson({ sharedBy: [{ role: 'read' }, { role: 'write' }] })).toBe(true);
+
+    authManager.setUser({ ...user, isAdmin: true });
+    expect(folderPermissionsManager.canRenamePerson({ sharedBy: [{ role: 'read' }] })).toBe(true);
+  });
 });

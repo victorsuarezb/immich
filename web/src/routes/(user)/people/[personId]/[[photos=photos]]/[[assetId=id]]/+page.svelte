@@ -394,19 +394,25 @@
                 </div>
                 <div class="flex flex-col text-start text-primary">
                   <div class="flex gap-2">
-                    <button type="button" title={$t('edit_name')} onclick={() => (isEditingName = true)}>
+                    <button
+                      type="button"
+                      title={$t('edit_name')}
+                      onclick={() => (isEditingName = folderPermissionsManager.canRenamePerson(person))}
+                    >
                       <p class="w-max-40 sm:w-max-72 truncate text-start font-medium">
                         {person.name || $t('add_a_name')}
                       </p>
                     </button>
-                    <IconButton
-                      icon={mdiPencilOutline}
-                      shape="round"
-                      size="small"
-                      variant="ghost"
-                      onclick={() => modalManager.show(PersonEditModal, { person })}
-                      aria-label={$t('edit')}
-                    />
+                    {#if folderPermissionsManager.canRenamePerson(person)}
+                      <IconButton
+                        icon={mdiPencilOutline}
+                        shape="round"
+                        size="small"
+                        variant="ghost"
+                        onclick={() => modalManager.show(PersonEditModal, { person })}
+                        aria-label={$t('edit')}
+                      />
+                    {/if}
                   </div>
                   {#if altNames.length > 0}
                     <p class="text-sm text-gray-500 dark:text-gray-400">
