@@ -24,6 +24,9 @@
   const formatDate = (value: string) =>
     new Date(value).toLocaleString($locale ?? undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
+  const photoCount = (change: ChangeSummary) =>
+    change.fields.includes('contribution') ? (change.body?.files?.length ?? 0) : change.assetIds.length;
+
   const isWholeArchive = (change: ChangeSummary) => change.fields.includes('name') || change.fields.includes('merge');
 
   const folderName = (change: ChangeSummary) => change.ownerName?.replace(/^Carpeta: /, '') ?? change.ownerId;
@@ -112,13 +115,15 @@
                           ? `${text.name}: ${change.body?.name || '—'}${change.body?.birthDate ? ` (${change.body.birthDate})` : ''}`
                           : field === 'merge'
                             ? `${text.merged_people}: ${(change.body?.merged ?? []).map((value) => value || '—').join(', ')} → ${change.body?.into || '—'}`
-                            : field === 'faces'
-                              ? faceText(change)
-                              : text[field],
+                            : field === 'contribution'
+                              ? `${text.contribution}: ${change.body?.folder ?? ''}`
+                              : field === 'faces'
+                                ? faceText(change)
+                                : text[field],
                     )
                     .join(', ')}
           </td>
-          <td class="p-2">{isWholeArchive(change) ? '—' : change.assetIds.length}</td>
+          <td class="p-2">{isWholeArchive(change) ? '—' : photoCount(change)}</td>
           <td class="p-2 text-end">
             {#if change.undoOf || change.redoOf}
               <span></span>

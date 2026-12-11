@@ -61,6 +61,7 @@ export const Route = {
 
   // libraries
   folderPermissions: () => '/admin/folder-permissions',
+  contribute: () => '/contribute',
   libraries: () => '/admin/library-management',
   newLibrary: () => '/admin/library-management/new',
   viewLibrary: ({ id }: { id: string }) => `/admin/library-management/${id}`,
