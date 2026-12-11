@@ -7,7 +7,12 @@ export type AssetSnapshot = {
   description: string | null;
   rating: number | null;
   tags?: string[];
+  faces?: FaceSnapshot[];
 };
+
+export type FaceSnapshot = { id: string; personId: string | null };
+
+export type PersonSnapshot = { ownerId: string; personId: string; name: string; birthDate: string | null };
 
 export type ChangeEntry = {
   at: string;
@@ -18,6 +23,7 @@ export type ChangeEntry = {
   path: string;
   body: Record<string, unknown>;
   before: AssetSnapshot[];
+  people?: PersonSnapshot[];
   undoOf?: string;
 };
 
@@ -25,13 +31,15 @@ export type ChangeSummary = ChangeEntry & {
   assetIds: string[];
   fields: UndoField[];
   undone: boolean;
+  personIds: string[];
   supersededBy: string[];
 };
 
-export type UndoField = 'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags';
+export type UndoField = 'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags' | 'faces' | 'name';
 
 export const UNDO_METHOD = 'UNDO';
 export const TAGS_METHOD = 'TAGS';
+export const PERSON_METHOD = 'PERSON';
 
 export const parseChangeLog = (text: string): ChangeEntry[] => {
   const entries: ChangeEntry[] = [];
@@ -51,7 +59,13 @@ export const parseChangeLog = (text: string): ChangeEntry[] => {
   return entries;
 };
 
-export const getChangedFields = (body: Record<string, unknown>): UndoField[] => {
+export const getChangedFields = ({ method, path, body = {} }: Pick<ChangeEntry, 'method' | 'path' | 'body'>) => {
+  if (path.startsWith('/api/faces')) {
+    return ['faces'] as UndoField[];
+  }
+  if (method === PERSON_METHOD) {
+    return ['name'] as UndoField[];
+  }
   const fields = new Set<UndoField>();
   const has = (key: string) => body[key] !== undefined;
   if (has('dateTimeOriginal') || has('dateTimeRelative') || has('timeZone')) {
@@ -76,13 +90,19 @@ export const summarizeChanges = (entries: ChangeEntry[]): ChangeSummary[] => {
   const undone = new Set(entries.filter((entry) => entry.undoOf).map((entry) => entry.undoOf));
   return entries.map((entry, index) => {
     const assetIds = entry.before.map(({ id }) => id);
-    const fields = entry.undoOf ? [] : getChangedFields(entry.body ?? {});
+    const personIds = [...new Set((entry.people ?? []).map(({ personId }) => personId))];
+    const fields = entry.undoOf ? [] : getChangedFields(entry);
     const supersededBy = entries
       .slice(index + 1)
-      .filter((later) => !later.undoOf && later.before.some(({ id }) => assetIds.includes(id)))
-      .filter((later) => getChangedFields(later.body ?? {}).some((field) => fields.includes(field)))
+      .filter(
+        (later) =>
+          !later.undoOf &&
+          (later.before.some(({ id }) => assetIds.includes(id)) ||
+            (later.people ?? []).some(({ personId }) => personIds.includes(personId))),
+      )
+      .filter((later) => getChangedFields(later).some((field) => fields.includes(field)))
       .map((later) => later.at);
-    return { ...entry, assetIds, fields, undone: undone.has(entry.at), supersededBy };
+    return { ...entry, assetIds, personIds, fields, undone: undone.has(entry.at), supersededBy };
   });
 };
 
@@ -122,4 +142,55 @@ export const parseTagValues = (value: unknown): string[] => {
     throw new TypeError('Invalid tag name');
   }
   return [...new Set(values)];
+};
+
+export type FaceUndo = { faceId: string; personId: string | null; action: 'assign' | 'remove' | 'restore' };
+
+export const getFaceUndo = (before: FaceSnapshot[], current: FaceSnapshot[]): FaceUndo[] => {
+  const steps: FaceUndo[] = [];
+  const now = new Map(current.map((face) => [face.id, face.personId]));
+  for (const face of before) {
+    if (!now.has(face.id)) {
+      steps.push({ faceId: face.id, personId: face.personId, action: 'restore' });
+    } else if (now.get(face.id) !== face.personId) {
+      steps.push({ faceId: face.id, personId: face.personId, action: 'assign' });
+    }
+  }
+  const earlier = new Set(before.map(({ id }) => id));
+  for (const face of current) {
+    if (!earlier.has(face.id)) {
+      steps.push({ faceId: face.id, personId: face.personId, action: 'remove' });
+    }
+  }
+  return steps;
+};
+
+export const getPersonChanges = (before: PersonSnapshot[], after: PersonSnapshot[]) => {
+  const earlier = new Map(before.map((person) => [`${person.ownerId}/${person.personId}`, person]));
+  return after
+    .map((person) => ({ now: person, then: earlier.get(`${person.ownerId}/${person.personId}`) }))
+    .filter(({ now, then }) => then && (then.name !== now.name || then.birthDate !== now.birthDate))
+    .map(({ then }) => then!);
+};
+
+export const getNamePropagation = (
+  people: PersonSnapshot[],
+  { editorId, previous, next }: { editorId: string; previous: PersonSnapshot; next: PersonSnapshot },
+) => {
+  const nameChanged = previous.name !== next.name;
+  const birthDateChanged = previous.birthDate !== next.birthDate;
+  return people
+    .filter((person) => person.ownerId !== editorId)
+    .map((person) => ({
+      person,
+      name: nameChanged && (person.name === '' || person.name === previous.name) ? next.name : undefined,
+      birthDate:
+        birthDateChanged && (person.birthDate === null || person.birthDate === previous.birthDate)
+          ? next.birthDate
+          : undefined,
+    }))
+    .filter(
+      ({ person, name, birthDate }) =>
+        (name !== undefined && name !== person.name) || (birthDate !== undefined && birthDate !== person.birthDate),
+    );
 };
