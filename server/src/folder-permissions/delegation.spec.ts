@@ -139,11 +139,11 @@ describe('decideDelegation', () => {
 
   it('notices name changes that apply to everyone', () => {
     expect(getNameChanges({ method: 'PATCH', path: `/api/people/${person}`, body: { name: 'Ana' } })).toEqual([
-      { personId: person },
+      { personId: person, personal: false },
     ]);
     expect(
       getNameChanges({ method: 'PUT', path: `/api/people/${person}`, body: { name: 'Ana', userId: other } }),
-    ).toEqual([]);
+    ).toEqual([{ personId: person, personal: true }]);
     expect(getNameChanges({ method: 'PATCH', path: `/api/people/${person}`, body: { isHidden: true } })).toEqual([]);
     expect(
       getNameChanges({
@@ -156,6 +156,6 @@ describe('decideDelegation', () => {
           ],
         },
       }),
-    ).toEqual([{ personId: person }]);
+    ).toEqual([{ personId: person, personal: false }]);
   });
 });

@@ -118,21 +118,23 @@ export const decideDelegation = (
   };
 };
 
-export type NameChange = { personId: string };
+export type NameChange = { personId: string; personal: boolean };
 
 const isNameChange = (item: unknown) => {
   if (!item || typeof item !== 'object') {
     return false;
   }
-  const { name, birthDate, userId } = item as Record<string, unknown>;
-  return userId === undefined && (name !== undefined || birthDate !== undefined);
+  const { name, birthDate } = item as Record<string, unknown>;
+  return name !== undefined || birthDate !== undefined;
 };
+
+const isPersonal = (item: unknown) => (item as Record<string, unknown>).userId !== undefined;
 
 export const getNameChanges = ({ method, path, body }: Pick<DelegationRequest, 'method' | 'path' | 'body'>) => {
   const verb = method.toUpperCase();
   const single = new RegExp(`^/api/people/(${UUID})$`, 'i').exec(path);
   if (single && (verb === 'PATCH' || verb === 'PUT')) {
-    return isNameChange(body) ? [{ personId: single[1].toLowerCase() }] : [];
+    return isNameChange(body) ? [{ personId: single[1].toLowerCase(), personal: isPersonal(body) }] : [];
   }
   if (path === '/api/people' && verb === 'PUT') {
     const people = (body as { people?: unknown } | undefined)?.people;
@@ -142,7 +144,7 @@ export const getNameChanges = ({ method, path, body }: Pick<DelegationRequest, '
     return people
       .filter((item) => isNameChange(item) && typeof item.id === 'string' && new RegExp(`^${UUID}$`, 'i').test(item.id))
       .slice(0, 100)
-      .map((item) => ({ personId: String(item.id).toLowerCase() }));
+      .map((item) => ({ personId: String(item.id).toLowerCase(), personal: isPersonal(item) }));
   }
   return [];
 };

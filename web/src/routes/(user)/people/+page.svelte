@@ -261,6 +261,7 @@
             class="mt-2 w-full rounded-2xl border-gray-100 bg-white py-2 text-center text-sm text-primary placeholder-gray-400 dark:border-gray-900 dark:bg-immich-dark-gray"
             value={person.id === editingPerson?.id ? newName.value : person.name}
             placeholder={$t('add_a_name')}
+            readonly={!folderPermissionsManager.canRenamePerson(person)}
             {@attach shortcut({ shortcut: { key: 'Enter' }, onShortcut: (e) => e.currentTarget.blur() })}
             onfocusin={() => onNameChangeInputFocus(person)}
             onfocusout={() => onNameChangeSubmit(newName.value, person)}

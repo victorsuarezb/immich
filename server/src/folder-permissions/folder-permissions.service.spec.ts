@@ -404,9 +404,25 @@ describe(FolderPermissionsService.name, () => {
       );
     });
 
-    it('keeps names given by viewers to themselves', async () => {
-      const tasks: (() => Promise<void>)[] = [];
+    it('does not let viewers rename people of shared folders', async () => {
       mocks.person.getForMergePerson.mockResolvedValue([person('amiga', ''), person(unitId, '')] as any);
+
+      await expect(
+        sut.delegate(
+          {
+            method: 'PATCH',
+            path: `/api/people/${ana}`,
+            body: { name: 'Mi amiga', userId: 'amiga' },
+            header: undefined,
+          },
+          viewer,
+        ),
+      ).rejects.toThrow('Only editors can rename people of shared folders');
+    });
+
+    it('lets viewers name people of their own photos', async () => {
+      const tasks: (() => Promise<void>)[] = [];
+      mocks.person.getForMergePerson.mockResolvedValue([person('amiga', '')] as any);
 
       await sut.delegate(
         { method: 'PATCH', path: `/api/people/${ana}`, body: { name: 'Mi amiga' }, header: undefined },

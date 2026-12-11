@@ -404,12 +404,16 @@ export class FolderPermissionsService extends BaseService {
       return;
     }
 
+    const visible = this.snapshot.visible.get(auth.user.id) ?? new Set<string>();
     const before = new Map<string, PersonSnapshot[]>();
-    for (const { personId } of changes) {
+    for (const { personId, personal } of changes) {
       const people = await this.getPeopleSnapshot(personId);
       const isMine = people.some((person) => person.ownerId === auth.user.id);
       const canName = auth.user.isAdmin || people.some((person) => editable.has(person.ownerId));
-      if (isMine && canName) {
+      if (!canName && people.some((person) => visible.has(person.ownerId))) {
+        throw new ForbiddenException('Only editors can rename people of shared folders');
+      }
+      if (isMine && canName && !personal) {
         before.set(personId, people);
       }
     }

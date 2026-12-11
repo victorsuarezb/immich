@@ -1,3 +1,4 @@
+import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
 import PersonEditAccessModal from '#lib/modals/PersonEditAccessModal.svelte';
 import PersonEditModal from '#lib/modals/PersonEditModal.svelte';
 import { executeMutation } from '#lib/queries/client.ts';
@@ -23,6 +24,7 @@ export const getPersonActions = (
   const Edit: ActionItem = {
     title: $t('edit_person'),
     icon: mdiPencilOutline,
+    $if: () => folderPermissionsManager.canRenamePerson(person),
     onAction: () => modalManager.show(PersonEditModal, { person }),
     shortcuts: { key: 'e' },
   };
