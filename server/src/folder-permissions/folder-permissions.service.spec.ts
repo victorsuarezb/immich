@@ -880,7 +880,7 @@ describe(FolderPermissionsService.name, () => {
             },
           ]),
         ),
-        getPersonIds: vi.fn().mockResolvedValue([ana]),
+        getFaces: vi.fn().mockResolvedValue([{ id: 'face-1', personGroupId: ana }]),
         move: vi.fn(),
       };
       sut.movableAssetRepository = assets;
@@ -909,7 +909,7 @@ describe(FolderPermissionsService.name, () => {
         sidecarPath: null,
         leaveAlbum: 'Familia',
       });
-      expect(assets.getPersonIds).not.toHaveBeenCalled();
+      expect(assets.getFaces).not.toHaveBeenCalled();
       expect(appendChange).toHaveBeenCalledWith(
         expect.objectContaining({
           method: 'MOVE',
@@ -938,11 +938,36 @@ describe(FolderPermissionsService.name, () => {
       expect(mocks.person.create).toHaveBeenCalledWith({
         ownerId: viajesId,
         personGroupId: ana,
+        faceAssetId: 'face-1',
         name: 'Ana Pérez',
         birthDate: null,
       });
+      expect(mocks.job.queue).toHaveBeenCalledWith({
+        name: 'PersonGenerateThumbnail',
+        data: { ownerId: viajesId, personGroupId: ana },
+      });
       expect(applyTags).toHaveBeenCalledWith(viajesId, [photo], ['Boda'], []);
       expect(existsSync(join(nas, 'Viajes', 'boda.jpg'))).toBe(true);
+    });
+
+    it('gives a face picture to a person of the new account that has none', async () => {
+      vi.spyOn(sut as any, 'getTagValues').mockResolvedValue([]);
+      mocks.person.getByGroupId.mockImplementation(({ ownerId }: any) =>
+        Promise.resolve(ownerId === viajesId ? ({ name: 'Ana Pérez', faceAssetId: null } as any) : undefined),
+      );
+
+      await sut.moveAssets(admin, { assetIds: [photo], folder: 'Viajes' });
+
+      expect(mocks.person.create).not.toHaveBeenCalled();
+      expect(mocks.person.update).toHaveBeenCalledWith({
+        ownerId: viajesId,
+        personGroupId: ana,
+        faceAssetId: 'face-1',
+      });
+      expect(mocks.job.queue).toHaveBeenCalledWith({
+        name: 'PersonGenerateThumbnail',
+        data: { ownerId: viajesId, personGroupId: ana },
+      });
     });
 
     it('does not overwrite a photo with the same name', async () => {
