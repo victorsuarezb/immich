@@ -4,6 +4,7 @@
   import { QueryParameter, SessionStorageKey } from '#lib/constants.ts';
   import SearchBar from '#lib/elements/SearchBar.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
   import PeopleFilterModal from '#lib/modals/PeopleFilterModal.svelte';
   import PersonMergeSuggestionModal from '#lib/modals/PersonMergeSuggestionModal.svelte';
   import { createInfiniteQuery, createQuery, executeMutation, queryClient } from '#lib/queries/client.ts';
@@ -150,7 +151,7 @@
       }
 
       const personWithSimilarName = await findPeopleWithSimilarName(name, targetPerson.id);
-      if (personWithSimilarName) {
+      if (personWithSimilarName && folderPermissionsManager.canMergePeople()) {
         personMerge1 = targetPerson;
         personMerge2 = personWithSimilarName;
         potentialMergePeople = people

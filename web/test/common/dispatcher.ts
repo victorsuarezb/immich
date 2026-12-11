@@ -124,6 +124,10 @@ export class Dispatcher {
       return { status: 200, json: futoBackupsRead };
     }
 
+    if (url.pathname.startsWith('/api/folder-permissions/')) {
+      return { status: 404, json: { message: 'Folder permissions are off', statusCode: 404 } };
+    }
+
     const match = matchOperation(method, url.pathname);
     if (!match) {
       this.unhandled.push(`${method} ${url.pathname}${url.search} (no matching OpenAPI operation)`);

@@ -58,6 +58,15 @@ const es = {
   description: 'descripción',
   rating: 'estrellas',
   tags: 'etiquetas',
+  faces: 'caras',
+  name: 'nombre de persona',
+  whole_archive: 'Todo el archivo',
+  tab_duplicates: 'Posibles duplicados',
+  duplicates_help:
+    'Fichas de personas que tienen el mismo nombre si se ignoran tildes, mayúsculas y espacios. Seguramente son la misma persona. Pulsa «Fusionar» para abrir la primera ficha y elegir con cuál juntarla.',
+  no_duplicates: 'No hay personas con el mismo nombre',
+  merge: 'Fusionar',
+  not_in_your_people: 'No está entre tus personas',
 };
 
 const en: typeof es = {
@@ -119,6 +128,15 @@ const en: typeof es = {
   description: 'description',
   rating: 'rating',
   tags: 'tags',
+  faces: 'faces',
+  name: 'person name',
+  whole_archive: 'Whole archive',
+  tab_duplicates: 'Possible duplicates',
+  duplicates_help:
+    'People who share a name once accents, case and spaces are ignored. They are probably the same person. Press "Merge" to open the first one and choose which one to join it with.',
+  no_duplicates: 'No people share a name',
+  merge: 'Merge',
+  not_in_your_people: 'Not among your people',
 };
 
 export type FolderPermissionsText = typeof es;

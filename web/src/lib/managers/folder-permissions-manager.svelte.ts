@@ -7,7 +7,11 @@ export const ACT_AS_HEADER = 'x-folder-permissions-owner';
 type OwnedAsset = { id: string; ownerId: string };
 
 class FolderPermissionsManager {
-  #editable = $state<{ userId: string; ownerIds: string[] }>({ userId: '', ownerIds: [] });
+  #editable = $state<{ userId: string; ownerIds: string[]; canMergePeople: boolean }>({
+    userId: '',
+    ownerIds: [],
+    canMergePeople: true,
+  });
   #loadedFor?: string;
   #owners = new Map<string, string>();
 
@@ -24,6 +28,17 @@ class FolderPermissionsManager {
     return this.#editable.userId === authManager.user.id && this.#editable.ownerIds.includes(ownerId);
   }
 
+  canMergePeople() {
+    if (!authManager.authenticated) {
+      return false;
+    }
+    if (authManager.user.isAdmin) {
+      return true;
+    }
+    this.load();
+    return this.#editable.userId === authManager.user.id && this.#editable.canMergePeople;
+  }
+
   load() {
     if (!authManager.authenticated || this.#loadedFor === authManager.user.id) {
       return;
@@ -34,9 +49,9 @@ class FolderPermissionsManager {
     this.#owners.clear();
     void fetch(`${getBaseUrl()}/folder-permissions/me`)
       .then((response) => (response.ok ? response.json() : { editableOwnerIds: [] }))
-      .then(({ editableOwnerIds }: { editableOwnerIds: string[] }) => {
+      .then(({ editableOwnerIds, canMergePeople = true }: { editableOwnerIds: string[]; canMergePeople?: boolean }) => {
         if (this.#loadedFor === userId) {
-          this.#editable = { userId, ownerIds: editableOwnerIds };
+          this.#editable = { userId, ownerIds: editableOwnerIds, canMergePeople };
         }
       })
       .catch(() => (this.#loadedFor = undefined));
@@ -62,6 +77,11 @@ class FolderPermissionsManager {
       groups.set(key, [...(groups.get(key) ?? []), id]);
     }
     return groups;
+  }
+
+  getRequestOptionsForAsset(assetId: string) {
+    const ownerId = this.#owners.get(assetId);
+    return authManager.authenticated && ownerId !== authManager.user.id ? this.getRequestOptions(ownerId) : undefined;
   }
 
   getRequestOptions(ownerId?: string) {
