@@ -26,6 +26,7 @@ import {
   planAlbums,
 } from 'src/folder-permissions/album-plan.js';
 import { ApplierAction, ApplierPlan, isUnitEmail, planApply } from 'src/folder-permissions/applier-plan.js';
+import { FolderPermissionsAssetRepository, MovableAsset } from 'src/folder-permissions/asset.repository.js';
 import {
   AssetSnapshot,
   ChangeEntry,
@@ -52,6 +53,9 @@ import {
   CONTRIBUTE_METHOD,
   ContributionBody,
   INBOX_FOLDER,
+  MOVE_METHOD,
+  MoveBody,
+  MoveStep,
   addInboxUnits,
   cleanFolderName,
   getFreeFileName,
@@ -126,6 +130,9 @@ export class FolderPermissionsService extends BaseService {
 
   @Inject(FolderPermissionsFaceRepository)
   faceRepository!: FolderPermissionsFaceRepository;
+
+  @Inject(FolderPermissionsAssetRepository)
+  movableAssetRepository!: FolderPermissionsAssetRepository;
 
   @OnEvent({ name: 'JobSuccess', workers: [ImmichWorker.Microservices] })
   onJobSuccess({ job }: ArgOf<'JobSuccess'>) {
@@ -773,6 +780,9 @@ export class FolderPermissionsService extends BaseService {
     if (change.fields.includes('contribution')) {
       return this.undoContribution(auth, change);
     }
+    if (change.fields.includes('move')) {
+      return this.undoMove(auth, change);
+    }
     const wanted = change.body as { name?: string; birthDate?: string | null };
     return this.restoreChange(auth, change, {
       method: UNDO_METHOD,
@@ -792,6 +802,9 @@ export class FolderPermissionsService extends BaseService {
     }
     if (change.fields.includes('contribution')) {
       return this.redoContribution(auth, change, undo);
+    }
+    if (change.fields.includes('move')) {
+      return this.undoMove(auth, change, undo);
     }
     const faceIds = (undo.body as { faceIds?: string[] }).faceIds;
     return this.restoreChange(auth, change, {
@@ -1188,6 +1201,222 @@ export class FolderPermissionsService extends BaseService {
       redoOf: change.at,
     });
     return { restored: moved.length };
+  }
+
+  async getMoveFolders() {
+    const table = await this.readTable();
+    return { folders: await this.listFolders(table, 8) };
+  }
+
+  async moveAssets(auth: AuthDto, body: unknown) {
+    const { assetIds, folder, newFolder } = (body ?? {}) as Record<string, unknown>;
+    if (
+      !Array.isArray(assetIds) ||
+      assetIds.length === 0 ||
+      assetIds.length > 1000 ||
+      assetIds.some((id) => typeof id !== 'string') ||
+      typeof folder !== 'string' ||
+      (newFolder !== undefined && typeof newFolder !== 'string')
+    ) {
+      throw new BadRequestException('Expected photos and a folder');
+    }
+    let relative = posix.normalize(folder).replaceAll(/^\/+|\/+$/g, '');
+    if (newFolder !== undefined) {
+      const name = cleanFolderName(newFolder);
+      if (!name) {
+        throw new BadRequestException('The new folder needs a name');
+      }
+      relative = posix.join(relative, name);
+    }
+    if (!relative || relative === '.' || relative.startsWith('..')) {
+      throw new BadRequestException('Choose a folder inside the archive');
+    }
+    const table = await this.loadTable();
+    const moves = await this.performMoves(
+      table,
+      (assetIds as string[]).map((id) => ({ id, folder: relative })),
+    );
+    if (moves.length > 0) {
+      const move: MoveBody = { folder: relative, moves };
+      await this.appendChange({
+        at: new Date().toISOString(),
+        userId: auth.user.id,
+        email: auth.user.email,
+        ownerId: moves[0].ownerId,
+        method: MOVE_METHOD,
+        path: '',
+        body: move,
+        before: [],
+      });
+    }
+    return { moved: moves.length, skipped: assetIds.length - moves.length };
+  }
+
+  private async undoMove(auth: AuthDto, change: ChangeSummary, redo?: ChangeSummary) {
+    const { moves } = change.body as MoveBody;
+    const table = await this.loadTable();
+    const done = await this.performMoves(
+      table,
+      moves.map(({ id, from, to }) => {
+        const path = redo ? to : from;
+        return { id, folder: posix.dirname(path), name: posix.basename(path) };
+      }),
+    );
+    if (done.length === 0) {
+      throw new BadRequestException('The photos could not be moved back');
+    }
+    await this.appendChange({
+      at: new Date().toISOString(),
+      userId: auth.user.id,
+      email: auth.user.email,
+      ownerId: change.ownerId,
+      method: redo ? REDO_METHOD : UNDO_METHOD,
+      path: '',
+      body: { moves: done },
+      before: [],
+      ...(redo ? { redoOf: change.at } : { undoOf: change.at }),
+    });
+    return { restored: done.length };
+  }
+
+  private resolveLibrary(
+    table: PermissionTable,
+    relative: string,
+    libraries: { id: string; ownerId: string; importPaths: string[] }[],
+  ) {
+    const unit = findUnit(table, relative);
+    const unitOwnerId = unit ? this.findUnitOwner(unit.path) : undefined;
+    const unitLibrary = unitOwnerId ? libraries.find((library) => library.ownerId === unitOwnerId) : undefined;
+    if (unitLibrary) {
+      return unitLibrary;
+    }
+    const absolute = posix.join(table.root, relative);
+    const unitOwners = new Set(this.snapshot?.units.keys());
+    const candidates = libraries
+      .filter((library) => !unitOwners.has(library.ownerId))
+      .flatMap((library) =>
+        library.importPaths
+          .filter((importPath) => isSameOrBelow(absolute, posix.normalize(importPath)))
+          .map((importPath) => ({ library, length: importPath.length })),
+      )
+      .toSorted((a, b) => b.length - a.length);
+    if (!candidates[0]) {
+      throw new BadRequestException(`No library imports ${relative}`);
+    }
+    return candidates[0].library;
+  }
+
+  private async performMoves(table: PermissionTable, items: { id: string; folder: string; name?: string }[]) {
+    await this.getEditableOwnerIds('');
+    const assets = await this.movableAssetRepository.getForMove(items.map(({ id }) => id));
+    const libraries = await this.libraryRepository.getAll();
+    const owners = new Set<string>();
+    const moves: MoveStep[] = [];
+    for (const item of items) {
+      const asset = assets.find(({ id }) => id === item.id);
+      if (!asset?.libraryId || !isSameOrBelow(asset.originalPath, table.root)) {
+        this.logger.warn(`Folder permissions: ${item.id} is not a photo of the archive, not moved`);
+        continue;
+      }
+      const library = this.resolveLibrary(table, item.folder, libraries);
+      const folder = posix.join(table.root, item.folder);
+      if (posix.dirname(asset.originalPath) === folder) {
+        continue;
+      }
+      await mkdir(folder, { recursive: true });
+      const fileName = getFreeFileName(item.name ?? posix.basename(asset.originalPath), new Set(await readdir(folder)));
+      const target = posix.join(folder, fileName);
+      try {
+        await this.moveOne(asset, target, library, table.root);
+      } catch (error) {
+        this.logger.error(`Folder permissions: could not move ${asset.originalPath}: ${(error as Error).message}`);
+        continue;
+      }
+      owners.add(asset.ownerId).add(library.ownerId);
+      moves.push({
+        id: asset.id,
+        from: posix.relative(table.root, asset.originalPath),
+        to: posix.relative(table.root, target),
+        ownerId: library.ownerId,
+      });
+    }
+
+    if (moves.length === 0) {
+      return moves;
+    }
+    for (const ownerId of owners) {
+      if (this.snapshot?.units.has(ownerId)) {
+        await this.shareUnitPeople(ownerId);
+      }
+    }
+    for (const error of await this.syncAlbums(table)) {
+      this.logger.warn(`Folder permissions: ${error}`);
+    }
+    const userIds = new Set(owners);
+    for (const [userId, visible] of this.snapshot?.visible ?? []) {
+      if (owners.values().some((ownerId) => visible.has(ownerId))) {
+        userIds.add(userId);
+      }
+    }
+    this.resourceRepository.send({
+      userIds: [...userIds],
+      changed: [Resource.assets(), Resource.albums(), Resource.people()],
+    });
+    return moves;
+  }
+
+  private async moveOne(asset: MovableAsset, target: string, library: { id: string; ownerId: string }, root: string) {
+    const ownerChanged = asset.ownerId !== library.ownerId;
+    const tags = ownerChanged ? await this.getTagValues(asset.id) : [];
+    const personIds = ownerChanged ? await this.movableAssetRepository.getPersonIds(asset.id) : [];
+    const sidecar = asset.sidecarPath ?? `${asset.originalPath}.xmp`;
+    const sidecarTarget =
+      sidecar === `${asset.originalPath}.xmp`
+        ? `${target}.xmp`
+        : posix.join(posix.dirname(target), `${posix.parse(target).name}.xmp`);
+    const hasSidecar = await this.storageRepository.checkFileExists(sidecar);
+
+    await this.moveFile(asset.originalPath, target);
+    try {
+      if (hasSidecar) {
+        await this.moveFile(sidecar, sidecarTarget);
+      }
+      await this.movableAssetRepository.move(asset, {
+        id: asset.id,
+        originalPath: target,
+        checksum: this.cryptoRepository.hashSha1(`path:${target}`),
+        libraryId: library.id,
+        ownerId: library.ownerId,
+        sidecarPath: hasSidecar && asset.sidecarPath ? sidecarTarget : null,
+        leaveAlbum: getAlbumName(root, posix.dirname(asset.originalPath)),
+      });
+    } catch (error) {
+      await this.moveFile(target, asset.originalPath).catch(() => {});
+      if (hasSidecar) {
+        await this.moveFile(sidecarTarget, sidecar).catch(() => {});
+      }
+      throw error;
+    }
+
+    if (!ownerChanged) {
+      return;
+    }
+
+    for (const personGroupId of personIds) {
+      if (await this.personRepository.getByGroupId({ ownerId: library.ownerId, personGroupId })) {
+        continue;
+      }
+      const known = await this.personRepository.getByGroupId({ ownerId: asset.ownerId, personGroupId });
+      await this.personRepository.create({
+        ownerId: library.ownerId,
+        personGroupId,
+        name: known?.name ?? '',
+        birthDate: known?.birthDate ?? null,
+      });
+    }
+    if (tags.length > 0) {
+      await this.applyTagValues(library.ownerId, [asset.id], tags, []);
+    }
   }
 
   async getPanel() {

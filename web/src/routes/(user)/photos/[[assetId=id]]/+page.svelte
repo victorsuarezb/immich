@@ -123,6 +123,7 @@
         <ActionMenuItem action={Actions.Archive} />
         <ActionMenuItem action={Actions.Unarchive} />
         <ActionMenuItem action={Actions.Tag} />
+        <ActionMenuItem action={Actions.MoveToFolder} />
         <DeleteAssetsAction
           menuItem
           onAssetDelete={(assetIds) => timelineManager.removeAssets(assetIds)}
@@ -141,6 +142,7 @@
         <ActionMenuItem action={Actions.ChangeDescription} />
         <ActionMenuItem action={Actions.ChangeLocation} />
         <ActionMenuItem action={Actions.Tag} />
+        <ActionMenuItem action={Actions.MoveToFolder} />
       </ButtonContextMenu>
     {:else}
       <DownloadAction />

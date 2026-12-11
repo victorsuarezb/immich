@@ -832,4 +832,173 @@ describe(FolderPermissionsService.name, () => {
       });
     });
   });
+
+  describe('moving photos', () => {
+    const familiaId = '6f2b9c1e-3d4a-4b5c-8d6e-7f8091a2b3c4';
+    const viajesId = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+    const photo = '9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a';
+    const ana = '2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f';
+    const admin = { user: { id: 'admin', email: 'victor@x.com', name: 'Víctor', isAdmin: true } } as any;
+    let root: string;
+    let nas: string;
+    let assets: any;
+    let appendChange: any;
+
+    beforeEach(async () => {
+      root = await mkdtemp(join(tmpdir(), 'move-'));
+      nas = join(root, 'nas');
+      await mkdir(join(nas, 'Familia'), { recursive: true });
+      await mkdir(join(nas, 'Viajes'), { recursive: true });
+      await writeFile(join(nas, 'Familia', 'boda.jpg'), 'jpeg');
+      await writeFile(join(nas, 'Familia', 'boda.jpg.xmp'), 'xmp');
+      mocks.storage.readFile.mockResolvedValue(Buffer.from(`root: ${nas}\nunits:\n  Familia: {}\n  Viajes: {}\n`));
+      mocks.storage.checkFileExists.mockImplementation((path: string) => Promise.resolve(existsSync(path)));
+      mocks.crypto.hashSha1.mockImplementation((value: string | Buffer) => Buffer.from(String(value)));
+      mocks.library.getAll.mockResolvedValue([
+        { id: 'familia-library', ownerId: familiaId, importPaths: [join(nas, 'Familia')] },
+        { id: 'viajes-library', ownerId: viajesId, importPaths: [join(nas, 'Viajes')] },
+      ] as any);
+      (sut as any).snapshot = {
+        loadedAt: Date.now(),
+        active: true,
+        editable: new Map(),
+        visible: new Map([['padre', new Set([familiaId])]]),
+        units: new Map([
+          [familiaId, 'Familia'],
+          [viajesId, 'Viajes'],
+        ]),
+      };
+      assets = {
+        getForMove: vi.fn(() =>
+          Promise.resolve([
+            {
+              id: photo,
+              ownerId: familiaId,
+              libraryId: 'familia-library',
+              originalPath: join(nas, 'Familia', 'boda.jpg'),
+              sidecarPath: null,
+            },
+          ]),
+        ),
+        getPersonIds: vi.fn().mockResolvedValue([ana]),
+        move: vi.fn(),
+      };
+      sut.movableAssetRepository = assets;
+      appendChange = vi.spyOn(sut as any, 'appendChange').mockResolvedValue(undefined);
+      vi.spyOn(sut as any, 'syncAlbums').mockResolvedValue([]);
+      vi.spyOn(sut as any, 'shareUnitPeople').mockResolvedValue(undefined);
+    });
+
+    afterEach(async () => {
+      await rm(root, { recursive: true, force: true });
+    });
+
+    it('moves a photo and its sidecar to another folder of the same account', async () => {
+      await expect(
+        sut.moveAssets(admin, { assetIds: [photo], folder: 'Familia', newFolder: 'Bodas' }),
+      ).resolves.toEqual({ moved: 1, skipped: 0 });
+
+      const moved = await readdir(join(nas, 'Familia', 'Bodas'));
+      expect(moved.toSorted()).toEqual(['boda.jpg', 'boda.jpg.xmp']);
+      expect(assets.move).toHaveBeenCalledWith(expect.objectContaining({ id: photo }), {
+        id: photo,
+        originalPath: join(nas, 'Familia', 'Bodas', 'boda.jpg'),
+        checksum: Buffer.from(`path:${join(nas, 'Familia', 'Bodas', 'boda.jpg')}`),
+        libraryId: 'familia-library',
+        ownerId: familiaId,
+        sidecarPath: null,
+        leaveAlbum: 'Familia',
+      });
+      expect(assets.getPersonIds).not.toHaveBeenCalled();
+      expect(appendChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          method: 'MOVE',
+          ownerId: familiaId,
+          body: {
+            folder: 'Familia/Bodas',
+            moves: [{ id: photo, from: 'Familia/boda.jpg', to: 'Familia/Bodas/boda.jpg', ownerId: familiaId }],
+          },
+        }),
+      );
+    });
+
+    it('hands the photo, its people and its tags to the account of the new folder', async () => {
+      vi.spyOn(sut as any, 'getTagValues').mockResolvedValue(['Boda']);
+      const applyTags = vi.spyOn(sut as any, 'applyTagValues').mockResolvedValue({ tagged: 1, untagged: 0 });
+      mocks.person.getByGroupId.mockImplementation(({ ownerId }: any) =>
+        Promise.resolve(ownerId === familiaId ? ({ name: 'Ana Pérez', birthDate: null } as any) : undefined),
+      );
+
+      await sut.moveAssets(admin, { assetIds: [photo], folder: 'Viajes' });
+
+      expect(assets.move).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ libraryId: 'viajes-library', ownerId: viajesId }),
+      );
+      expect(mocks.person.create).toHaveBeenCalledWith({
+        ownerId: viajesId,
+        personGroupId: ana,
+        name: 'Ana Pérez',
+        birthDate: null,
+      });
+      expect(applyTags).toHaveBeenCalledWith(viajesId, [photo], ['Boda'], []);
+      expect(existsSync(join(nas, 'Viajes', 'boda.jpg'))).toBe(true);
+    });
+
+    it('does not overwrite a photo with the same name', async () => {
+      await writeFile(join(nas, 'Viajes', 'boda.jpg'), 'other');
+      vi.spyOn(sut as any, 'getTagValues').mockResolvedValue([]);
+
+      await sut.moveAssets(admin, { assetIds: [photo], folder: 'Viajes' });
+
+      const files = await readdir(join(nas, 'Viajes'));
+      expect(files.toSorted()).toEqual(['boda (2).jpg', 'boda (2).jpg.xmp', 'boda.jpg']);
+    });
+
+    it('refuses folders outside the archive', async () => {
+      await expect(sut.moveAssets(admin, { assetIds: [photo], folder: '../etc' })).rejects.toThrow(
+        'Choose a folder inside the archive',
+      );
+      await expect(sut.moveAssets(admin, { assetIds: [photo], folder: 'Otra' })).rejects.toThrow(
+        'No library imports Otra',
+      );
+    });
+
+    it('undoes and redoes a move', async () => {
+      await sut.moveAssets(admin, { assetIds: [photo], folder: 'Familia', newFolder: 'Bodas' });
+      const change = { ...appendChange.mock.calls[0][0], at: '2026-12-11T19:00:00.000Z' };
+      vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change]);
+      assets.getForMove.mockResolvedValue([
+        {
+          id: photo,
+          ownerId: familiaId,
+          libraryId: 'familia-library',
+          originalPath: join(nas, 'Familia', 'Bodas', 'boda.jpg'),
+          sidecarPath: null,
+        },
+      ]);
+
+      await expect(sut.undoChange(admin, change.at)).resolves.toEqual({ restored: 1 });
+
+      expect(existsSync(join(nas, 'Familia', 'boda.jpg'))).toBe(true);
+      expect(existsSync(join(nas, 'Familia', 'boda.jpg.xmp'))).toBe(true);
+      const undo = { ...appendChange.mock.calls.at(-1)[0], at: '2026-12-11T19:01:00.000Z' };
+      expect(undo).toEqual(expect.objectContaining({ method: 'UNDO', undoOf: change.at }));
+
+      vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change, undo]);
+      assets.getForMove.mockResolvedValue([
+        {
+          id: photo,
+          ownerId: familiaId,
+          libraryId: 'familia-library',
+          originalPath: join(nas, 'Familia', 'boda.jpg'),
+          sidecarPath: null,
+        },
+      ]);
+      await expect(sut.redoChange(admin, change.at)).resolves.toEqual({ restored: 1 });
+
+      expect(existsSync(join(nas, 'Familia', 'Bodas', 'boda.jpg'))).toBe(true);
+      expect(appendChange).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'REDO', redoOf: change.at }));
+    });
+  });
 });

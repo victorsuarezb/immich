@@ -109,6 +109,30 @@ describe('ChangesList', () => {
     await expect.element(screen.getByRole('button', { name: 'Deshacer' })).toBeVisible();
   });
 
+  it('describes photos moved to another folder', async () => {
+    fetchMock.mockResolvedValue(
+      Response.json([
+        change('2026-12-11T19:00:00.000Z', {
+          method: 'MOVE',
+          fields: ['move'],
+          assetIds: [],
+          body: {
+            folder: 'Familia/Bodas',
+            moves: [
+              { id: 'a', from: 'Aportaciones/Madre/a.jpg', to: 'Familia/Bodas/a.jpg' },
+              { id: 'b', from: 'Aportaciones/Madre/b.jpg', to: 'Familia/Bodas/b.jpg' },
+            ],
+          },
+        }),
+      ]),
+    );
+
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+
+    await expect.element(screen.getByText('fotos movidas a: Familia/Bodas')).toBeVisible();
+    await expect.element(screen.getByText('2', { exact: true })).toBeVisible();
+  });
+
   it('shows merges as changes that cannot be undone', async () => {
     fetchMock.mockResolvedValue(
       Response.json([
