@@ -131,6 +131,9 @@ describe(FolderPermissionsService.name, () => {
 
     expect(result.errors).toEqual([]);
     expect(result.actions).toEqual([]);
+    expect(mocks.personUser.createAllForOwner).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerId: 'unit', sharedWithIds: expect.arrayContaining(['padre']), role: 'read' }),
+    );
     expect(mocks.album.create).toHaveBeenCalledWith(
       { albumName: 'Familia/Navidad 1980' },
       ['a1', 'a2'],
@@ -248,6 +251,223 @@ describe(FolderPermissionsService.name, () => {
         ['p-navidad', 'Navidad'],
         ['o-viaje', 'Viaje'],
       ]);
+    });
+  });
+
+  describe('people', () => {
+    const photo = '00000000-0000-4000-8000-000000000001';
+    const face = '00000000-0000-4000-8000-000000000002';
+    const ana = '00000000-0000-4000-8000-000000000003';
+    const unitId = '00000000-0000-4000-8000-000000000004';
+    const session = { id: 'session', hasElevatedPermission: false };
+    const editor = { user: { id: 'padre', email: 'padre@x.com', isAdmin: false }, session } as any;
+    const viewer = { user: { id: 'amiga', email: 'amiga@x.com', isAdmin: false }, session } as any;
+    const person = (ownerId: string, name: string) => ({
+      ownerId,
+      personGroupId: ana,
+      name,
+      birthDate: null,
+    });
+    let faces: any;
+    let appendChange: any;
+
+    beforeEach(() => {
+      (sut as any).snapshot = {
+        loadedAt: Date.now(),
+        active: true,
+        editable: new Map([['padre', new Set([unitId])]]),
+        visible: new Map([
+          ['padre', new Set([unitId])],
+          ['amiga', new Set([unitId])],
+        ]),
+      };
+      faces = {
+        getFaces: vi.fn().mockResolvedValue([{ id: face, assetId: photo, personId: null }]),
+        getAssetIds: vi.fn().mockResolvedValue([{ id: face, assetId: photo }]),
+        assign: vi.fn(),
+        restore: vi.fn(),
+        remove: vi.fn(),
+      };
+      sut.faceRepository = faces;
+      appendChange = vi.spyOn(sut as any, 'appendChange').mockResolvedValue(undefined);
+      mocks.user.get.mockResolvedValue({ id: unitId, isAdmin: false, email: unitEmail, name: 'Carpeta' } as any);
+      mocks.asset.getByIds.mockResolvedValue([{ id: photo, ownerId: unitId }] as any);
+      mocks.asset.getById.mockResolvedValue({ id: photo, ownerId: unitId, exifInfo: {} } as any);
+      mocks.personUser.createAllForOwner.mockResolvedValue([{}] as any);
+    });
+
+    it('lets an editor move a face to a person the folder did not have yet and shares it', async () => {
+      const tasks: (() => Promise<void>)[] = [];
+      mocks.person.getByGroupId.mockImplementation(({ ownerId }: any) =>
+        Promise.resolve(ownerId === 'padre' ? (person('padre', 'Ana Pérez') as any) : undefined),
+      );
+
+      const auth = await sut.delegate(
+        { method: 'PUT', path: `/api/faces/${ana}`, body: { id: face }, header: unitId },
+        editor,
+        (task) => {
+          tasks.push(task);
+        },
+      );
+
+      expect(auth.user.id).toBe(unitId);
+      expect(mocks.person.create).toHaveBeenCalledWith({
+        ownerId: unitId,
+        personGroupId: ana,
+        name: 'Ana Pérez',
+        birthDate: null,
+      });
+      expect(appendChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          before: [expect.objectContaining({ id: photo, faces: [{ id: face, personId: null }] })],
+        }),
+      );
+
+      await tasks[0]();
+      expect(mocks.personUser.createAllForOwner).toHaveBeenCalledWith({
+        ownerId: unitId,
+        sharedWithIds: ['amiga'],
+        role: 'read',
+      });
+      expect(mocks.personUser.createAllForOwner).toHaveBeenCalledWith({
+        ownerId: unitId,
+        sharedWithIds: ['padre'],
+        role: 'write',
+      });
+    });
+
+    it('refuses faces of photos from another folder', async () => {
+      mocks.asset.getByIds.mockResolvedValue([{ id: photo, ownerId: 'other' }] as any);
+
+      await expect(
+        sut.delegate({ method: 'DELETE', path: `/api/faces/${face}`, body: { force: false }, header: unitId }, editor),
+      ).rejects.toThrow('You cannot edit this folder');
+    });
+
+    it('refuses people the editor cannot see', async () => {
+      mocks.person.getByGroupId.mockResolvedValue(undefined);
+
+      await expect(
+        sut.delegate({ method: 'PUT', path: `/api/faces/${ana}`, body: { id: face }, header: unitId }, editor),
+      ).rejects.toThrow('You cannot use this person');
+    });
+
+    it('spreads a name given by an editor to everyone who had the old one and logs it', async () => {
+      const tasks: (() => Promise<void>)[] = [];
+      mocks.person.getForMergePerson
+        .mockResolvedValueOnce([
+          person('padre', ''),
+          person(unitId, ''),
+          person('amiga', ''),
+          person('nieto', 'Abuela'),
+        ] as any)
+        .mockResolvedValueOnce([
+          person('padre', 'Ana Pérez'),
+          person(unitId, 'Ana Pérez'),
+          person('amiga', ''),
+          person('nieto', 'Abuela'),
+        ] as any)
+        .mockResolvedValueOnce([
+          person('padre', 'Ana Pérez'),
+          person(unitId, 'Ana Pérez'),
+          person('amiga', 'Ana Pérez'),
+          person('nieto', 'Abuela'),
+        ] as any);
+
+      const auth = await sut.delegate(
+        { method: 'PATCH', path: `/api/people/${ana}`, body: { name: 'Ana Pérez' }, header: undefined },
+        editor,
+        (task) => {
+          tasks.push(task);
+        },
+      );
+      expect(auth).toBe(editor);
+      await tasks[0]();
+
+      expect(mocks.person.update).toHaveBeenCalledTimes(1);
+      expect(mocks.person.update).toHaveBeenCalledWith({
+        ownerId: 'amiga',
+        personGroupId: ana,
+        name: 'Ana Pérez',
+        birthDate: undefined,
+      });
+      expect(appendChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          method: 'PERSON',
+          body: { name: 'Ana Pérez', birthDate: null },
+          people: [
+            { ownerId: 'padre', personId: ana, name: '', birthDate: null },
+            { ownerId: unitId, personId: ana, name: '', birthDate: null },
+            { ownerId: 'amiga', personId: ana, name: '', birthDate: null },
+          ],
+        }),
+      );
+    });
+
+    it('keeps names given by viewers to themselves', async () => {
+      const tasks: (() => Promise<void>)[] = [];
+      mocks.person.getForMergePerson.mockResolvedValue([person('amiga', ''), person(unitId, '')] as any);
+
+      await sut.delegate(
+        { method: 'PATCH', path: `/api/people/${ana}`, body: { name: 'Mi amiga' }, header: undefined },
+        viewer,
+        (task) => {
+          tasks.push(task);
+        },
+      );
+
+      expect(tasks).toEqual([]);
+    });
+
+    it('undoes a face change', async () => {
+      vi.spyOn(sut as any, 'readChanges').mockResolvedValue([
+        {
+          at: '1',
+          userId: 'padre',
+          email: 'padre@x.com',
+          ownerId: unitId,
+          method: 'PUT',
+          path: `/api/faces/${ana}`,
+          body: { id: face },
+          before: [{ id: photo, faces: [{ id: face, personId: null }] }],
+        },
+      ]);
+      faces.getFaces.mockResolvedValue([{ id: face, assetId: photo, personId: ana }]);
+
+      await sut.undoChange(editor, '1');
+
+      expect(faces.assign).toHaveBeenCalledWith(face, null);
+      expect(mocks.asset.upsertExif).not.toHaveBeenCalled();
+    });
+
+    it('undoes a name change only where the name was not changed again', async () => {
+      vi.spyOn(sut as any, 'readChanges').mockResolvedValue([
+        {
+          at: '1',
+          userId: 'padre',
+          email: 'padre@x.com',
+          ownerId: 'padre',
+          method: 'PERSON',
+          path: `/api/people/${ana}`,
+          body: { name: 'Ana Pérez', birthDate: null },
+          before: [],
+          people: [
+            { ownerId: 'padre', personId: ana, name: 'Ana', birthDate: null },
+            { ownerId: 'amiga', personId: ana, name: '', birthDate: null },
+          ],
+        },
+      ]);
+      mocks.person.getForMergePerson.mockResolvedValue([person('padre', 'Ana Pérez'), person('amiga', 'Anita')] as any);
+
+      await sut.undoChange(editor, '1');
+
+      expect(mocks.person.update).toHaveBeenCalledTimes(1);
+      expect(mocks.person.update).toHaveBeenCalledWith({
+        ownerId: 'padre',
+        personGroupId: ana,
+        name: 'Ana',
+        birthDate: undefined,
+      });
     });
   });
 });

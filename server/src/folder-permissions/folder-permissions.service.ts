@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { dump as dumpYaml } from 'js-yaml';
 import { appendFile, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, posix } from 'node:path';
@@ -18,15 +18,23 @@ import { ApplierAction, ApplierPlan, isUnitEmail, planApply } from 'src/folder-p
 import {
   AssetSnapshot,
   ChangeEntry,
+  FaceSnapshot,
+  PERSON_METHOD,
+  PersonSnapshot,
   TAGS_METHOD,
   UNDO_METHOD,
+  getFaceUndo,
+  getNamePropagation,
+  getPersonChanges,
   getTagDifference,
   getUndoExif,
   parseChangeLog,
   parseTagValues,
   summarizeChanges,
 } from 'src/folder-permissions/change-log.js';
-import { DelegationRequest, decideDelegation } from 'src/folder-permissions/delegation.js';
+import { DelegationRequest, decideDelegation, getNameChanges } from 'src/folder-permissions/delegation.js';
+import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
+import { findDuplicateNames } from 'src/folder-permissions/people.js';
 import {
   AccessLevel,
   PermissionTable,
@@ -39,6 +47,7 @@ import type { ArgOf } from 'src/repositories/event.repository.js';
 import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
 import { updateLockedColumns } from 'src/utils/database.js';
+import { asDateString } from 'src/utils/date.js';
 import { handlePromiseError } from 'src/utils/misc.js';
 import { upsertTags } from 'src/utils/tag.js';
 
@@ -47,6 +56,8 @@ export const ALBUM_SYNC_DELAY_MS = 30_000;
 export const FOLDER_PERMISSIONS_LOG = process.env.FOLDER_PERMISSIONS_LOG ?? '/data/folder-permissions/changes.jsonl';
 export const FOLDER_PERMISSIONS_BACKUPS = process.env.FOLDER_PERMISSIONS_BACKUPS ?? '/data/folder-permissions/backups';
 export const FOLDER_PERMISSIONS_CRON = process.env.FOLDER_PERMISSIONS_CRON ?? '30 3 * * *';
+
+export type AfterSuccess = (task: () => Promise<void>) => void;
 
 export type ApplyResult = {
   applied: boolean;
@@ -59,12 +70,35 @@ export type ApplyResult = {
 export class FolderPermissionsService extends BaseService {
   private table: PermissionTable | null = null;
   private access = new Map<string, Map<string, string>>();
-  private snapshot: { loadedAt: number; editable: Map<string, Set<string>>; visible: Map<string, Set<string>> } | null =
-    null;
+  private snapshot: {
+    loadedAt: number;
+    active: boolean;
+    editable: Map<string, Set<string>>;
+    visible: Map<string, Set<string>>;
+  } | null = null;
   private albumSyncTimer?: NodeJS.Timeout;
+  private peopleSyncTimer?: NodeJS.Timeout;
+
+  @Inject(FolderPermissionsFaceRepository)
+  faceRepository!: FolderPermissionsFaceRepository;
 
   @OnEvent({ name: 'JobSuccess', workers: [ImmichWorker.Microservices] })
   onJobSuccess({ job }: ArgOf<'JobSuccess'>) {
+    if (job.name === JobName.FacialRecognition && this.table) {
+      clearTimeout(this.peopleSyncTimer);
+      this.peopleSyncTimer = setTimeout(
+        () =>
+          handlePromiseError(
+            this.loadTable()
+              .catch(() => this.table)
+              .then((table) => (table ? this.sharePeople(table) : undefined)),
+            this.logger,
+          ),
+        ALBUM_SYNC_DELAY_MS,
+      );
+      return;
+    }
+
     if (job.name !== JobName.LibrarySyncFiles || !this.table) {
       return;
     }
@@ -132,6 +166,7 @@ export class FolderPermissionsService extends BaseService {
     if (!this.snapshot || Date.now() - this.snapshot.loadedAt > 60_000) {
       const editable = new Map<string, Set<string>>();
       const visible = new Map<string, Set<string>>();
+      let active = false;
       try {
         const table = await this.loadTable();
         const plan = await this.plan(table);
@@ -147,10 +182,11 @@ export class FolderPermissionsService extends BaseService {
             }
           }
         }
+        active = true;
       } catch (error) {
         this.logger.warn(`Folder permissions: no editing rights loaded: ${(error as Error).message}`);
       }
-      this.snapshot = { loadedAt: Date.now(), editable, visible };
+      this.snapshot = { loadedAt: Date.now(), active, editable, visible };
     }
     return this.snapshot.editable.get(userId) ?? new Set();
   }
@@ -160,8 +196,9 @@ export class FolderPermissionsService extends BaseService {
     return { editableOwnerIds: editableOwnerIds.values().toArray() };
   }
 
-  async delegate(request: DelegationRequest, auth: AuthDto): Promise<AuthDto> {
+  async delegate(request: DelegationRequest, auth: AuthDto, afterSuccess: AfterSuccess = () => {}): Promise<AuthDto> {
     if (request.header === undefined) {
+      await this.watchNameChanges(request, auth, afterSuccess);
       return auth;
     }
 
@@ -184,7 +221,21 @@ export class FolderPermissionsService extends BaseService {
       throw new ForbiddenException('You cannot edit this folder');
     }
 
-    await this.recordChange(auth, decision.ownerId, request, decision.assetIds);
+    const faces = await this.faceRepository.getAssetIds(decision.faceIds);
+    const assetIds = [...new Set([...decision.assetIds, ...faces.map(({ assetId }) => assetId)])];
+    const touchesPeople = request.path.startsWith('/api/faces') || request.path.startsWith('/api/people');
+    if (touchesPeople) {
+      const assets = await this.assetRepository.getByIds(assetIds);
+      if (assets.length !== assetIds.length || assets.some((asset) => asset.ownerId !== owner.id)) {
+        throw new ForbiddenException('You cannot edit this folder');
+      }
+      await this.ensureUnitPeople(auth.user.id, owner.id, decision.personIds);
+      afterSuccess(() => this.shareUnitPeople(owner.id));
+    }
+
+    if (assetIds.length > 0) {
+      await this.recordChange(auth, decision.ownerId, request, assetIds, touchesPeople);
+    }
 
     return {
       user: {
@@ -199,8 +250,136 @@ export class FolderPermissionsService extends BaseService {
     };
   }
 
-  private async snapshotAssets(ownerId: string, assetIds: string[], withTags = false): Promise<AssetSnapshot[]> {
+  private async ensureUnitPeople(editorId: string, ownerId: string, personIds: string[]) {
+    for (const personGroupId of personIds) {
+      if (await this.personRepository.getByGroupId({ ownerId, personGroupId })) {
+        continue;
+      }
+      const known = await this.personRepository.getByGroupId({ ownerId: editorId, personGroupId });
+      if (!known) {
+        throw new ForbiddenException('You cannot use this person');
+      }
+      await this.personRepository.create({ ownerId, personGroupId, name: known.name, birthDate: known.birthDate });
+    }
+  }
+
+  private async shareUnitPeople(ownerId: string) {
+    await this.getEditableOwnerIds(ownerId);
+    const members = new Map<string, AccessLevel>();
+    for (const [userId, owners] of this.snapshot?.visible ?? []) {
+      if (owners.has(ownerId)) {
+        members.set(userId, this.snapshot?.editable.get(userId)?.has(ownerId) ? AccessLevel.Edit : AccessLevel.View);
+      }
+    }
+    await this.shareOwnerPeople(ownerId, members);
+  }
+
+  private async shareOwnerPeople(ownerId: string, members: Map<string, AccessLevel>) {
+    const editors = members
+      .entries()
+      .filter(([, level]) => level === AccessLevel.Edit)
+      .map(([userId]) => userId)
+      .toArray();
+    const viewers = members
+      .keys()
+      .filter((userId) => !editors.includes(userId))
+      .toArray();
+    let shared = 0;
+    for (const [sharedWithIds, role] of [
+      [viewers, PersonUserRole.Read],
+      [editors, PersonUserRole.Write],
+    ] as const) {
+      if (sharedWithIds.length === 0) {
+        continue;
+      }
+
+      const shares = await this.personUserRepository.createAllForOwner({ ownerId, sharedWithIds, role });
+      shared += shares.length;
+    }
+    if (shared > 0) {
+      this.resourceRepository.send({ userIds: members.keys().toArray(), changed: [Resource.people()] });
+    }
+  }
+
+  private async getPeopleSnapshot(personId: string): Promise<PersonSnapshot[]> {
+    const people = await this.personRepository.getForMergePerson([personId]);
+    return people.map((person) => ({
+      ownerId: person.ownerId,
+      personId: person.personGroupId,
+      name: person.name,
+      birthDate: asDateString(person.birthDate) ?? null,
+    }));
+  }
+
+  private async watchNameChanges(request: DelegationRequest, auth: AuthDto, afterSuccess: AfterSuccess) {
+    const changes = getNameChanges(request);
+    if (changes.length === 0 || auth.sharedLink) {
+      return;
+    }
+
+    const editable = await this.getEditableOwnerIds(auth.user.id);
+    if (!this.snapshot?.active) {
+      return;
+    }
+
+    const before = new Map<string, PersonSnapshot[]>();
+    for (const { personId } of changes) {
+      const people = await this.getPeopleSnapshot(personId);
+      const isMine = people.some((person) => person.ownerId === auth.user.id);
+      const canName = auth.user.isAdmin || people.some((person) => editable.has(person.ownerId));
+      if (isMine && canName) {
+        before.set(personId, people);
+      }
+    }
+
+    if (before.size > 0) {
+      afterSuccess(() => this.propagateNames(auth, before));
+    }
+  }
+
+  private async propagateNames(auth: AuthDto, before: Map<string, PersonSnapshot[]>) {
+    for (const [personId, people] of before) {
+      const previous = people.find((person) => person.ownerId === auth.user.id)!;
+      const current = await this.getPeopleSnapshot(personId);
+      const next = current.find((person) => person.ownerId === auth.user.id);
+      if (!next || (next.name === previous.name && next.birthDate === previous.birthDate)) {
+        continue;
+      }
+
+      for (const { person, name, birthDate } of getNamePropagation(current, {
+        editorId: auth.user.id,
+        previous,
+        next,
+      })) {
+        await this.personRepository.update({ ownerId: person.ownerId, personGroupId: personId, name, birthDate });
+      }
+
+      const after = await this.getPeopleSnapshot(personId);
+      await this.appendChange({
+        at: new Date().toISOString(),
+        userId: auth.user.id,
+        email: auth.user.email,
+        ownerId: auth.user.id,
+        method: PERSON_METHOD,
+        path: `/api/people/${personId}`,
+        body: { name: next.name, birthDate: next.birthDate },
+        before: [],
+        people: getPersonChanges(people, after),
+      });
+      this.resourceRepository.send({
+        userIds: after.map(({ ownerId }) => ownerId),
+        changed: [Resource.person({ id: personId }), Resource.searchPerson()],
+      });
+    }
+  }
+
+  private async snapshotAssets(
+    ownerId: string,
+    assetIds: string[],
+    { withTags = false, withFaces = false } = {},
+  ): Promise<AssetSnapshot[]> {
     const before: AssetSnapshot[] = [];
+    const faces = withFaces ? await this.faceRepository.getFaces(assetIds) : [];
     for (const assetId of assetIds.slice(0, 1000)) {
       const asset = await this.assetRepository.getById(assetId, { exifInfo: true });
       if (asset && asset.ownerId === ownerId) {
@@ -213,6 +392,9 @@ export class FolderPermissionsService extends BaseService {
           description: asset.exifInfo?.description ?? null,
           rating: asset.exifInfo?.rating ?? null,
           ...(withTags && { tags: await this.getTagValues(asset.id) }),
+          ...(withFaces && {
+            faces: faces.filter((face) => face.assetId === asset.id).map(({ id, personId }) => ({ id, personId })),
+          }),
         });
       }
     }
@@ -317,7 +499,7 @@ export class FolderPermissionsService extends BaseService {
     assetIds: string[],
     body: { add: string[]; remove: string[] },
   ) {
-    const before = await this.snapshotAssets(ownerId, assetIds, true);
+    const before = await this.snapshotAssets(ownerId, assetIds, { withTags: true });
     try {
       await this.appendChange({
         at: new Date().toISOString(),
@@ -380,8 +562,14 @@ export class FolderPermissionsService extends BaseService {
     return { tagged: tagged.size, untagged: untagged.size };
   }
 
-  private async recordChange(auth: AuthDto, ownerId: string, request: DelegationRequest, assetIds: string[]) {
-    const before = await this.snapshotAssets(ownerId, assetIds);
+  private async recordChange(
+    auth: AuthDto,
+    ownerId: string,
+    request: DelegationRequest,
+    assetIds: string[],
+    withFaces: boolean,
+  ) {
+    const before = await this.snapshotAssets(ownerId, assetIds, { withFaces });
 
     const entry = {
       at: new Date().toISOString(),
@@ -440,7 +628,10 @@ export class FolderPermissionsService extends BaseService {
 
     const assetIds = change.before.map(({ id }) => id);
     const withTags = change.fields.includes('tags');
-    const current = await this.snapshotAssets(change.ownerId, assetIds, withTags);
+    const withFaces = change.fields.includes('faces');
+    const current = await this.snapshotAssets(change.ownerId, assetIds, { withTags, withFaces });
+    const snapshots = await Promise.all(change.personIds.map((id) => this.getPeopleSnapshot(id)));
+    const people = snapshots.flat();
     await this.appendChange({
       at: new Date().toISOString(),
       userId: auth.user.id,
@@ -450,20 +641,28 @@ export class FolderPermissionsService extends BaseService {
       path: '',
       body: {},
       before: current,
+      ...(change.people && { people }),
       undoOf: change.at,
     });
+
+    if (change.fields.includes('name')) {
+      await this.undoNames(change, people);
+    }
 
     const currentIds = new Set(current.map(({ id }) => id));
     for (const snapshot of change.before) {
       if (!currentIds.has(snapshot.id)) {
         continue;
       }
+      const now = current.find(({ id }) => id === snapshot.id);
       if (withTags && snapshot.tags) {
-        const now = current.find(({ id }) => id === snapshot.id)?.tags ?? [];
-        const { add, remove } = getTagDifference(now, snapshot.tags);
+        const { add, remove } = getTagDifference(now?.tags ?? [], snapshot.tags);
         await this.applyTagValues(change.ownerId, [snapshot.id], add, remove);
       }
-      if (change.fields.every((field) => field === 'tags')) {
+      if (withFaces && snapshot.faces) {
+        await this.undoFaces(change.ownerId, snapshot.faces, now?.faces ?? []);
+      }
+      if (change.fields.every((field) => field === 'tags' || field === 'faces')) {
         continue;
       }
       await this.assetRepository.upsertExif({
@@ -473,7 +672,69 @@ export class FolderPermissionsService extends BaseService {
       await this.jobRepository.queue({ name: JobName.SidecarWrite, data: { id: snapshot.id } });
     }
 
-    return { restored: current.length };
+    if (withFaces) {
+      this.resourceRepository.send({ userIds: [change.ownerId], changed: [Resource.faces(), Resource.people()] });
+    }
+
+    return { restored: current.length + people.length };
+  }
+
+  private async undoNames(change: ChangeEntry, current: PersonSnapshot[]) {
+    const wanted = change.body as { name?: string; birthDate?: string | null };
+    for (const earlier of change.people ?? []) {
+      const now = current.find((person) => person.ownerId === earlier.ownerId && person.personId === earlier.personId);
+      if (!now) {
+        continue;
+      }
+      const name = now.name === wanted.name && now.name !== earlier.name ? earlier.name : undefined;
+      const birthDate =
+        now.birthDate === wanted.birthDate && now.birthDate !== earlier.birthDate ? earlier.birthDate : undefined;
+      if (name === undefined && birthDate === undefined) {
+        continue;
+      }
+      await this.personRepository.update({ ownerId: now.ownerId, personGroupId: now.personId, name, birthDate });
+    }
+    const userIds = [...new Set(current.map(({ ownerId }) => ownerId))];
+    for (const personId of new Set(current.map((person) => person.personId))) {
+      this.resourceRepository.send({ userIds, changed: [Resource.person({ id: personId }), Resource.searchPerson()] });
+    }
+  }
+
+  private async undoFaces(ownerId: string, before: FaceSnapshot[], current: FaceSnapshot[]) {
+    for (const step of getFaceUndo(before, current)) {
+      try {
+        if (step.personId && step.action !== 'remove') {
+          const exists = await this.personRepository.getByGroupId({ ownerId, personGroupId: step.personId });
+          if (!exists) {
+            step.personId = null;
+          }
+        }
+        switch (step.action) {
+          case 'assign': {
+            await this.faceRepository.assign(step.faceId, step.personId);
+            break;
+          }
+          case 'restore': {
+            await this.faceRepository.restore(step.faceId, step.personId);
+            break;
+          }
+          case 'remove': {
+            await this.faceRepository.remove(step.faceId);
+            break;
+          }
+        }
+      } catch (error) {
+        this.logger.warn(`Folder permissions: could not undo face ${step.faceId}: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  async getDuplicatePeople(auth: AuthDto) {
+    const people = [];
+    for await (const person of this.personRepository.getAll()) {
+      people.push({ ownerId: person.ownerId, personId: person.personGroupId, name: person.name });
+    }
+    return findDuplicateNames(people, auth.user.id);
   }
 
   async getPanel() {
@@ -795,19 +1056,12 @@ export class FolderPermissionsService extends BaseService {
     const plan = await this.plan(table);
     for (const unit of table.units) {
       const ownerId = plan.unitAccounts.get(unit.path);
-      const memberIds = plan.access.get(unit.path)?.keys().toArray() ?? [];
-      if (!ownerId || memberIds.length === 0) {
+      const members = plan.access.get(unit.path);
+      if (!ownerId || !members || members.size === 0) {
         continue;
       }
       try {
-        const shares = await this.personUserRepository.createAllForOwner({
-          ownerId,
-          sharedWithIds: memberIds,
-          role: PersonUserRole.Read,
-        });
-        if (shares.length > 0) {
-          this.resourceRepository.send({ userIds: memberIds, changed: [Resource.people()] });
-        }
+        await this.shareOwnerPeople(ownerId, members);
       } catch (error) {
         this.logger.error(`Folder permissions: sharing people of ${unit.path} failed: ${(error as Error).message}`);
       }

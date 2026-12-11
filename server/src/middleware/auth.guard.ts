@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ApiBearerAuth, ApiCookieAuth, ApiExtension, ApiOkResponse, ApiQuery, ApiSecurity } from '@nestjs/swagger';
-import { Request } from 'express';
+import { Request, Response } from 'express';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { ApiCustomExtension, ImmichQuery, MetadataKey, Permission } from 'src/enum.js';
 import { ACT_AS_HEADER } from 'src/folder-permissions/delegation.js';
@@ -123,9 +123,16 @@ export class AuthGuard implements CanActivate {
       metadata: { adminRoute, sharedLinkRoute, permission, uri: request.path, method: request.method },
     });
     if (this.folderPermissions) {
+      const response = context.switchToHttp().getResponse<Response>();
       request.user = await this.folderPermissions.delegate(
         { method: request.method, path: request.path, body: request.body, header: request.headers[ACT_AS_HEADER] },
         request.user,
+        (task) =>
+          response.once('finish', () => {
+            if (response.statusCode < 400) {
+              void task().catch((error: Error) => this.logger.error(`Folder permissions: ${error.message}`));
+            }
+          }),
       );
     }
 

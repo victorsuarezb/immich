@@ -94,6 +94,17 @@ export class FolderPermissionsAdminController {
     return this.service.getChanges();
   }
 
+  @Get('people/duplicates')
+  @Authenticated({ admin: true })
+  @Endpoint({
+    summary: 'Find possible duplicate people',
+    description: 'List people who have the same name when accents, case and spaces are ignored.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getFolderPermissionsDuplicatePeople(@Auth() auth: AuthDto) {
+    return this.service.getDuplicatePeople(auth);
+  }
+
   @Post('changes/undo')
   @Authenticated({ admin: true })
   @HttpCode(HttpStatus.OK)

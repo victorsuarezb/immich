@@ -8,21 +8,53 @@ type DelegatedRoute = {
   method: string[];
   path: RegExp;
   fields: string[];
-  assetIds: (body: any, path: string) => string[];
+  assetIds?: (body: any, path: string) => string[];
+  faceIds?: (body: any, path: string) => string[];
+  personIds?: (body: any, path: string) => string[];
+  check?: (body: any) => string | undefined;
 };
+
+const lastSegment = (path: string) => [path.split('/').at(-1)!];
+const asList = (value: unknown) => (typeof value === 'string' ? [value] : []);
 
 export const DELEGATED_ROUTES: DelegatedRoute[] = [
   {
     method: ['PATCH', 'PUT'],
     path: new RegExp(`^/api/assets/(${UUID})$`, 'i'),
     fields: METADATA_FIELDS,
-    assetIds: (_body, path) => [path.split('/').at(-1)!],
+    assetIds: (_body, path) => lastSegment(path),
   },
   {
     method: ['PATCH', 'PUT'],
     path: /^\/api\/assets$/,
     fields: ['ids', 'dateTimeRelative', 'timeZone', ...METADATA_FIELDS],
     assetIds: (body) => (Array.isArray(body?.ids) ? body.ids.map(String) : []),
+  },
+  {
+    method: ['PUT'],
+    path: new RegExp(`^/api/faces/(${UUID})$`, 'i'),
+    fields: ['id'],
+    faceIds: (body) => asList(body?.id),
+    personIds: (_body, path) => lastSegment(path),
+  },
+  {
+    method: ['DELETE'],
+    path: new RegExp(`^/api/faces/(${UUID})$`, 'i'),
+    fields: ['force'],
+    faceIds: (_body, path) => lastSegment(path),
+    check: (body) => (body?.force === true ? 'Faces in shared folders can only be removed, not erased' : undefined),
+  },
+  {
+    method: ['POST'],
+    path: /^\/api\/faces$/,
+    fields: ['assetId', 'personId', 'imageWidth', 'imageHeight', 'x', 'y', 'width', 'height'],
+    assetIds: (body) => asList(body?.assetId),
+    personIds: (body) => asList(body?.personId),
+  },
+  {
+    method: ['POST'],
+    path: /^\/api\/people$/,
+    fields: ['name', 'birthDate'],
   },
 ];
 
@@ -34,7 +66,9 @@ export type DelegationRequest = {
 };
 
 export type DelegationDecision =
-  { type: 'none' } | { type: 'reject'; reason: string } | { type: 'delegate'; ownerId: string; assetIds: string[] };
+  | { type: 'none' }
+  | { type: 'reject'; reason: string }
+  | { type: 'delegate'; ownerId: string; assetIds: string[]; faceIds: string[]; personIds: string[] };
 
 export const decideDelegation = (
   request: DelegationRequest,
@@ -70,5 +104,45 @@ export const decideDelegation = (
     return { type: 'reject', reason: `These changes are not allowed in shared folders: ${forbidden.join(', ')}` };
   }
 
-  return { type: 'delegate', ownerId, assetIds: route.assetIds(body, request.path) };
+  const problem = route.check?.(body);
+  if (problem) {
+    return { type: 'reject', reason: problem };
+  }
+
+  return {
+    type: 'delegate',
+    ownerId,
+    assetIds: route.assetIds?.(body, request.path) ?? [],
+    faceIds: route.faceIds?.(body, request.path) ?? [],
+    personIds: route.personIds?.(body, request.path) ?? [],
+  };
+};
+
+export type NameChange = { personId: string };
+
+const isNameChange = (item: unknown) => {
+  if (!item || typeof item !== 'object') {
+    return false;
+  }
+  const { name, birthDate, userId } = item as Record<string, unknown>;
+  return userId === undefined && (name !== undefined || birthDate !== undefined);
+};
+
+export const getNameChanges = ({ method, path, body }: Pick<DelegationRequest, 'method' | 'path' | 'body'>) => {
+  const verb = method.toUpperCase();
+  const single = new RegExp(`^/api/people/(${UUID})$`, 'i').exec(path);
+  if (single && (verb === 'PATCH' || verb === 'PUT')) {
+    return isNameChange(body) ? [{ personId: single[1].toLowerCase() }] : [];
+  }
+  if (path === '/api/people' && verb === 'PUT') {
+    const people = (body as { people?: unknown } | undefined)?.people;
+    if (!Array.isArray(people)) {
+      return [];
+    }
+    return people
+      .filter((item) => isNameChange(item) && typeof item.id === 'string' && new RegExp(`^${UUID}$`, 'i').test(item.id))
+      .slice(0, 100)
+      .map((item) => ({ personId: String(item.id).toLowerCase() }));
+  }
+  return [];
 };

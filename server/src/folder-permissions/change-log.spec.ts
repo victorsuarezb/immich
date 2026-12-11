@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  PERSON_METHOD,
   getChangedFields,
+  getFaceUndo,
+  getNamePropagation,
+  getPersonChanges,
   getTagDifference,
   getUndoExif,
   parseChangeLog,
@@ -31,6 +35,27 @@ const entry = (at: string, body: Record<string, unknown>, ids: string[], undoOf?
   undoOf,
 });
 
+const person = (ownerId: string, name: string, birthDate: string | null = null) => ({
+  ownerId,
+  personId: 'p',
+  name,
+  birthDate,
+});
+
+const named = (at: string, personId: string): ChangeEntry => ({
+  at,
+  userId: 'u',
+  email: 'e',
+  ownerId: 'u',
+  method: PERSON_METHOD,
+  path: `/api/people/${personId}`,
+  body: { name: at },
+  before: [],
+  people: [{ ownerId: 'u', personId, name: '', birthDate: null }],
+});
+
+const fieldsOf = (body: Record<string, unknown>) => getChangedFields({ method: 'PUT', path: '/api/assets', body });
+
 describe('change log', () => {
   it('skips broken lines', () => {
     const text = `${JSON.stringify(entry('1', { description: 'x' }, ['a']))}\nnot json\n\n{"at":1}\n`;
@@ -38,11 +63,9 @@ describe('change log', () => {
   });
 
   it('knows which fields a change touched', () => {
-    expect(getChangedFields({ ids: ['a'], dateTimeRelative: 60, timeZone: 'Europe/Madrid' })).toEqual([
-      'dateTimeOriginal',
-    ]);
-    expect(getChangedFields({ latitude: 1, longitude: 2, rating: 3 })).toEqual(['location', 'rating']);
-    expect(getChangedFields({ description: null })).toEqual(['description']);
+    expect(fieldsOf({ ids: ['a'], dateTimeRelative: 60, timeZone: 'Europe/Madrid' })).toEqual(['dateTimeOriginal']);
+    expect(fieldsOf({ latitude: 1, longitude: 2, rating: 3 })).toEqual(['location', 'rating']);
+    expect(fieldsOf({ description: null })).toEqual(['description']);
   });
 
   it('marks undone and overwritten changes', () => {
@@ -74,12 +97,70 @@ describe('change log', () => {
   });
 
   it('treats tag changes as their own field and works out how to restore tags', () => {
-    expect(getChangedFields({ add: ['Navidad'], remove: [] })).toEqual(['tags']);
+    expect(fieldsOf({ add: ['Navidad'], remove: [] })).toEqual(['tags']);
     expect(getTagDifference(['Playa', 'Verano'], ['Navidad', 'Playa'])).toEqual({
       add: ['Navidad'],
       remove: ['Verano'],
     });
     expect(parseTagValues([' Familia//Padre ', 'Familia//Padre'])).toEqual(['Familia/Padre']);
     expect(() => parseTagValues(['/raiz'])).toThrow('Invalid tag name');
+  });
+
+  it('recognises face and name changes and how to undo face edits', () => {
+    expect(getChangedFields({ method: 'PUT', path: '/api/faces/x', body: { id: 'f' } })).toEqual(['faces']);
+    expect(getChangedFields({ method: PERSON_METHOD, path: '/api/people/x', body: { name: 'Ana' } })).toEqual(['name']);
+    expect(
+      getFaceUndo(
+        [
+          { id: 'kept', personId: 'ana' },
+          { id: 'moved', personId: 'ana' },
+          { id: 'removed', personId: null },
+        ],
+        [
+          { id: 'kept', personId: 'ana' },
+          { id: 'moved', personId: 'luis' },
+          { id: 'added', personId: 'luis' },
+        ],
+      ),
+    ).toEqual([
+      { faceId: 'moved', personId: 'ana', action: 'assign' },
+      { faceId: 'removed', personId: null, action: 'restore' },
+      { faceId: 'added', personId: 'luis', action: 'remove' },
+    ]);
+  });
+
+  it('spreads a new name only to records that still use the old one', () => {
+    const changes = getNamePropagation(
+      [
+        person('editor', 'María Suárez Ballesteros', '1950-01-01'),
+        person('unit-a', 'María Suárez Ballesteros', '1950-01-01'),
+        person('unit-b', 'Maria'),
+        person('viewer', ''),
+        person('nieto', 'Abuela'),
+      ],
+      {
+        editorId: 'editor',
+        previous: person('editor', 'Maria'),
+        next: person('editor', 'María Suárez Ballesteros', '1950-01-01'),
+      },
+    );
+    expect(changes.map(({ person, name, birthDate }) => [person.ownerId, name, birthDate])).toEqual([
+      ['unit-b', 'María Suárez Ballesteros', '1950-01-01'],
+      ['viewer', 'María Suárez Ballesteros', '1950-01-01'],
+      ['nieto', undefined, '1950-01-01'],
+    ]);
+    expect(
+      getPersonChanges(
+        [person('unit-b', 'Maria'), person('nieto', 'Abuela')],
+        [person('unit-b', 'María'), person('nieto', 'Abuela')],
+      ),
+    ).toEqual([person('unit-b', 'Maria')]);
+  });
+
+  it('links name changes of the same person', () => {
+    const summary = summarizeChanges([named('1', 'p'), named('2', 'q'), named('3', 'p')]);
+    expect(summary[0].supersededBy).toEqual(['3']);
+    expect(summary[1].supersededBy).toEqual([]);
+    expect(summary[0].personIds).toEqual(['p']);
   });
 });
