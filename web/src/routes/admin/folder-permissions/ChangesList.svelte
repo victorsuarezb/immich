@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getChanges, undoChange, type ChangeSummary } from '#lib/folder-permissions/api.ts';
+  import { getChanges, redoChange, undoChange, type ChangeSummary } from '#lib/folder-permissions/api.ts';
   import type { FolderPermissionsText } from '#lib/folder-permissions/text.ts';
   import { Button, LoadingSpinner, Text, modalManager, toastManager } from '@immich/ui';
   import { locale } from 'svelte-i18n';
@@ -27,6 +27,28 @@
   const isWholeArchive = (change: ChangeSummary) => change.fields.includes('name') || change.fields.includes('merge');
 
   const folderName = (change: ChangeSummary) => change.ownerName?.replace(/^Carpeta: /, '') ?? change.ownerId;
+
+  const faceText = (change: ChangeSummary) =>
+    change.method === 'PUT'
+      ? text.face_assigned
+      : change.method === 'DELETE'
+        ? text.face_removed
+        : change.method === 'POST'
+          ? text.face_added
+          : text.faces;
+
+  const handleRedo = async (change: ChangeSummary) => {
+    busy = change.at;
+    try {
+      await redoChange(change.at);
+      toastManager.success(text.redo_done);
+      await load();
+    } catch (redoError) {
+      toastManager.danger((redoError as Error).message);
+    } finally {
+      busy = null;
+    }
+  };
 
   const handleUndo = async (change: ChangeSummary) => {
     if (change.supersededBy.length > 0) {
@@ -76,30 +98,45 @@
           <td class="p-2">
             {change.undoOf
               ? `${text.undo_of} (${formatDate(change.undoOf)})`
-              : change.fields
-                  .map((field) =>
-                    field === 'tags'
-                      ? [
-                          text.tags,
-                          ...(change.body?.add ?? []).map((value) => `+${value}`),
-                          ...(change.body?.remove ?? []).map((value) => `−${value}`),
-                        ].join(' ')
-                      : field === 'name'
-                        ? `${text.name}: ${change.body?.name || '—'}${change.body?.birthDate ? ` (${change.body.birthDate})` : ''}`
-                        : field === 'merge'
-                          ? `${text.merged_people}: ${(change.body?.merged ?? []).map((value) => value || '—').join(', ')} → ${change.body?.into || '—'}`
-                          : text[field],
-                  )
-                  .join(', ')}
+              : change.redoOf
+                ? `${text.redo_of} (${formatDate(change.redoOf)})`
+                : change.fields
+                    .map((field) =>
+                      field === 'tags'
+                        ? [
+                            text.tags,
+                            ...(change.body?.add ?? []).map((value) => `+${value}`),
+                            ...(change.body?.remove ?? []).map((value) => `−${value}`),
+                          ].join(' ')
+                        : field === 'name'
+                          ? `${text.name}: ${change.body?.name || '—'}${change.body?.birthDate ? ` (${change.body.birthDate})` : ''}`
+                          : field === 'merge'
+                            ? `${text.merged_people}: ${(change.body?.merged ?? []).map((value) => value || '—').join(', ')} → ${change.body?.into || '—'}`
+                            : field === 'faces'
+                              ? faceText(change)
+                              : text[field],
+                    )
+                    .join(', ')}
           </td>
           <td class="p-2">{isWholeArchive(change) ? '—' : change.assetIds.length}</td>
           <td class="p-2 text-end">
-            {#if change.undoOf}
+            {#if change.undoOf || change.redoOf}
               <span></span>
             {:else if change.fields.includes('merge')}
               <Text size="small" color="muted">{text.cannot_undo}</Text>
             {:else if change.undone}
-              <Text size="small" color="muted">{text.undone}</Text>
+              <div class="flex items-center justify-end gap-2">
+                <Text size="small" color="muted">{text.undone}</Text>
+                <Button
+                  size="small"
+                  variant="outline"
+                  loading={busy === change.at}
+                  disabled={busy !== null}
+                  onclick={() => handleRedo(change)}
+                >
+                  {text.redo}
+                </Button>
+              </div>
             {:else}
               <Button
                 size="small"

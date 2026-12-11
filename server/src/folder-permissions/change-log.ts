@@ -25,12 +25,14 @@ export type ChangeEntry = {
   before: AssetSnapshot[];
   people?: PersonSnapshot[];
   undoOf?: string;
+  redoOf?: string;
 };
 
 export type ChangeSummary = ChangeEntry & {
   assetIds: string[];
   fields: UndoField[];
   undone: boolean;
+  undoneBy?: string;
   personIds: string[];
   supersededBy: string[];
 };
@@ -39,6 +41,7 @@ export type UndoField =
   'dateTimeOriginal' | 'location' | 'description' | 'rating' | 'tags' | 'faces' | 'name' | 'merge';
 
 export const UNDO_METHOD = 'UNDO';
+export const REDO_METHOD = 'REDO';
 export const TAGS_METHOD = 'TAGS';
 export const PERSON_METHOD = 'PERSON';
 export const MERGE_METHOD = 'MERGE';
@@ -92,22 +95,30 @@ export const getChangedFields = ({ method, path, body = {} }: Pick<ChangeEntry, 
 };
 
 export const summarizeChanges = (entries: ChangeEntry[]): ChangeSummary[] => {
-  const undone = new Set(entries.filter((entry) => entry.undoOf).map((entry) => entry.undoOf));
+  const lastAction = new Map<string, ChangeEntry>();
+  for (const entry of entries) {
+    const target = entry.undoOf ?? entry.redoOf;
+    if (target) {
+      lastAction.set(target, entry);
+    }
+  }
+  const isAction = (entry: ChangeEntry) => !!(entry.undoOf ?? entry.redoOf);
   return entries.map((entry, index) => {
     const assetIds = entry.before.map(({ id }) => id);
     const personIds = [...new Set((entry.people ?? []).map(({ personId }) => personId))];
-    const fields = entry.undoOf ? [] : getChangedFields(entry);
+    const fields = isAction(entry) ? [] : getChangedFields(entry);
+    const undoneBy = lastAction.get(entry.at)?.undoOf ? lastAction.get(entry.at)?.at : undefined;
     const supersededBy = entries
       .slice(index + 1)
       .filter(
         (later) =>
-          !later.undoOf &&
+          !isAction(later) &&
           (later.before.some(({ id }) => assetIds.includes(id)) ||
             (later.people ?? []).some(({ personId }) => personIds.includes(personId))),
       )
       .filter((later) => getChangedFields(later).some((field) => fields.includes(field)))
       .map((later) => later.at);
-    return { ...entry, assetIds, personIds, fields, undone: undone.has(entry.at), supersededBy };
+    return { ...entry, assetIds, personIds, fields, undone: !!undoneBy, undoneBy, supersededBy };
   });
 };
 
