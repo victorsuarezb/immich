@@ -8,6 +8,7 @@ import {
   ExistingData,
   FieldHashes,
   MetadataField,
+  MetadataTarget,
   getFieldValues,
   getImmichSidecar,
   getMetadataTarget,
@@ -34,6 +35,8 @@ const SAMPLE_LIMIT = 50;
 const ERROR_LIMIT = 20;
 const LOCK_STALE_MS = 6 * 60 * 60 * 1000;
 const SAVE_INTERVAL_MS = 30_000;
+const legacyTarget = (target: MetadataTarget) => (target === MetadataTarget.Video ? MetadataTarget.Sidecar : target);
+
 const BUSY_QUEUES = [
   QueueName.MetadataExtraction,
   QueueName.ThumbnailGeneration,
@@ -42,6 +45,7 @@ const BUSY_QUEUES = [
   QueueName.Sidecar,
   QueueName.Library,
   QueueName.StorageTemplateMigration,
+  QueueName.VideoConversion,
 ];
 
 export type MetadataRunMode = 'nightly' | 'manual';
@@ -75,7 +79,8 @@ export type MetadataPreview = MetadataCounts & {
   samples: MetadataSample[];
 };
 
-type MetadataState = { assets: Record<string, FieldHashes> };
+type StoredHashes = FieldHashes & { target?: MetadataTarget };
+type MetadataState = { assets: Record<string, StoredHashes> };
 
 type AssetOutcome = { sample: MetadataSample | null; failed?: string };
 
@@ -295,7 +300,8 @@ export class FolderMetadataService extends BaseService {
       { ...asset, tags: tags.map(({ value }) => value), faces },
       { manageDate: immichSidecar !== null },
     );
-    const previous = state.assets[asset.id];
+    const stored = state.assets[asset.id];
+    const previous = (stored?.target ?? legacyTarget(target)) === target ? stored : undefined;
     const path = getWritePath(asset, target);
     const sample = (fields: MetadataField[]): MetadataSample | null =>
       fields.length > 0 || immichSidecar || personTags.length > 0
@@ -331,7 +337,7 @@ export class FolderMetadataService extends BaseService {
         await this.moveToTrash(immichSidecar);
         await this.assetRepository.deleteFile({ assetId: asset.id, type: AssetFileType.Sidecar, edited: false });
       }
-      state.assets[asset.id] = plan.hashes;
+      state.assets[asset.id] = { ...plan.hashes, target };
       return { sample: sample(plan.fields) };
     } catch (error) {
       this.logger.warn(`Folder metadata: could not write ${path}: ${(error as Error).message}`);
