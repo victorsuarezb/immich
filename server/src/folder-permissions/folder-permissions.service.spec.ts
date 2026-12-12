@@ -720,9 +720,22 @@ describe(FolderPermissionsService.name, () => {
       expect(await readdir(join(root, 'nas', 'Aportaciones', 'Madre'))).toEqual(['a.jpg']);
       expect(apply).toHaveBeenCalled();
       expect(mocks.job.queue).not.toHaveBeenCalled();
+      expect(mocks.user.getByEmail).toHaveBeenCalledWith(getUnitEmail({ path: 'Aportaciones/Madre' }));
       const table = await sut.loadTable();
       expect(table.units.map(({ path }) => path)).toEqual(['Familia', 'Aportaciones/Madre']);
       expect(table.units[1].people).toEqual({ 'madre@x.com': 'edit' });
+    });
+
+    it('imports the photo when its contributions folder comes back after being moved away', async () => {
+      vi.spyOn(sut, 'apply').mockResolvedValue({} as any);
+      mocks.user.getByEmail.mockResolvedValue({ id: inboxId } as any);
+
+      await sut.contribute(viewer, '', await upload('a.jpg'), { inbox: true });
+
+      expect(mocks.job.queue).toHaveBeenCalledWith({
+        name: JobName.LibrarySyncFiles,
+        data: { libraryId: 'inbox-library', paths: [join(root, 'nas', 'Aportaciones', 'Madre', 'a.jpg')] },
+      });
     });
 
     it('saves photos straight into an album of the folder', async () => {
