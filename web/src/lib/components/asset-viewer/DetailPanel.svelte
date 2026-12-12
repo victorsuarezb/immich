@@ -44,6 +44,12 @@
   let { asset, assetFaces, currentAlbum = null }: Props = $props();
 
   let isOwner = $derived(authManager.authenticated && authManager.user.id === asset.ownerId);
+  let canSeeFolder = $derived(
+    isOwner ||
+      (authManager.authenticated &&
+        !authManager.isSharedLink &&
+        folderPermissionsManager.toFolderViewPath(asset.originalPath) !== asset.originalPath),
+  );
   let canEdit = $derived(folderPermissionsManager.canEdit(asset.ownerId));
 
   $effect(() => folderPermissionsManager.remember([asset]));
@@ -163,7 +169,7 @@
         <div class="w-full">
           <div class="flex place-items-start justify-between gap-2 break-all whitespace-pre-wrap">
             <Text title={asset.originalFileName}>{truncateMiddle(asset.originalFileName)}</Text>
-            {#if isOwner}
+            {#if canSeeFolder}
               <IconButton
                 icon={mdiInformationOutline}
                 aria-label={$t('show_file_location')}
