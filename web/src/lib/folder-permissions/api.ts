@@ -107,6 +107,37 @@ export const moveFolder = (body: { source: string; folder: string; name?: string
     body: JSON.stringify(body),
   });
 
+export type MetadataField = 'description' | 'date' | 'gps' | 'rating' | 'keywords' | 'faces';
+
+export type MetadataCounts = {
+  checked: number;
+  written: number;
+  sidecarsRemoved: number;
+  personTagsRemoved: number;
+  failed: number;
+};
+
+export type MetadataStatus = MetadataCounts & {
+  state: 'idle' | 'running' | 'finished' | 'stopped-busy' | 'failed';
+  mode?: 'nightly' | 'manual';
+  startedAt?: string;
+  finishedAt?: string;
+  errors: string[];
+  running: boolean;
+};
+
+export type MetadataPreview = MetadataCounts & {
+  busy: boolean;
+  running: boolean;
+  samples: { path: string; fields: MetadataField[]; removeSidecar: boolean; personTags: string[] }[];
+};
+
+export const getMetadataStatus = () => request<MetadataStatus>('metadata/status');
+
+export const previewMetadata = () => request<MetadataPreview>('metadata/preview');
+
+export const writeMetadata = () => request<{ started: boolean }>('metadata/run', { method: 'POST' });
+
 export const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 
 export const isSameOrBelow = (child: string, parent: string) =>
