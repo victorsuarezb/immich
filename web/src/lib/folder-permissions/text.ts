@@ -120,7 +120,7 @@ const es = {
   not_in_your_people: 'No está entre tus personas',
   tab_metadata: 'Datos en las fotos',
   metadata_help:
-    'Cada noche a las 05:00 se escriben dentro de cada foto la descripción, la fecha, el lugar, las estrellas, las etiquetas y las personas, para que viajen con ella si la envías o la copias. En RAW y vídeos van en el archivo .xmp de al lado. Solo se escriben las fotos que han cambiado.',
+    'Cada noche a las 05:00 se escriben dentro de cada foto la descripción, la fecha, el lugar, las estrellas, las etiquetas y las personas, para que viajen con ella si la envías o la copias. Los vídeos MP4 y MOV también los llevan dentro; los RAW y otros vídeos, en el archivo .xmp de al lado. Solo se escriben las fotos que han cambiado.',
   metadata_preview: 'Ver qué cambiaría',
   metadata_write: 'Escribir metadatos ahora',
   metadata_started: 'Escribiendo los metadatos. Puede tardar; esta página se actualiza sola.',
@@ -274,7 +274,7 @@ const en: typeof es = {
   not_in_your_people: 'Not among your people',
   tab_metadata: 'Data in the photos',
   metadata_help:
-    'Every night at 05:00 the description, date, place, rating, tags and people are written inside each photo, so they travel with it when you send or copy it. RAW files and videos get them in the .xmp file next to them. Only photos that changed are written.',
+    'Every night at 05:00 the description, date, place, rating, tags and people are written inside each photo, so they travel with it when you send or copy it. MP4 and MOV videos carry them inside too; RAW files and other videos get them in the .xmp file next to them. Only photos that changed are written.',
   metadata_preview: 'See what would change',
   metadata_write: 'Write metadata now',
   metadata_started: 'Writing metadata. It can take a while; this page updates by itself.',

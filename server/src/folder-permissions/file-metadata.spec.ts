@@ -45,9 +45,16 @@ describe('getMetadataTarget', () => {
     expect(getMetadataTarget('/a/screen.png')).toBe(MetadataTarget.Xmp);
   });
 
-  it('keeps RAW and video files untouched and uses the sidecar', () => {
+  it('writes inside MP4 and MOV videos', () => {
+    expect(getMetadataTarget('/a/clip.mp4')).toBe(MetadataTarget.Video);
+    expect(getMetadataTarget('/a/IMG_1.MOV')).toBe(MetadataTarget.Video);
+    expect(getMetadataTarget('/a/clip.m4v')).toBe(MetadataTarget.Video);
+  });
+
+  it('keeps RAW and other video files untouched and uses the sidecar', () => {
     expect(getMetadataTarget('/a/IMG.CR2')).toBe(MetadataTarget.Sidecar);
-    expect(getMetadataTarget('/a/clip.mp4')).toBe(MetadataTarget.Sidecar);
+    expect(getMetadataTarget('/a/clip.avi')).toBe(MetadataTarget.Sidecar);
+    expect(getMetadataTarget('/a/00001.MTS')).toBe(MetadataTarget.Sidecar);
   });
 
   it('skips other files', () => {
@@ -202,9 +209,50 @@ describe('planFileMetadata', () => {
     });
   });
 
-  it('writes no IPTC into HEIC, PNG or sidecars', () => {
+  it('writes videos where Apple, Windows and Immich read them, without face regions', () => {
+    const values = getFieldValues(
+      asset({
+        originalPath: '/a/clip.mp4',
+        description: 'Boda',
+        rating: 4,
+        latitude: 39.47,
+        longitude: -0.37,
+        tags: ['Viajes/Italia'],
+        faces: [face],
+        dateTimeOriginal: '1987-06-14T16:30:00.000Z',
+        timeZone: 'Europe/Madrid',
+        lockedProperties: ['dateTimeOriginal'],
+      }),
+    );
+    const plan = planFileMetadata(values, MetadataTarget.Video, undefined);
+    expect(plan.fields).toEqual(['description', 'date', 'gps', 'rating', 'keywords']);
+    expect(plan.hashes.faces).toBe('none');
+    expect(plan.tags).toEqual({
+      'Keys:Description': 'Boda',
+      'ItemList:Description': 'Boda',
+      'ItemList:Comment': 'Boda',
+      'Microsoft:WindowsComments': 'Boda',
+      'XMP-dc:Description': 'Boda',
+      'Keys:CreationDate': '1987:06:14 18:30:00+02:00',
+      'XMP-exif:DateTimeOriginal': '1987:06:14 18:30:00+02:00',
+      'XMP-photoshop:DateCreated': '1987:06:14 18:30:00+02:00',
+      GPSLatitude: 39.47,
+      GPSLongitude: -0.37,
+      'Keys:GPSCoordinates': '39.47, -0.37',
+      'XMP-xmp:Rating': 4,
+      'Microsoft:SharedUserRating': 75,
+      'XMP-dc:Subject': ['Viajes', 'Italia', 'Ana García López'],
+      'XMP-digiKam:TagsList': ['Viajes/Italia'],
+      'XMP-lr:HierarchicalSubject': ['Viajes|Italia'],
+      'Keys:Keywords': 'Viajes, Italia, Ana García López',
+      'Microsoft:Category': ['Viajes', 'Italia', 'Ana García López'],
+      'Microsoft:WindowsKeywords': ['Viajes', 'Italia', 'Ana García López'],
+    });
+  });
+
+  it('writes no IPTC into HEIC, PNG, videos or sidecars', () => {
     const values = getFieldValues(asset({ description: 'x', tags: ['Boda'] }));
-    for (const target of [MetadataTarget.Heif, MetadataTarget.Xmp, MetadataTarget.Sidecar]) {
+    for (const target of [MetadataTarget.Heif, MetadataTarget.Xmp, MetadataTarget.Video, MetadataTarget.Sidecar]) {
       const keys = Object.keys(planFileMetadata(values, target, undefined).tags);
       expect(keys.some((key) => key.startsWith('IPTC:'))).toBe(false);
     }

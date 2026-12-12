@@ -8,6 +8,7 @@ export enum MetadataTarget {
   Full = 'full',
   Heif = 'heif',
   Xmp = 'xmp',
+  Video = 'video',
   Sidecar = 'sidecar',
 }
 
@@ -66,6 +67,7 @@ export type FilePlan = {
 const FULL_EXTENSIONS = new Set(['.jpg', '.jpeg', '.jpe', '.tif', '.tiff']);
 const HEIF_EXTENSIONS = new Set(['.heic', '.heif', '.hif']);
 const XMP_EXTENSIONS = new Set(['.png']);
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.m4v', '.mov']);
 const NONE = 'none';
 const CLEARED_IF_WRITTEN = new Set<MetadataField>(['description', 'gps', 'rating']);
 const PEOPLE_TAG_PARENTS = new Set(['people', 'personas']);
@@ -80,6 +82,9 @@ export const getMetadataTarget = (path: string): MetadataTarget | null => {
   }
   if (XMP_EXTENSIONS.has(extension)) {
     return MetadataTarget.Xmp;
+  }
+  if (VIDEO_EXTENSIONS.has(extension)) {
+    return MetadataTarget.Video;
   }
   if (mimeTypes.isRaw(path) || mimeTypes.isVideo(path)) {
     return MetadataTarget.Sidecar;
@@ -236,6 +241,15 @@ const descriptionTags = (target: MetadataTarget, value: string | null) => {
     case MetadataTarget.Heif: {
       return { 'EXIF:ImageDescription': value, 'XMP-dc:Description': value };
     }
+    case MetadataTarget.Video: {
+      return {
+        'Keys:Description': value,
+        'ItemList:Description': value,
+        'ItemList:Comment': value,
+        'Microsoft:WindowsComments': value,
+        'XMP-dc:Description': value,
+      };
+    }
     default: {
       return { 'XMP-dc:Description': value, 'XMP-tiff:ImageDescription': value };
     }
@@ -259,6 +273,13 @@ const dateTags = (target: MetadataTarget, date: FileDate) => {
     case MetadataTarget.Heif: {
       return { 'EXIF:DateTimeOriginal': date.local, 'EXIF:OffsetTimeOriginal': date.offset, ...xmp };
     }
+    case MetadataTarget.Video: {
+      return {
+        'Keys:CreationDate': `${date.local}${offset}`,
+        'XMP-exif:DateTimeOriginal': `${date.local}${offset}`,
+        ...xmp,
+      };
+    }
     default: {
       return { 'XMP-exif:DateTimeOriginal': `${date.local}${offset}`, ...xmp };
     }
@@ -268,20 +289,45 @@ const dateTags = (target: MetadataTarget, date: FileDate) => {
 const ratingTags = (target: MetadataTarget, rating: number | null) => {
   const percent = rating === null ? null : toPercent(rating);
   const xmp = { 'XMP-xmp:Rating': rating, 'XMP-microsoft:RatingPercent': percent };
-  return target === MetadataTarget.Full || target === MetadataTarget.Heif
-    ? { ...xmp, 'EXIF:Rating': rating, 'EXIF:RatingPercent': percent }
-    : xmp;
+  switch (target) {
+    case MetadataTarget.Full:
+    case MetadataTarget.Heif: {
+      return { ...xmp, 'EXIF:Rating': rating, 'EXIF:RatingPercent': percent };
+    }
+    case MetadataTarget.Video: {
+      return { 'XMP-xmp:Rating': rating, 'Microsoft:SharedUserRating': percent };
+    }
+    default: {
+      return xmp;
+    }
+  }
 };
 
 const keywordTags = (target: MetadataTarget, keywords: FieldValues['keywords']) => {
   const tags = keywords?.tags ?? [];
   const people = keywords?.people ?? [];
+  const words = orNull(unique([...tagParts(tags), ...people]));
   const xmp = {
-    'XMP-dc:Subject': orNull(unique([...tagParts(tags), ...people])),
+    'XMP-dc:Subject': words,
     'XMP-digiKam:TagsList': orNull(tags),
     'XMP-lr:HierarchicalSubject': orNull(tags.map((tag) => tag.replaceAll('/', '|'))),
   };
-  return target === MetadataTarget.Full ? { ...xmp, 'IPTC:Keywords': orNull(tagParts(tags)) } : xmp;
+  switch (target) {
+    case MetadataTarget.Full: {
+      return { ...xmp, 'IPTC:Keywords': orNull(tagParts(tags)) };
+    }
+    case MetadataTarget.Video: {
+      return {
+        ...xmp,
+        'Keys:Keywords': words?.join(', ') ?? null,
+        'Microsoft:Category': words,
+        'Microsoft:WindowsKeywords': words,
+      };
+    }
+    default: {
+      return xmp;
+    }
+  }
 };
 
 const faceTags = (faces: FieldValues['faces']) => {
@@ -331,13 +377,17 @@ const shouldWrite = (
 };
 
 export const planFileMetadata = (
-  values: FieldValues,
+  fieldValues: FieldValues,
   target: MetadataTarget,
   previous: FieldHashes | undefined,
   existing?: ExistingData,
 ): FilePlan => {
+  const values = target === MetadataTarget.Video ? { ...fieldValues, faces: null } : fieldValues;
   const hashes = getFieldHashes(values);
-  const fields = METADATA_FIELDS.filter((field) => shouldWrite(field, values, hashes, previous, existing));
+  const fields = METADATA_FIELDS.filter(
+    (field) =>
+      !(field === 'faces' && target === MetadataTarget.Video) && shouldWrite(field, values, hashes, previous, existing),
+  );
   const tags: Record<string, unknown> = {};
   for (const field of fields) {
     switch (field) {
@@ -351,6 +401,9 @@ export const planFileMetadata = (
       }
       case 'gps': {
         Object.assign(tags, { GPSLatitude: values.gps?.latitude ?? null, GPSLongitude: values.gps?.longitude ?? null });
+        if (target === MetadataTarget.Video) {
+          tags['Keys:GPSCoordinates'] = values.gps ? `${values.gps.latitude}, ${values.gps.longitude}` : null;
+        }
         break;
       }
       case 'rating': {

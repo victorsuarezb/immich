@@ -167,6 +167,34 @@ describe(FolderMetadataService.name, () => {
     });
   });
 
+  it('writes MP4 videos inside the file, even if an older run wrote them into a sidecar', async () => {
+    const library = join(folder, 'library');
+    await mkdir(library, { recursive: true });
+    const original = join(library, 'clip.mp4');
+    await writeFile(`${original}.xmp`, 'xmp');
+    await mkdir(sut.folder, { recursive: true });
+    await writeFile(
+      join(sut.folder, 'metadata-state.json'),
+      JSON.stringify({ assets: { a1: { description: 'old', date: 'none', gps: 'none', rating: 'none' } } }),
+    );
+    serve([row({ originalPath: original, sidecarPath: `${original}.xmp` })]);
+
+    const status = await sut.run('manual');
+
+    expect(status).toMatchObject({ written: 1, sidecarsRemoved: 1 });
+    expect(exif.write).toHaveBeenCalledWith(
+      original,
+      expect.objectContaining({ 'Keys:Description': 'Cumpleaños', 'Microsoft:WindowsComments': 'Cumpleaños' }),
+    );
+    expect(mocks.asset.upsertFile).not.toHaveBeenCalled();
+    const state = JSON.parse(await readFile(join(sut.folder, 'metadata-state.json'), 'utf8'));
+    expect(state.assets.a1.target).toBe('video');
+
+    exif.write.mockClear();
+    await sut.run('nightly');
+    expect(exif.write).not.toHaveBeenCalled();
+  });
+
   it('removes tags that only repeat a person and protects the tags from being read again', async () => {
     serve([row({ description: null })]);
     files.getFaces.mockResolvedValue([face]);
