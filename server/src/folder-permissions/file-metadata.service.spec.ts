@@ -1,0 +1,243 @@
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AssetFileType } from 'src/enum.js';
+import { MetadataAssetRow } from 'src/folder-permissions/file-metadata.repository.js';
+import { FolderMetadataService } from 'src/folder-permissions/file-metadata.service.js';
+import { ServiceMocks, newTestService } from 'test/utils.js';
+
+const row = (overrides: Partial<MetadataAssetRow> = {}): MetadataAssetRow => ({
+  id: 'a1',
+  ownerId: 'unit',
+  originalPath: '/mnt/nas/Familia/IMG_1.jpg',
+  sidecarPath: null,
+  description: 'Cumpleaños',
+  dateTimeOriginal: null,
+  timeZone: null,
+  lockedProperties: null,
+  latitude: null,
+  longitude: null,
+  rating: null,
+  orientation: null,
+  width: 400,
+  height: 300,
+  ...overrides,
+});
+
+const face = {
+  assetId: 'a1',
+  name: 'Ana García López',
+  x1: 160,
+  y1: 75,
+  x2: 240,
+  y2: 165,
+  imageWidth: 400,
+  imageHeight: 300,
+};
+
+describe(FolderMetadataService.name, () => {
+  let sut: FolderMetadataService;
+  let mocks: ServiceMocks;
+  let folder: string;
+  let files: {
+    getAssets: ReturnType<typeof vi.fn<(afterId: string | null) => Promise<MetadataAssetRow[]>>>;
+    getTags: ReturnType<typeof vi.fn>;
+    getFaces: ReturnType<typeof vi.fn>;
+    removeTags: ReturnType<typeof vi.fn>;
+  };
+  let exif: { write: ReturnType<typeof vi.fn>; getExisting: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> };
+
+  const idle = { active: 0, waiting: 0, delayed: 0, completed: 0, failed: 0 };
+
+  beforeEach(async () => {
+    ({ sut, mocks } = newTestService(FolderMetadataService));
+    folder = await mkdtemp(join(tmpdir(), 'folder-metadata-service-'));
+    sut.folder = join(folder, 'state');
+    sut.trashFolder = join(folder, 'trash');
+    files = {
+      getAssets: vi.fn<(afterId: string | null) => Promise<MetadataAssetRow[]>>(),
+      getTags: vi.fn().mockResolvedValue([]),
+      getFaces: vi.fn().mockResolvedValue([]),
+      removeTags: vi.fn().mockResolvedValue(undefined),
+    };
+    exif = {
+      write: vi.fn().mockResolvedValue(undefined),
+      getExisting: vi.fn().mockResolvedValue({ keywords: false, faces: false }),
+      end: vi.fn(),
+    };
+    sut.metadataFileRepository = files as any;
+    sut.exifFileRepository = exif as any;
+    mocks.job.getJobCounts.mockResolvedValue(idle);
+    mocks.storage.checkFileExists.mockResolvedValue(true);
+    mocks.asset.upsertFile.mockResolvedValue();
+    mocks.asset.deleteFile.mockResolvedValue();
+    mocks.asset.upsertExif.mockResolvedValue();
+    mocks.tag.deleteEmptyTags.mockResolvedValue();
+  });
+
+  afterEach(async () => {
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  const serve = (rows: MetadataAssetRow[]) => {
+    files.getAssets.mockImplementation((afterId) =>
+      Promise.resolve(afterId === null ? rows : rows.filter((item) => item.id > afterId)),
+    );
+  };
+
+  it('writes changed photos once and remembers what it wrote', async () => {
+    serve([row()]);
+
+    const first = await sut.run('manual');
+    const second = await sut.run('nightly');
+
+    expect(first).toMatchObject({ state: 'finished', checked: 1, written: 1, failed: 0 });
+    expect(exif.write).toHaveBeenCalledTimes(1);
+    expect(exif.write).toHaveBeenCalledWith(
+      '/mnt/nas/Familia/IMG_1.jpg',
+      expect.objectContaining({ 'XMP-dc:Description': 'Cumpleaños', 'IPTC:Caption-Abstract': 'Cumpleaños' }),
+    );
+    expect(second).toMatchObject({ state: 'finished', checked: 1, written: 0 });
+    const state = JSON.parse(await readFile(join(sut.folder, 'metadata-state.json'), 'utf8'));
+    expect(Object.keys(state.assets)).toEqual(['a1']);
+    expect(existsSync(join(sut.folder, 'metadata.lock'))).toBe(false);
+  });
+
+  it('does not touch the files while Immich is busy', async () => {
+    serve([row()]);
+    mocks.job.getJobCounts.mockResolvedValue({ ...idle, waiting: 3 });
+
+    const status = await sut.run('nightly');
+
+    expect(status.state).toBe('stopped-busy');
+    expect(exif.write).not.toHaveBeenCalled();
+  });
+
+  it('moves the sidecar Immich wrote to the trash once its content is inside the photo', async () => {
+    const library = join(folder, 'library');
+    await mkdir(library, { recursive: true });
+    const original = join(library, 'IMG_1.jpg');
+    await writeFile(`${original}.xmp`, 'xmp');
+    serve([
+      row({
+        originalPath: original,
+        sidecarPath: `${original}.xmp`,
+        dateTimeOriginal: '2001-02-03T10:00:00.000Z',
+        timeZone: 'Europe/Madrid',
+      }),
+    ]);
+
+    const status = await sut.run('manual');
+
+    expect(status).toMatchObject({ written: 1, sidecarsRemoved: 1 });
+    expect(exif.write).toHaveBeenCalledWith(
+      original,
+      expect.objectContaining({ 'EXIF:DateTimeOriginal': '2001:02:03 11:00:00', 'EXIF:OffsetTimeOriginal': '+01:00' }),
+    );
+    expect(existsSync(`${original}.xmp`)).toBe(false);
+    expect(existsSync(join(sut.trashFolder, 'metadata-sidecars', `${original}.xmp`))).toBe(true);
+    expect(mocks.asset.deleteFile).toHaveBeenCalledWith({ assetId: 'a1', type: AssetFileType.Sidecar, edited: false });
+  });
+
+  it('keeps the sidecar when writing into the photo fails', async () => {
+    serve([row({ sidecarPath: '/mnt/nas/Familia/IMG_1.jpg.xmp' })]);
+    exif.write.mockRejectedValue(new Error('Not a valid JPEG'));
+
+    const status = await sut.run('manual');
+
+    expect(status).toMatchObject({ state: 'finished', failed: 1, sidecarsRemoved: 0 });
+    expect(status.errors).toEqual(['/mnt/nas/Familia/IMG_1.jpg: Not a valid JPEG']);
+    expect(mocks.asset.deleteFile).not.toHaveBeenCalled();
+    const state = JSON.parse(await readFile(join(sut.folder, 'metadata-state.json'), 'utf8'));
+    expect(state.assets).toEqual({});
+  });
+
+  it('writes RAW files into a sidecar and tells Immich about it', async () => {
+    serve([row({ originalPath: '/mnt/nas/Familia/IMG_1.CR2' })]);
+
+    await sut.run('manual');
+
+    expect(exif.write).toHaveBeenCalledWith('/mnt/nas/Familia/IMG_1.CR2.xmp', expect.any(Object));
+    expect(mocks.asset.upsertFile).toHaveBeenCalledWith({
+      assetId: 'a1',
+      type: AssetFileType.Sidecar,
+      path: '/mnt/nas/Familia/IMG_1.CR2.xmp',
+    });
+  });
+
+  it('removes tags that only repeat a person and protects the tags from being read again', async () => {
+    serve([row({ description: null })]);
+    files.getFaces.mockResolvedValue([face]);
+    files.getTags.mockResolvedValue([
+      { assetId: 'a1', tagId: 't1', value: 'People/Ana García López' },
+      { assetId: 'a1', tagId: 't2', value: 'Boda' },
+    ]);
+
+    const status = await sut.run('manual');
+
+    expect(status.personTagsRemoved).toBe(1);
+    expect(files.removeTags).toHaveBeenCalledWith('a1', ['t1']);
+    expect(mocks.asset.upsertExif).toHaveBeenCalledWith({
+      exif: { assetId: 'a1', tags: ['Boda'], lockedProperties: ['tags'] },
+      lockedPropertiesBehavior: 'append',
+    });
+    expect(mocks.tag.deleteEmptyTags).toHaveBeenCalled();
+    expect(exif.write).toHaveBeenCalledWith(
+      '/mnt/nas/Familia/IMG_1.jpg',
+      expect.objectContaining({ 'XMP-dc:Subject': ['Boda', 'Ana García López'], 'XMP-digiKam:TagsList': ['Boda'] }),
+    );
+  });
+
+  it('clears keywords left by older tools only after checking the file', async () => {
+    serve([row({ description: null })]);
+    exif.getExisting.mockResolvedValue({ keywords: true, faces: false });
+
+    await sut.run('manual');
+
+    expect(exif.getExisting).toHaveBeenCalledWith('/mnt/nas/Familia/IMG_1.jpg');
+    expect(exif.write).toHaveBeenCalledWith(
+      '/mnt/nas/Familia/IMG_1.jpg',
+      expect.objectContaining({ 'XMP-dc:Subject': null, 'IPTC:Keywords': null }),
+    );
+  });
+
+  it('previews without changing anything', async () => {
+    serve([row(), row({ id: 'a2', description: null, originalPath: '/mnt/nas/Familia/notes.txt' })]);
+
+    const preview = await sut.preview();
+
+    expect(preview).toMatchObject({ checked: 2, written: 1, busy: false, running: false });
+    expect(preview.samples).toEqual([
+      { path: '/mnt/nas/Familia/IMG_1.jpg', fields: ['description'], removeSidecar: false, personTags: [] },
+    ]);
+    expect(exif.write).not.toHaveBeenCalled();
+    expect(files.removeTags).not.toHaveBeenCalled();
+  });
+
+  it('refuses to start while Immich is busy or another run is writing', async () => {
+    mocks.job.getJobCounts.mockResolvedValue({ ...idle, active: 1 });
+    await expect(sut.start()).rejects.toThrow('Immich is busy');
+
+    mocks.job.getJobCounts.mockResolvedValue(idle);
+    await mkdir(sut.folder, { recursive: true });
+    await writeFile(join(sut.folder, 'metadata.lock'), '{}');
+    await expect(sut.start()).rejects.toThrow('already being written');
+    const status = await sut.getStatus();
+    expect(status.running).toBe(true);
+  });
+
+  it('schedules the nightly run only when folder permissions are on', async () => {
+    mocks.storage.checkFileExists.mockResolvedValue(false);
+    await sut.onConfigInit();
+    expect(mocks.cron.create).not.toHaveBeenCalled();
+
+    mocks.storage.checkFileExists.mockResolvedValue(true);
+    mocks.cron.create.mockReturnValue(undefined as any);
+    await sut.onConfigInit();
+    expect(mocks.cron.create).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'folderMetadataWrite', expression: '0 5 * * *' }),
+    );
+  });
+});

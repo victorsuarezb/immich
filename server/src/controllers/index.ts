@@ -45,12 +45,14 @@ import { UserController } from 'src/controllers/user.controller.js';
 import { VideoStreamController } from 'src/controllers/video-stream.controller.js';
 import { ViewController } from 'src/controllers/view.controller.js';
 import { WorkflowController } from 'src/controllers/workflow.controller.js';
+import { FolderMetadataAdminController } from 'src/folder-permissions/file-metadata.controller.js';
 import {
   FolderPermissionsAdminController,
   FolderPermissionsController,
 } from 'src/folder-permissions/folder-permissions.controller.js';
 
 export const controllers = [
+  FolderMetadataAdminController,
   FolderPermissionsAdminController,
   FolderPermissionsController,
   ApiKeyController,

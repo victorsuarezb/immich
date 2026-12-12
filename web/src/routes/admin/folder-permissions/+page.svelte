@@ -5,16 +5,17 @@
   import { locale } from 'svelte-i18n';
   import ChangesList from './ChangesList.svelte';
   import DuplicatePeople from './DuplicatePeople.svelte';
+  import MetadataWriter from './MetadataWriter.svelte';
   import PermissionsEditor from './PermissionsEditor.svelte';
 
   const text = $derived(getFolderPermissionsText($locale));
-  let tab = $state<'permissions' | 'changes' | 'duplicates'>('permissions');
+  let tab = $state<'permissions' | 'changes' | 'duplicates' | 'metadata'>('permissions');
 </script>
 
 <AdminPageLayout breadcrumbs={[{ title: text.title }]}>
   <Container size="giant" center>
     <div class="mb-6 flex gap-2" role="tablist">
-      {#each [['permissions', text.tab_permissions], ['changes', text.tab_changes], ['duplicates', text.tab_duplicates]] as const as [id, label] (id)}
+      {#each [['permissions', text.tab_permissions], ['changes', text.tab_changes], ['duplicates', text.tab_duplicates], ['metadata', text.tab_metadata]] as const as [id, label] (id)}
         <button
           type="button"
           role="tab"
@@ -33,8 +34,10 @@
       <PermissionsEditor {text} />
     {:else if tab === 'changes'}
       <ChangesList {text} />
-    {:else}
+    {:else if tab === 'duplicates'}
       <DuplicatePeople {text} />
+    {:else}
+      <MetadataWriter {text} />
     {/if}
   </Container>
 </AdminPageLayout>
