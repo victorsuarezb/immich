@@ -27,7 +27,13 @@ import {
   getAlbumName,
   planAlbums,
 } from 'src/folder-permissions/album-plan.js';
-import { ApplierAction, ApplierPlan, isUnitEmail, planApply } from 'src/folder-permissions/applier-plan.js';
+import {
+  ApplierAction,
+  ApplierPlan,
+  getUnitEmail,
+  isUnitEmail,
+  planApply,
+} from 'src/folder-permissions/applier-plan.js';
 import { FolderPermissionsAssetRepository, MovableAsset } from 'src/folder-permissions/asset.repository.js';
 import {
   AssetSnapshot,
@@ -1049,7 +1055,13 @@ export class FolderPermissionsService extends BaseService {
           data: { libraryId: library.id, paths: [target] },
         });
       } else {
-        await this.createInbox(relative);
+        const created = await this.createInbox(relative);
+        if (created) {
+          await this.jobRepository.queue({
+            name: JobName.LibrarySyncFiles,
+            data: { libraryId: created.id, paths: [target] },
+          });
+        }
       }
       return { file: fileName };
     } finally {
@@ -1107,6 +1119,8 @@ export class FolderPermissionsService extends BaseService {
     this.snapshot = null;
     await this.apply();
     this.snapshot = null;
+    const account = await this.userRepository.getByEmail(getUnitEmail({ path: relative }));
+    return account ? this.getLibrary(account.id) : undefined;
   }
 
   private findUnitOwner(path: string) {
