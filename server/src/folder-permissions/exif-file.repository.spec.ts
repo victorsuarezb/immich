@@ -1,5 +1,5 @@
 import { ExifTool } from 'exiftool-vendored';
-import { mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -86,6 +86,14 @@ describe(FolderExifRepository.name, () => {
     await sut.write(file, clear.tags);
 
     expect(await sut.getExisting(file)).toEqual({ keywords: false, faces: false });
+  });
+
+  it.each(['jpg', 'mp4'])('ignores embedded json tags in a .%s file', async (extension) => {
+    const target = join(folder, `json-${Date.now()}.${extension}`);
+    await sut.write(file, { XiaomiSettings: '{"Keywords":"x","RegionInfo":"y"}' } as Record<string, unknown>);
+    await rename(file, target);
+
+    expect(await sut.getExisting(target)).toEqual({ keywords: false, faces: false });
   });
 
   it('writes everything inside an MP4 where Windows, Apple and Immich read it', async () => {
