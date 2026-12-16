@@ -51,6 +51,7 @@ export class FolderExifRepository {
         ignoreMinorErrors: true,
         taskTimeoutMillis: 30 * 60 * 1000,
         exiftoolArgs: ['-config', config, '-stay_open', 'True', '-@', '-'],
+        readArgs: ['-api', 'IgnoreGroups=JSON', '-api', 'largefilesupport=1'],
         writeArgs: ['-api', 'largefilesupport=1', '-overwrite_original_in_place', '-P', '-charset', 'iptc=UTF8'],
       });
     }
