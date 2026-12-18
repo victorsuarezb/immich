@@ -908,6 +908,101 @@ describe(FolderPermissionsService.name, () => {
     });
   });
 
+  describe('downloading a copy', () => {
+    const familiaId = '6f2b9c1e-3d4a-4b5c-8d6e-7f8091a2b3c4';
+    const viajesId = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+    const photo = '0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9';
+    const raw = '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a';
+    const madre = { user: { id: 'madre', email: 'madre@x.com', name: 'Madre', isAdmin: false } } as any;
+    let assets: any;
+    let zip: any;
+
+    beforeEach(() => {
+      mocks.storage.readFile.mockResolvedValue(Buffer.from('root: /mnt/nas\nunits:\n  Familia: {}\n  Viajes: {}\n'));
+      (sut as any).snapshot = {
+        loadedAt: Date.now(),
+        active: true,
+        editable: new Map(),
+        visible: new Map([['madre', new Set([familiaId])]]),
+        units: new Map([
+          [familiaId, 'Familia'],
+          [viajesId, 'Viajes'],
+        ]),
+      };
+      assets = {
+        getForDownload: vi.fn().mockResolvedValue([
+          { id: photo, originalPath: '/mnt/nas/Familia/Navidad 1980/a.jpg', sidecarPath: null, size: 100 },
+          {
+            id: raw,
+            originalPath: '/mnt/nas/Familia/Navidad 1980/b.CR2',
+            sidecarPath: '/mnt/nas/Familia/Navidad 1980/b.CR2.xmp',
+            size: 200,
+          },
+        ]),
+      };
+      sut.movableAssetRepository = assets;
+      zip = { stream: {}, addFile: vi.fn(), finalize: vi.fn().mockResolvedValue(undefined) };
+      mocks.storage.createZipStream.mockReturnValue(zip);
+      mocks.storage.realpath.mockImplementation((path: string) => Promise.resolve(path));
+    });
+
+    it('plans the download of a folder with only the accounts the person can see', async () => {
+      await expect(sut.getDownloadInfo(madre, { path: 'Familia/Navidad 1980' })).resolves.toEqual({
+        name: 'Familia - Navidad 1980',
+        totalSize: 300,
+        archives: [{ size: 300, assetIds: [photo, raw] }],
+      });
+      expect(assets.getForDownload).toHaveBeenCalledWith(['madre', familiaId], '/mnt/nas/Familia/Navidad 1980');
+    });
+
+    it('plans everything the person can see from the top of the archive', async () => {
+      await sut.getDownloadInfo(madre, {});
+
+      expect(assets.getForDownload).toHaveBeenCalledWith(['madre', familiaId], '/mnt/nas');
+    });
+
+    it('refuses folders outside the archive', async () => {
+      await expect(sut.getDownloadInfo(madre, { path: '../../etc' })).rejects.toThrow('cannot be downloaded');
+      await expect(sut.getDownloadInfo(madre, { path: '/data/library/madre' })).rejects.toThrow('cannot be downloaded');
+      expect(assets.getForDownload).not.toHaveBeenCalled();
+    });
+
+    it('streams a ZIP that keeps the folders of the NAS', async () => {
+      const result = await sut.downloadArchive(madre, { assetIds: `${photo},${raw}`, archiveName: 'Navidad 1980' });
+
+      expect(assets.getForDownload).toHaveBeenCalledWith(['madre', familiaId], '/mnt/nas', [photo, raw]);
+      expect(zip.addFile.mock.calls).toEqual([
+        ['/mnt/nas/Familia/Navidad 1980/a.jpg', 'Familia/Navidad 1980/a.jpg'],
+        ['/mnt/nas/Familia/Navidad 1980/b.CR2', 'Familia/Navidad 1980/b.CR2'],
+        ['/mnt/nas/Familia/Navidad 1980/b.CR2.xmp', 'Familia/Navidad 1980/b.CR2.xmp'],
+      ]);
+      expect(zip.finalize).toHaveBeenCalled();
+      expect(result.disposition).toBe("attachment; filename*=UTF-8''Navidad%201980.zip");
+    });
+
+    it('skips a file that is no longer on the disk', async () => {
+      mocks.storage.realpath.mockImplementation((path: string) =>
+        path.endsWith('.xmp') ? Promise.reject(new Error('ENOENT')) : Promise.resolve(path),
+      );
+
+      await sut.downloadArchive(madre, { assetIds: [photo, raw] });
+
+      expect(zip.addFile).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses photos outside the folders the person can see', async () => {
+      assets.getForDownload.mockResolvedValue([]);
+
+      await expect(sut.downloadArchive(madre, { assetIds: photo })).rejects.toThrow('not in your folders');
+      expect(mocks.storage.createZipStream).not.toHaveBeenCalled();
+    });
+
+    it('refuses a malformed list of photos', async () => {
+      await expect(sut.downloadArchive(madre, { assetIds: 'x' })).rejects.toThrow('list of photo ids');
+      await expect(sut.downloadArchive(madre, {})).rejects.toThrow('list of photo ids');
+    });
+  });
+
   describe('moving photos', () => {
     const familiaId = '6f2b9c1e-3d4a-4b5c-8d6e-7f8091a2b3c4';
     const viajesId = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';

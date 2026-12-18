@@ -8,6 +8,7 @@ import {
   Post,
   Put,
   Query,
+  StreamableFile,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -15,14 +16,15 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { diskStorage } from 'multer';
 import { mkdir } from 'node:fs/promises';
-import { Endpoint, HistoryBuilder } from 'src/decorators.js';
+import { Endpoint, FormBody, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
 import { Permission } from 'src/enum.js';
 import {
   FOLDER_PERMISSIONS_INCOMING,
   FolderPermissionsService,
 } from 'src/folder-permissions/folder-permissions.service.js';
-import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
+import { Auth, Authenticated, FileResponse } from 'src/middleware/auth.guard.js';
+import { asStreamableFile } from 'src/utils/file.js';
 
 const incoming = diskStorage({
   destination: (_request, _file, callback) => {
@@ -102,6 +104,33 @@ export class FolderPermissionsController {
   })
   getFolderPermissionsFolderAssets(@Auth() auth: AuthDto, @Query('path') path?: string) {
     return this.service.getFolderAssets(auth, path);
+  }
+
+  @Post('download/info')
+  @Authenticated({ permission: Permission.AssetDownload })
+  @HttpCode(HttpStatus.OK)
+  @Endpoint({
+    summary: 'Plan a folder download',
+    description:
+      'List, in groups of up to 4 GB, the photos of a folder and its subfolders that the current user can see.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getFolderDownloadInfo(@Auth() auth: AuthDto, @Body() body: unknown) {
+    return this.service.getDownloadInfo(auth, body);
+  }
+
+  @Post('download/archive')
+  @Authenticated({ permission: Permission.AssetDownload })
+  @FileResponse()
+  @HttpCode(HttpStatus.OK)
+  @FormBody()
+  @Endpoint({
+    summary: 'Download a folder archive',
+    description: 'Download a ZIP of the given photos that keeps the folders of the archive.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  downloadFolderArchive(@Auth() auth: AuthDto, @Body() body: unknown): Promise<StreamableFile> {
+    return this.service.downloadArchive(auth, body).then(asStreamableFile);
   }
 
   @Get('contributions')

@@ -66,6 +66,14 @@ class FolderPermissionsManager {
     return authManager.user.isAdmin || sharedBy.length === 0 || sharedBy.some(({ role }) => role !== 'read');
   }
 
+  canDownloadFolder(path: string) {
+    if (!authManager.authenticated || authManager.isSharedLink) {
+      return false;
+    }
+    this.load();
+    return this.#editable.userId === authManager.user.id && !!this.#editable.archiveRoot && !path.startsWith('/');
+  }
+
   toFolderViewPath(path: string) {
     this.load();
     const root = this.#editable.archiveRoot;

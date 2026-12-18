@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import { AlbumUserRole, AssetFileType } from 'src/enum.js';
+import { AlbumUserRole, AssetFileType, AssetVisibility } from 'src/enum.js';
+import type { DownloadFile } from 'src/folder-permissions/download.js';
 import { DB } from 'src/schema/index.js';
 
 export type MovableAsset = {
@@ -52,6 +53,37 @@ export class FolderPermissionsAssetRepository {
       .where('asset.id', 'in', ids)
       .where('asset.deletedAt', 'is', null)
       .execute();
+  }
+
+  async getForDownload(ownerIds: string[], folder: string, ids?: string[]): Promise<DownloadFile[]> {
+    if (ownerIds.length === 0 || ids?.length === 0) {
+      return [];
+    }
+    const rows = await this.db
+      .selectFrom('asset')
+      .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
+      .leftJoin('asset_file', (join) =>
+        join
+          .onRef('asset_file.assetId', '=', 'asset.id')
+          .on('asset_file.type', '=', AssetFileType.Sidecar)
+          .on('asset_file.isEdited', '=', false),
+      )
+      .select(['asset.id', 'asset.originalPath', 'asset_file.path as sidecarPath', 'asset_exif.fileSizeInByte as size'])
+      .where('asset.ownerId', 'in', ownerIds)
+      .where(sql<boolean>`starts_with(asset."originalPath", ${`${folder}/`})`)
+      .where('asset.libraryId', 'is not', null)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.isOffline', '=', false)
+      .where('asset.visibility', '!=', AssetVisibility.Locked)
+      .$if(ids !== undefined, (qb) => qb.where('asset.id', 'in', ids!))
+      .orderBy('asset.originalPath')
+      .execute();
+    return rows.map((row) => ({
+      id: row.id,
+      originalPath: row.originalPath,
+      sidecarPath: row.sidecarPath ?? null,
+      size: row.size ?? null,
+    }));
   }
 
   async getIdsUnder(folder: string): Promise<string[]> {
