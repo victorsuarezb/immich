@@ -77,6 +77,13 @@ import {
   toRelativeFolder,
 } from 'src/folder-permissions/contributions.js';
 import { DelegationRequest, decideDelegation, getMergeIds, getNameChanges } from 'src/folder-permissions/delegation.js';
+import {
+  MAX_ASSETS_PER_ARCHIVE,
+  getDownloadArchiveName,
+  getDownloadEntries,
+  getDownloadFolder,
+  planDownloadArchives,
+} from 'src/folder-permissions/download.js';
 import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
 import { findDuplicateNames } from 'src/folder-permissions/people.js';
 import {
@@ -89,6 +96,7 @@ import {
   serializePermissionTable,
 } from 'src/folder-permissions/permission-table.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
+import type { ImmichReadStream } from 'src/repositories/storage.repository.js';
 import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
 import { updateLockedColumns } from 'src/utils/database.js';
@@ -117,6 +125,9 @@ export const FOLDER_PERMISSIONS_TRASH = process.env.FOLDER_PERMISSIONS_TRASH ?? 
 export const FOLDER_PERMISSIONS_INCOMING =
   process.env.FOLDER_PERMISSIONS_INCOMING ?? '/data/folder-permissions/incoming';
 export const FOLDER_PERMISSIONS_CRON = process.env.FOLDER_PERMISSIONS_CRON ?? '30 3 * * *';
+
+const isUuid = (value: unknown): value is string =>
+  typeof value === 'string' && /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(value);
 
 export type AfterSuccess = (task: () => Promise<void>) => void;
 
@@ -598,6 +609,57 @@ export class FolderPermissionsService extends BaseService {
     return assets
       .toSorted((a, b) => posix.basename(a.originalPath).localeCompare(posix.basename(b.originalPath)))
       .map((asset) => mapAsset(asset, { auth }));
+  }
+
+  async getDownloadInfo(auth: AuthDto, body: unknown) {
+    const { path = '' } = (body ?? {}) as Record<string, unknown>;
+    if (typeof path !== 'string') {
+      throw new BadRequestException('Expected a folder path');
+    }
+    const root = await this.getArchiveRoot();
+    const folder = root ? getDownloadFolder(root, path) : null;
+    if (!root || !folder) {
+      throw new BadRequestException('This folder cannot be downloaded');
+    }
+    const ownerIds = [...(await this.getFolderOwnerIds(auth))];
+    const files = await this.movableAssetRepository.getForDownload(ownerIds, folder);
+    return { name: getDownloadArchiveName(root, folder), ...planDownloadArchives(files) };
+  }
+
+  async downloadArchive(auth: AuthDto, body: unknown): Promise<ImmichReadStream> {
+    const { assetIds, archiveName } = (body ?? {}) as Record<string, unknown>;
+    const ids = typeof assetIds === 'string' ? assetIds.split(',') : assetIds;
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_ASSETS_PER_ARCHIVE || !ids.every(isUuid)) {
+      throw new BadRequestException('Expected a list of photo ids');
+    }
+    const root = await this.getArchiveRoot();
+    if (!root) {
+      throw new BadRequestException('There is no archive to download');
+    }
+    const uniqueIds = [...new Set(ids)];
+    const ownerIds = [...(await this.getFolderOwnerIds(auth))];
+    const files = await this.movableAssetRepository.getForDownload(ownerIds, root, uniqueIds);
+    if (files.length !== uniqueIds.length) {
+      throw new ForbiddenException('Some photos are not in your folders');
+    }
+
+    const zip = this.storageRepository.createZipStream();
+    for (const entry of getDownloadEntries(root, files)) {
+      const source = await this.storageRepository.realpath(entry.source).catch(() => null);
+      if (source) {
+        zip.addFile(source, entry.name);
+      } else {
+        this.logger.warn(`Folder download: missing file ${entry.source}`);
+      }
+    }
+    void zip.finalize();
+
+    const name = typeof archiveName === 'string' && archiveName.trim() ? archiveName.trim() : 'archivo';
+    return {
+      stream: zip.stream,
+      type: 'application/zip',
+      disposition: `attachment; filename*=UTF-8''${encodeURIComponent(name)}.zip`,
+    };
   }
 
   private async getFolderOwnerIds(auth: AuthDto) {
