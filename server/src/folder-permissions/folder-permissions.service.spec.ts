@@ -822,13 +822,15 @@ describe(FolderPermissionsService.name, () => {
         before: [],
       };
       vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change]);
+      mocks.asset.getByLibraryIdAndOriginalPath.mockResolvedValue({ id: 'contributed-asset' } as any);
 
       await expect(sut.undoChange(admin, change.at)).resolves.toEqual({ restored: 1 });
 
       expect(existsSync(folder)).toBe(false);
+      expect(mocks.asset.getByLibraryIdAndOriginalPath).toHaveBeenCalledWith('inbox-library', join(folder, 'a.jpg'));
       expect(mocks.job.queue).toHaveBeenCalledWith({
-        name: JobName.LibraryRemoveAsset,
-        data: { libraryId: 'inbox-library', paths: [join(folder, 'a.jpg')] },
+        name: JobName.AssetDelete,
+        data: { id: 'contributed-asset', deleteOnDisk: false },
       });
       const undo = appendChange.mock.calls.at(-1)[0];
       expect(undo).toEqual(
