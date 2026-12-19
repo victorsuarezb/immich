@@ -1287,10 +1287,12 @@ export class FolderPermissionsService extends BaseService {
     const moved = await this.moveContribution(folder, trash, files);
     await rmdir(folder).catch(() => {});
     if (library) {
-      await this.jobRepository.queue({
-        name: JobName.LibraryRemoveAsset,
-        data: { libraryId: library.id, paths: moved.map((name) => posix.join(folder, name)) },
-      });
+      for (const name of moved) {
+        const asset = await this.assetRepository.getByLibraryIdAndOriginalPath(library.id, posix.join(folder, name));
+        if (asset) {
+          await this.jobRepository.queue({ name: JobName.AssetDelete, data: { id: asset.id, deleteOnDisk: false } });
+        }
+      }
     }
     await this.appendChange({
       at: new Date().toISOString(),
