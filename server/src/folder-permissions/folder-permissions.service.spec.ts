@@ -952,7 +952,7 @@ describe(FolderPermissionsService.name, () => {
       await expect(sut.getDownloadInfo(madre, { path: 'Familia/Navidad 1980' })).resolves.toEqual({
         name: 'Familia - Navidad 1980',
         totalSize: 300,
-        archives: [{ size: 300, assetIds: [photo, raw] }],
+        archives: [{ size: 300, count: 2, key: expect.any(String) }],
       });
       expect(assets.getForDownload).toHaveBeenCalledWith(['madre', familiaId], '/mnt/nas/Familia/Navidad 1980');
     });
@@ -969,10 +969,17 @@ describe(FolderPermissionsService.name, () => {
       expect(assets.getForDownload).not.toHaveBeenCalled();
     });
 
-    it('streams a ZIP that keeps the folders of the NAS', async () => {
-      const result = await sut.downloadArchive(madre, { assetIds: `${photo},${raw}`, archiveName: 'Navidad 1980' });
+    const prepare = async () => {
+      const { archives } = await sut.getDownloadInfo(madre, { path: 'Familia/Navidad 1980' });
+      return archives[0].key;
+    };
 
-      expect(assets.getForDownload).toHaveBeenCalledWith(['madre', familiaId], '/mnt/nas', [photo, raw]);
+    it('streams a ZIP that keeps the folders of the NAS', async () => {
+      const key = await prepare();
+
+      const result = await sut.downloadArchive(madre, key, 'Navidad 1980');
+
+      expect(assets.getForDownload).toHaveBeenLastCalledWith(['madre', familiaId], '/mnt/nas', [photo, raw]);
       expect(zip.addFile.mock.calls).toEqual([
         ['/mnt/nas/Familia/Navidad 1980/a.jpg', 'Familia/Navidad 1980/a.jpg'],
         ['/mnt/nas/Familia/Navidad 1980/b.CR2', 'Familia/Navidad 1980/b.CR2'],
@@ -982,26 +989,53 @@ describe(FolderPermissionsService.name, () => {
       expect(result.disposition).toBe("attachment; filename*=UTF-8''Navidad%201980.zip");
     });
 
+    it('can download the same part again', async () => {
+      const key = await prepare();
+
+      await sut.downloadArchive(madre, key, 'Navidad 1980');
+      await sut.downloadArchive(madre, key, 'Navidad 1980');
+
+      expect(mocks.storage.createZipStream).toHaveBeenCalledTimes(2);
+    });
+
     it('skips a file that is no longer on the disk', async () => {
+      const key = await prepare();
       mocks.storage.realpath.mockImplementation((path: string) =>
         path.endsWith('.xmp') ? Promise.reject(new Error('ENOENT')) : Promise.resolve(path),
       );
 
-      await sut.downloadArchive(madre, { assetIds: [photo, raw] });
+      await sut.downloadArchive(madre, key);
 
       expect(zip.addFile).toHaveBeenCalledTimes(2);
     });
 
-    it('refuses photos outside the folders the person can see', async () => {
+    it('refuses photos the person can no longer see', async () => {
+      const key = await prepare();
       assets.getForDownload.mockResolvedValue([]);
 
-      await expect(sut.downloadArchive(madre, { assetIds: photo })).rejects.toThrow('not in your folders');
+      await expect(sut.downloadArchive(madre, key)).rejects.toThrow('not in your folders');
       expect(mocks.storage.createZipStream).not.toHaveBeenCalled();
     });
 
-    it('refuses a malformed list of photos', async () => {
-      await expect(sut.downloadArchive(madre, { assetIds: 'x' })).rejects.toThrow('list of photo ids');
-      await expect(sut.downloadArchive(madre, {})).rejects.toThrow('list of photo ids');
+    it('refuses an unknown download or one prepared for someone else', async () => {
+      const key = await prepare();
+      const padre = { user: { id: 'padre', email: 'padre@x.com', name: 'Padre', isAdmin: false } } as any;
+
+      await expect(sut.downloadArchive(madre, 'x')).rejects.toThrow('expired');
+      await expect(sut.downloadArchive(padre, key)).rejects.toThrow('expired');
+      expect(mocks.storage.createZipStream).not.toHaveBeenCalled();
+    });
+
+    it('forgets downloads after a day', async () => {
+      vi.useFakeTimers({ now: new Date('2026-12-21T12:00:00Z') });
+      try {
+        const key = await prepare();
+        vi.setSystemTime(new Date('2026-12-22T12:00:01Z'));
+
+        await expect(sut.downloadArchive(madre, key)).rejects.toThrow('expired');
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

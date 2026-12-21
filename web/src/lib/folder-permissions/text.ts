@@ -158,8 +158,7 @@ const es = {
     'Se descargan los archivos originales, con sus datos dentro, en ZIP que conservan las carpetas del NAS. Incluye las subcarpetas y solo lo que puedes ver.',
   download_size: 'Tamaño',
   download_parts: 'archivos ZIP',
-  download_parts_help:
-    'Se descargan uno a uno desde el panel que aparece abajo a la izquierda. Descomprímelos todos en la misma carpeta.',
+  download_parts_help: 'Descárgalos uno a uno con su botón. Descomprímelos todos en la misma carpeta.',
   download_confirm: 'Descargar',
   download_part_of: 'de',
   download_empty: 'En esta carpeta no hay nada que descargar.',
@@ -325,8 +324,7 @@ const en: typeof es = {
     'The original files are downloaded, with their data inside, in ZIP files that keep the folders of the NAS. Subfolders are included, and only what you can see.',
   download_size: 'Size',
   download_parts: 'ZIP files',
-  download_parts_help:
-    'Download them one by one from the panel at the bottom left. Unzip them all into the same folder.',
+  download_parts_help: 'Download them one by one with their button. Unzip them all into the same folder.',
   download_confirm: 'Download',
   download_part_of: 'of',
   download_empty: 'There is nothing to download in this folder.',

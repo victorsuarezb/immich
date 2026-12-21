@@ -1,11 +1,12 @@
-import { downloadManager } from '#lib/managers/download-manager.svelte.ts';
-import { downloadUrlPost } from '#lib/utils.ts';
+import { downloadUrl } from '#lib/utils.ts';
 import { getBaseUrl } from '@immich/sdk';
+
+export type FolderDownloadPart = { size: number; count: number; key: string };
 
 export type FolderDownload = {
   name: string;
   totalSize: number;
-  archives: { size: number; assetIds: string[] }[];
+  archives: FolderDownloadPart[];
 };
 
 export const getFolderDownload = async (path: string): Promise<FolderDownload> => {
@@ -21,14 +22,13 @@ export const getFolderDownload = async (path: string): Promise<FolderDownload> =
   return body as FolderDownload;
 };
 
-export const startFolderDownload = ({ name, archives }: FolderDownload, partOf: string) => {
-  const url = `${getBaseUrl()}/folder-permissions/download/archive`;
-  if (archives.length === 1) {
-    downloadUrlPost(url, archives[0].assetIds, name);
-    return;
-  }
-  for (const [index, archive] of archives.entries()) {
-    const archiveName = `${name} (${index + 1} ${partOf} ${archives.length})`;
-    downloadManager.add(archiveName, url, archive.assetIds, archiveName, archive.size);
-  }
+export const getPartName = ({ name, archives }: FolderDownload, index: number, partOf: string) =>
+  archives.length > 1 ? `${name} (${index + 1} ${partOf} ${archives.length})` : name;
+
+export const getArchiveUrl = (key: string, name: string) =>
+  `${getBaseUrl()}/folder-permissions/download/archive/${encodeURIComponent(key)}?${new URLSearchParams({ name })}`;
+
+export const downloadPart = (download: FolderDownload, index: number, partOf: string) => {
+  const name = getPartName(download, index, partOf);
+  downloadUrl(getArchiveUrl(download.archives[index].key, name), `${name}.zip`);
 };

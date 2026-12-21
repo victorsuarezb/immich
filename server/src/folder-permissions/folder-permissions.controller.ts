@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
   Put,
   Query,
@@ -16,7 +17,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { diskStorage } from 'multer';
 import { mkdir } from 'node:fs/promises';
-import { Endpoint, FormBody, HistoryBuilder } from 'src/decorators.js';
+import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
 import { Permission } from 'src/enum.js';
 import {
@@ -119,18 +120,20 @@ export class FolderPermissionsController {
     return this.service.getDownloadInfo(auth, body);
   }
 
-  @Post('download/archive')
+  @Get('download/archive/:key')
   @Authenticated({ permission: Permission.AssetDownload })
   @FileResponse()
-  @HttpCode(HttpStatus.OK)
-  @FormBody()
   @Endpoint({
     summary: 'Download a folder archive',
-    description: 'Download a ZIP of the given photos that keeps the folders of the archive.',
+    description: 'Download one ZIP of a planned folder download, keeping the folders of the archive.',
     history: new HistoryBuilder().added('v4'),
   })
-  downloadFolderArchive(@Auth() auth: AuthDto, @Body() body: unknown): Promise<StreamableFile> {
-    return this.service.downloadArchive(auth, body).then(asStreamableFile);
+  downloadFolderArchive(
+    @Auth() auth: AuthDto,
+    @Param('key') key: string,
+    @Query('name') name?: string,
+  ): Promise<StreamableFile> {
+    return this.service.downloadArchive(auth, key, name).then(asStreamableFile);
   }
 
   @Get('contributions')

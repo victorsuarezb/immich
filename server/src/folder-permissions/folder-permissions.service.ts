@@ -13,6 +13,7 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { dirname, posix } from 'node:path';
 import { OnEvent } from 'src/decorators.js';
 import { AssetResponseDto, mapAsset } from 'src/dtos/asset-response.dto.js';
@@ -78,7 +79,6 @@ import {
 } from 'src/folder-permissions/contributions.js';
 import { DelegationRequest, decideDelegation, getMergeIds, getNameChanges } from 'src/folder-permissions/delegation.js';
 import {
-  MAX_ASSETS_PER_ARCHIVE,
   getDownloadArchiveName,
   getDownloadEntries,
   getDownloadFolder,
@@ -126,8 +126,9 @@ export const FOLDER_PERMISSIONS_INCOMING =
   process.env.FOLDER_PERMISSIONS_INCOMING ?? '/data/folder-permissions/incoming';
 export const FOLDER_PERMISSIONS_CRON = process.env.FOLDER_PERMISSIONS_CRON ?? '30 3 * * *';
 
-const isUuid = (value: unknown): value is string =>
-  typeof value === 'string' && /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(value);
+const DOWNLOAD_KEY_LIFETIME = 24 * 60 * 60 * 1000;
+
+type PreparedDownload = { userId: string; assetIds: string[]; expiresAt: number };
 
 export type AfterSuccess = (task: () => Promise<void>) => void;
 
@@ -150,6 +151,7 @@ export class FolderPermissionsService extends BaseService {
     units: Map<string, string>;
   } | null = null;
   trashFolder = FOLDER_PERMISSIONS_TRASH;
+  private downloads = new Map<string, PreparedDownload>();
   private albumSyncTimer?: NodeJS.Timeout;
   private peopleSyncTimer?: NodeJS.Timeout;
 
@@ -623,23 +625,31 @@ export class FolderPermissionsService extends BaseService {
     }
     const ownerIds = [...(await this.getFolderOwnerIds(auth))];
     const files = await this.movableAssetRepository.getForDownload(ownerIds, folder);
-    return { name: getDownloadArchiveName(root, folder), ...planDownloadArchives(files) };
+    const { totalSize, archives } = planDownloadArchives(files);
+    this.forgetExpiredDownloads();
+    return {
+      name: getDownloadArchiveName(root, folder),
+      totalSize,
+      archives: archives.map(({ size, assetIds }) => ({
+        size,
+        count: assetIds.length,
+        key: this.prepareDownload(auth.user.id, assetIds),
+      })),
+    };
   }
 
-  async downloadArchive(auth: AuthDto, body: unknown): Promise<ImmichReadStream> {
-    const { assetIds, archiveName } = (body ?? {}) as Record<string, unknown>;
-    const ids = typeof assetIds === 'string' ? assetIds.split(',') : assetIds;
-    if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_ASSETS_PER_ARCHIVE || !ids.every(isUuid)) {
-      throw new BadRequestException('Expected a list of photo ids');
+  async downloadArchive(auth: AuthDto, key: string, archiveName?: string): Promise<ImmichReadStream> {
+    const prepared = this.downloads.get(key);
+    if (!prepared || prepared.userId !== auth.user.id || prepared.expiresAt < Date.now()) {
+      throw new BadRequestException('This download has expired. Press Download again');
     }
     const root = await this.getArchiveRoot();
     if (!root) {
       throw new BadRequestException('There is no archive to download');
     }
-    const uniqueIds = [...new Set(ids)];
     const ownerIds = [...(await this.getFolderOwnerIds(auth))];
-    const files = await this.movableAssetRepository.getForDownload(ownerIds, root, uniqueIds);
-    if (files.length !== uniqueIds.length) {
+    const files = await this.movableAssetRepository.getForDownload(ownerIds, root, prepared.assetIds);
+    if (files.length !== prepared.assetIds.length) {
       throw new ForbiddenException('Some photos are not in your folders');
     }
 
@@ -654,12 +664,27 @@ export class FolderPermissionsService extends BaseService {
     }
     void zip.finalize();
 
-    const name = typeof archiveName === 'string' && archiveName.trim() ? archiveName.trim() : 'archivo';
+    const name = archiveName?.trim() || 'archivo';
     return {
       stream: zip.stream,
       type: 'application/zip',
       disposition: `attachment; filename*=UTF-8''${encodeURIComponent(name)}.zip`,
     };
+  }
+
+  private prepareDownload(userId: string, assetIds: string[]) {
+    const key = randomUUID();
+    this.downloads.set(key, { userId, assetIds, expiresAt: Date.now() + DOWNLOAD_KEY_LIFETIME });
+    return key;
+  }
+
+  private forgetExpiredDownloads() {
+    const now = Date.now();
+    for (const [key, { expiresAt }] of this.downloads) {
+      if (expiresAt < now) {
+        this.downloads.delete(key);
+      }
+    }
   }
 
   private async getFolderOwnerIds(auth: AuthDto) {

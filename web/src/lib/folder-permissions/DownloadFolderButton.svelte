@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { getFolderDownload, startFolderDownload } from '#lib/folder-permissions/download.ts';
+  import DownloadPartsModal from '#lib/folder-permissions/DownloadPartsModal.svelte';
+  import { downloadPart, getFolderDownload } from '#lib/folder-permissions/download.ts';
   import { getFolderPermissionsText } from '#lib/folder-permissions/text.ts';
   import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
   import { getByteUnitString } from '#lib/utils/byte-units.ts';
@@ -32,8 +33,13 @@
         confirmText: text.download_confirm,
         icon: mdiFolderDownloadOutline,
       });
-      if (confirmed) {
-        startFolderDownload(download, text.download_part_of);
+      if (!confirmed) {
+        return;
+      }
+      if (download.archives.length === 1) {
+        downloadPart(download, 0, text.download_part_of);
+      } else {
+        await modalManager.show(DownloadPartsModal, { download });
       }
     } catch (error) {
       toastManager.danger(`${text.download_error}: ${(error as Error).message}`);
