@@ -6,6 +6,7 @@
     getPanel,
     parentOf,
     saveTable,
+    sortFolders,
     type AccessLevel,
     type ApplyResult,
     type Panel,
@@ -56,7 +57,7 @@
       return [];
     }
     const extra = table.units.map(({ path }) => path).filter((path) => !panel?.folders.includes(path));
-    return [...panel.folders, ...extra].sort((a, b) => a.localeCompare(b));
+    return sortFolders([...panel.folders, ...extra]);
   });
 
   const parents = $derived(new Set(folders.map((path) => parentOf(path))));

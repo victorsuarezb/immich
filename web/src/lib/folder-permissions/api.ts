@@ -140,6 +140,20 @@ export const writeMetadata = () => request<{ started: boolean }>('metadata/run',
 
 export const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 
+export const sortFolders = (paths: string[]) => {
+  const { compare } = new Intl.Collator(undefined, { numeric: true });
+  return paths
+    .map((path) => ({ path, segments: path.split('/') }))
+    .sort((a, b) => {
+      const index = a.segments.findIndex((segment, position) => segment !== b.segments[position]);
+      if (index === -1 || index >= b.segments.length) {
+        return a.segments.length - b.segments.length;
+      }
+      return compare(a.segments[index], b.segments[index]);
+    })
+    .map(({ path }) => path);
+};
+
 export const isSameOrBelow = (child: string, parent: string) =>
   child.toLowerCase() === parent.toLowerCase() || child.toLowerCase().startsWith(`${parent.toLowerCase()}/`);
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FolderPicker from '#lib/folder-permissions/FolderPicker.svelte';
   import { getMoveFolders, isSameOrBelow, moveAssets, moveFolder } from '#lib/folder-permissions/api.ts';
   import { getFolderPermissionsText } from '#lib/folder-permissions/text.ts';
   import { FormModal, Input, LoadingSpinner, Text, toastManager } from '@immich/ui';
@@ -15,22 +16,11 @@
   const text = $derived(getFolderPermissionsText($locale));
   let folders = $state<string[] | null>(null);
   let loadError = $state<string | null>(null);
-  let filter = $state('');
   let folder = $state('');
   let newFolder = $state(untrack(() => source?.slice(source.lastIndexOf('/') + 1) ?? ''));
   let busy = $state(false);
 
-  const normalize = (value: string) =>
-    value
-      .normalize('NFD')
-      .replaceAll(/\p{Diacritic}/gu, '')
-      .toLowerCase();
-  const visible = $derived(
-    (folders ?? [])
-      .filter((name) => !source || !isSameOrBelow(name, source))
-      .filter((name) => normalize(name).includes(normalize(filter.trim())))
-      .slice(0, 200),
-  );
+  const options = $derived((folders ?? []).filter((name) => !source || !isSameOrBelow(name, source)));
   const name = $derived(newFolder.trim());
   const canSubmit = $derived(!!folder && !busy && (!source || !!name));
 
@@ -83,26 +73,12 @@
     {:else if !folders}
       <LoadingSpinner />
     {:else}
-      <Input bind:value={filter} placeholder={text.move_filter} />
-      <div class="flex flex-col gap-1">
-        <Text size="small" fontWeight="semi-bold">{source ? text.move_folder_parent : text.move_folder}</Text>
-        <div class="max-h-64 overflow-y-auto rounded-lg border border-gray-300 dark:border-gray-700" role="listbox">
-          {#each visible as option (option)}
-            <button
-              type="button"
-              role="option"
-              aria-selected={folder === option}
-              class="block w-full px-3 py-1 text-start text-sm hover:bg-gray-100 dark:hover:bg-gray-800 {folder ===
-              option
-                ? 'bg-primary/20 font-semibold'
-                : ''}"
-              onclick={() => (folder = option)}
-            >
-              {option}
-            </button>
-          {/each}
-        </div>
-      </div>
+      <FolderPicker
+        folders={options}
+        bind:value={folder}
+        label={source ? text.move_folder_parent : text.move_folder}
+        {text}
+      />
       <label class="flex flex-col gap-1">
         <Text size="small" fontWeight="semi-bold">{source ? text.move_folder_name : text.move_new_folder}</Text>
         <Input bind:value={newFolder} disabled={!folder} />

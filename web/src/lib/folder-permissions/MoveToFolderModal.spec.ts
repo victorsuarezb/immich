@@ -26,8 +26,8 @@ describe('MoveToFolderModal', () => {
     const screen = await render(MoveToFolderModal, { assetIds: photos, onClose });
 
     await screen.getByPlaceholder('Search folder').fill('bod');
-    await expect.element(screen.getByRole('option', { name: 'Vic_and_Girls' })).not.toBeInTheDocument();
-    await screen.getByRole('option', { name: 'Familia/Bodas' }).click();
+    await expect.element(screen.getByRole('button', { name: 'Vic_and_Girls' })).not.toBeInTheDocument();
+    await screen.getByRole('button', { name: 'Familia/Bodas' }).click();
     await screen.getByRole('textbox').nth(1).fill('Boda de Ana');
     await expect.element(screen.getByText(/Familia\/Bodas\/Boda de Ana$/)).toBeVisible();
     await screen.getByRole('button', { name: 'Move' }).click();
@@ -53,14 +53,9 @@ describe('MoveToFolderModal', () => {
     const onClose = vi.fn();
     const screen = await render(MoveToFolderModal, { source: 'Aportaciones/Madre', onClose });
 
-    await expect.element(screen.getByRole('option', { name: 'Familia' })).toBeVisible();
-    expect(
-      screen
-        .getByRole('option')
-        .elements()
-        .map((element) => element.textContent?.trim()),
-    ).toEqual(['Aportaciones', 'Familia']);
-    await screen.getByRole('option', { name: 'Familia' }).click();
+    await expect.element(screen.getByRole('button', { name: 'Familia' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Expand Aportaciones' }).elements()).toHaveLength(0);
+    await screen.getByRole('button', { name: 'Familia' }).click();
     await screen.getByRole('textbox').nth(1).fill('Cumple de Madre');
     await expect.element(screen.getByText(/Familia\/Cumple de Madre$/)).toBeVisible();
     await screen.getByRole('button', { name: 'Move' }).click();
