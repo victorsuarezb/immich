@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AccessLevel,
   PermissionTableError,
+  addPrivateUnits,
   findUnit,
   getAccessLevel,
   getLibraryLayout,
@@ -212,6 +213,29 @@ describe('getLibraryLayout', () => {
   it('excludes private folders inside a unit', () => {
     const parsed = parsePermissionTable('private: [Familia/Diario]\nunits:\n  Familia:\n');
     expect(getLibraryLayout(parsed, parsed.units[0]).exclusionPatterns).toEqual(['/Familia/Diario/**']);
+  });
+});
+
+describe('addPrivateUnits', () => {
+  it('turns private folders into folders nobody is given access to', () => {
+    const parsed = parsePermissionTable('private: [Personal/Diario, Personal, Familia/Cartas]\nunits:\n  Familia:\n');
+
+    const { units, privatePaths } = addPrivateUnits(parsed);
+
+    expect(units).toEqual([
+      { path: 'Familia', groups: {}, people: {} },
+      { path: 'Personal', groups: {}, people: {}, isPrivate: true },
+      { path: 'Familia/Cartas', groups: {}, people: {}, isPrivate: true },
+    ]);
+    expect(privatePaths).toEqual([]);
+    expect(parsed.units).toHaveLength(1);
+  });
+
+  it('keeps a private folder out of the library of the folder around it', () => {
+    const parsed = addPrivateUnits(parsePermissionTable('private: [Familia/Cartas]\nunits:\n  Familia:\n'));
+
+    expect(getLibraryLayout(parsed, parsed.units[0]).exclusionPatterns).toEqual(['/Familia/Cartas/**']);
+    expect(findUnit(parsed, 'Familia/Cartas/1980')?.path).toBe('Familia/Cartas');
   });
 });
 

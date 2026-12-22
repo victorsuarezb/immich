@@ -103,6 +103,7 @@ import {
   AccessLevel,
   PermissionTable,
   PermissionTableError,
+  addPrivateUnits,
   findUnit,
   isSameOrBelow,
   parsePermissionTable,
@@ -1397,7 +1398,7 @@ export class FolderPermissionsService extends BaseService {
   }
 
   async getMoveFolders() {
-    const table = await this.readTable();
+    const table = await this.loadTable();
     return { folders: await this.listFolders(table, 8) };
   }
 
@@ -1705,7 +1706,7 @@ export class FolderPermissionsService extends BaseService {
     if (isSameOrBelow(to, from)) {
       throw new BadRequestException('A folder cannot be moved inside itself');
     }
-    const configured = await this.readTable();
+    const configured = addPrivateUnits(await this.readTable());
     const ownUnit = configured.units.find((unit) => isSameOrBelow(unit.path, from));
     if (ownUnit) {
       throw new BadRequestException(
@@ -2090,7 +2091,7 @@ export class FolderPermissionsService extends BaseService {
   }
 
   async loadTable(): Promise<PermissionTable> {
-    const table = await this.readTable();
+    const table = addPrivateUnits(await this.readTable());
     const entries = await readdir(posix.join(table.root, INBOX_FOLDER), { withFileTypes: true }).catch(() => []);
     const folders = entries.filter((entry) => entry.isDirectory()).map(({ name }) => name);
     if (folders.length === 0) {

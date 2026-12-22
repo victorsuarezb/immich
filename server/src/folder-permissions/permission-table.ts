@@ -62,6 +62,7 @@ export type PermissionUnit = {
   path: string;
   groups: Record<string, AccessLevel>;
   people: Record<string, AccessLevel>;
+  isPrivate?: boolean;
 };
 
 export type PermissionTable = {
@@ -181,6 +182,16 @@ export const findUnit = (table: PermissionTable, relativePath: string): Permissi
     }
   }
   return best;
+};
+
+export const addPrivateUnits = (table: PermissionTable): PermissionTable => {
+  const units = [...table.units];
+  for (const path of table.privatePaths.toSorted((a, b) => a.length - b.length)) {
+    if (units.every((unit) => !(unit.isPrivate && isSameOrBelow(path, unit.path)))) {
+      units.push({ path, groups: {}, people: {}, isPrivate: true });
+    }
+  }
+  return { ...table, privatePaths: [], units };
 };
 
 export const getAccessLevel = (table: PermissionTable, unit: PermissionUnit, email: string): AccessLevel => {

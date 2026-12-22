@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApplierState, getUnitEmail, planApply } from 'src/folder-permissions/applier-plan.js';
-import { AccessLevel, parsePermissionTable } from 'src/folder-permissions/permission-table.js';
+import { AccessLevel, addPrivateUnits, parsePermissionTable } from 'src/folder-permissions/permission-table.js';
 
 const table = parsePermissionTable(`
 root: /mnt/nas
@@ -59,6 +59,20 @@ const applied = (): ApplierState => {
 };
 
 describe('planApply', () => {
+  it('gives a private folder only to the administrator', () => {
+    const plan = planApply(addPrivateUnits(table), base());
+
+    expect(plan.access.get('Personal')).toEqual(new Map([['admin', AccessLevel.Edit]]));
+    expect(plan.actions).toContainEqual(
+      expect.objectContaining({ type: 'create-library', unitPath: 'Personal', importPaths: ['/mnt/nas/Personal'] }),
+    );
+    expect(
+      plan.actions.filter(
+        (action) => action.type === 'create-partner' && action.unitEmail === getUnitEmail({ path: 'Personal' }),
+      ),
+    ).toEqual([expect.objectContaining({ sharedWithId: 'admin' })]);
+  });
+
   it('creates accounts, libraries and partners on a fresh server', () => {
     const plan = planApply(table, base());
     expect(plan.actions).toContainEqual({
