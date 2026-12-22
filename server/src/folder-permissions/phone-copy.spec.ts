@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planPhoneFiles } from 'src/folder-permissions/phone-copy.js';
+import { findPhoneOriginals, planPhoneFiles } from 'src/folder-permissions/phone-copy.js';
 
 const asset = (
   originalFileName: string,
@@ -43,5 +43,20 @@ describe('planPhoneFiles', () => {
     );
 
     expect(files.map(({ name }) => name)).toEqual(['IMG_1234 (2).HEIC', 'IMG_1234 (2).MOV']);
+  });
+});
+
+describe('findPhoneOriginals', () => {
+  it('finds the latest photo of the phone behind each copy', () => {
+    const changes = [
+      { body: { folder: 'Familia', copies: [{ id: 'old', files: ['Familia/a.heic', 'Familia/a.mov'] }] } },
+      { body: { rating: 5 } },
+      { body: { folder: 'Familia', copies: [{ id: 'new', files: ['Familia/a.heic'] }] } },
+      { body: { folder: 'Viajes', copies: [{ id: 'other', files: ['Viajes/b.jpg'] }] } },
+    ];
+
+    const originals = findPhoneOriginals(changes, '/mnt/nas', ['/mnt/nas/Familia/a.heic', '/mnt/nas/Familia/a.mov']);
+
+    expect([...originals]).toEqual([['/mnt/nas/Familia/a.heic', 'new']]);
   });
 });

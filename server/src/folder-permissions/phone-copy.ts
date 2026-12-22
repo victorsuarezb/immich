@@ -41,3 +41,24 @@ export const planPhoneFiles = (
   }
   return files;
 };
+
+export const findPhoneOriginals = (
+  changes: { body: Record<string, unknown> }[],
+  root: string,
+  paths: string[],
+): Map<string, string> => {
+  const wanted = new Set(paths);
+  const originals = new Map<string, string>();
+  for (const { body } of changes) {
+    if (!Array.isArray(body?.copies)) {
+      continue;
+    }
+    for (const { id, files } of body.copies as PhoneCopy[]) {
+      const path = posix.join(root, files[0]);
+      if (wanted.has(path)) {
+        originals.set(path, id);
+      }
+    }
+  }
+  return originals;
+};

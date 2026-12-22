@@ -113,13 +113,14 @@ import {
   PhoneAsset,
   PhoneCopy,
   PhoneCopyBody,
+  findPhoneOriginals,
   planPhoneFiles,
 } from 'src/folder-permissions/phone-copy.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import type { ImmichReadStream } from 'src/repositories/storage.repository.js';
 import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
-import { JobItem } from 'src/types.js';
+import { JobItem, JobOf } from 'src/types.js';
 import { updateLockedColumns } from 'src/utils/database.js';
 import { asDateString } from 'src/utils/date.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
@@ -208,6 +209,8 @@ export class FolderPermissionsService extends BaseService {
     if (job.name !== JobName.LibrarySyncFiles || !this.table) {
       return;
     }
+
+    handlePromiseError(this.copyPhoneFaces(this.table.root, job.data), this.logger);
 
     clearTimeout(this.albumSyncTimer);
     this.albumSyncTimer = setTimeout(
@@ -1481,7 +1484,6 @@ export class FolderPermissionsService extends BaseService {
     if (copies.length === 0) {
       return copies;
     }
-    await this.replacePhoneOriginals(auth, table.root, library, copies);
     const copy: PhoneCopyBody = { folder: relative, copies };
     await this.appendChange({
       at: new Date().toISOString(),
@@ -1493,6 +1495,7 @@ export class FolderPermissionsService extends BaseService {
       body: copy,
       before: [],
     });
+    await this.replacePhoneOriginals(auth, table.root, library, copies);
     return copies;
   }
 
@@ -1570,6 +1573,23 @@ export class FolderPermissionsService extends BaseService {
     await this.assetRepository.updateAll(ids, { deletedAt: new Date(), status: AssetStatus.Trashed });
     await this.eventRepository.emit('AssetTrashAll', { assetIds: ids, userId: auth.user.id });
     this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.assets(), Resource.albums()] });
+  }
+
+  private async copyPhoneFaces(root: string, { libraryId, paths }: JobOf<JobName.LibrarySyncFiles>) {
+    const originals = findPhoneOriginals(await this.readChanges(), root, paths);
+    if (originals.size === 0) {
+      return;
+    }
+    const sources = await this.assetRepository.getByIds(originals.values().toArray());
+    for (const [path, id] of originals) {
+      const source = sources.find((asset) => asset.id === id);
+      const copy = await this.assetRepository.getByLibraryIdAndOriginalPath(libraryId, path);
+      if (!source || !copy) {
+        continue;
+      }
+      const faces = await this.movableAssetRepository.copyFaces(source.id, copy.id);
+      await this.ensureFacePeople(source.ownerId, copy.ownerId, faces);
+    }
   }
 
   private async undoPhoneCopy(auth: AuthDto, change: ChangeSummary) {
@@ -1655,7 +1675,6 @@ export class FolderPermissionsService extends BaseService {
     if (restored.length === 0) {
       throw new BadRequestException('The copies could not be put back in the folder');
     }
-    await this.replacePhoneOriginals(auth, root, library, restored);
     await this.appendChange({
       at: new Date().toISOString(),
       userId: auth.user.id,
@@ -1667,6 +1686,7 @@ export class FolderPermissionsService extends BaseService {
       before: [],
       redoOf: change.at,
     });
+    await this.replacePhoneOriginals(auth, root, library, restored);
     return { restored: restored.length };
   }
 
@@ -1978,7 +1998,13 @@ export class FolderPermissionsService extends BaseService {
       return;
     }
 
-    const ownerId = library.ownerId;
+    await this.ensureFacePeople(asset.ownerId, library.ownerId, faces);
+    if (tags.length > 0) {
+      await this.applyTagValues(library.ownerId, [asset.id], tags, []);
+    }
+  }
+
+  private async ensureFacePeople(fromOwnerId: string, ownerId: string, faces: { id: string; personGroupId: string }[]) {
     for (const { id: faceAssetId, personGroupId } of faces) {
       const person = await this.personRepository.getByGroupId({ ownerId, personGroupId });
       if (person?.faceAssetId) {
@@ -1987,7 +2013,7 @@ export class FolderPermissionsService extends BaseService {
       if (person) {
         await this.personRepository.update({ ownerId, personGroupId, faceAssetId });
       } else {
-        const known = await this.personRepository.getByGroupId({ ownerId: asset.ownerId, personGroupId });
+        const known = await this.personRepository.getByGroupId({ ownerId: fromOwnerId, personGroupId });
         await this.personRepository.create({
           ownerId,
           personGroupId,
@@ -1997,9 +2023,6 @@ export class FolderPermissionsService extends BaseService {
         });
       }
       await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { ownerId, personGroupId } });
-    }
-    if (tags.length > 0) {
-      await this.applyTagValues(library.ownerId, [asset.id], tags, []);
     }
   }
 

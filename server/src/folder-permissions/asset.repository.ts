@@ -179,6 +179,53 @@ export class FolderPermissionsAssetRepository {
     return faces.map(({ id, personGroupId }) => ({ id, personGroupId: personGroupId! }));
   }
 
+  async copyFaces(fromAssetId: string, toAssetId: string): Promise<{ id: string; personGroupId: string }[]> {
+    return this.db.transaction().execute(async (tx) => {
+      const present = await tx
+        .selectFrom('asset_face')
+        .select('id')
+        .where('assetId', '=', toAssetId)
+        .limit(1)
+        .executeTakeFirst();
+      if (present) {
+        return [];
+      }
+      const faces = await tx
+        .selectFrom('asset_face')
+        .leftJoin('face_search', 'face_search.faceId', 'asset_face.id')
+        .select([
+          'asset_face.personGroupId',
+          'asset_face.imageWidth',
+          'asset_face.imageHeight',
+          'asset_face.boundingBoxX1',
+          'asset_face.boundingBoxY1',
+          'asset_face.boundingBoxX2',
+          'asset_face.boundingBoxY2',
+          'asset_face.sourceType',
+          'asset_face.isVisible',
+          'face_search.embedding',
+        ])
+        .where('asset_face.assetId', '=', fromAssetId)
+        .where('asset_face.deletedAt', 'is', null)
+        .execute();
+      const copied: { id: string; personGroupId: string }[] = [];
+      for (const { embedding, ...face } of faces) {
+        const { id } = await tx
+          .insertInto('asset_face')
+          .values({ ...face, assetId: toAssetId })
+          .returning('id')
+          .executeTakeFirstOrThrow();
+        if (embedding) {
+          await tx.insertInto('face_search').values({ faceId: id, embedding }).execute();
+        }
+        if (face.personGroupId) {
+          copied.push({ id, personGroupId: face.personGroupId });
+        }
+      }
+      return copied;
+    });
+  }
+
   async move(asset: MovableAsset, move: AssetMove) {
     await this.db.transaction().execute(async (tx) => {
       const ownerChanged = asset.ownerId !== move.ownerId;

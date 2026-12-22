@@ -1640,6 +1640,40 @@ describe(FolderPermissionsService.name, () => {
         expect(appendChange).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'REDO', redoOf: change.at }));
       });
 
+      it('gives the copy the faces of the photo, joined to the same people', async () => {
+        await sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' });
+        const copy = join(nas, 'Familia', 'IMG_1234.HEIC');
+        vi.spyOn(sut as any, 'readChanges').mockResolvedValue([appendChange.mock.calls[0][0]]);
+        mocks.asset.getByIds.mockResolvedValue([{ id: phone, ownerId: 'admin' }] as any);
+        mocks.asset.getByLibraryIdAndOriginalPath.mockResolvedValue({ id: 'copy-asset', ownerId: familiaId } as any);
+        assets.copyFaces = vi.fn().mockResolvedValue([{ id: 'copied-face', personGroupId: ana }]);
+        mocks.person.getByGroupId.mockImplementation(({ ownerId }) =>
+          Promise.resolve(ownerId === 'admin' ? ({ name: 'Ana Pérez', birthDate: null } as any) : undefined),
+        );
+        mocks.person.create.mockResolvedValue({} as any);
+
+        await (sut as any).copyPhoneFaces(nas, { libraryId: 'familia-library', paths: [copy] });
+
+        expect(assets.copyFaces).toHaveBeenCalledExactlyOnceWith(phone, 'copy-asset');
+        expect(mocks.person.create).toHaveBeenCalledExactlyOnceWith({
+          ownerId: familiaId,
+          personGroupId: ana,
+          faceAssetId: 'copied-face',
+          name: 'Ana Pérez',
+          birthDate: null,
+        });
+        expect(mocks.job.queue).toHaveBeenLastCalledWith({
+          name: JobName.PersonGenerateThumbnail,
+          data: { ownerId: familiaId, personGroupId: ana },
+        });
+      });
+
+      it('logs the copy before importing it, so its faces can be found', async () => {
+        await sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' });
+
+        expect(appendChange.mock.invocationCallOrder[0]).toBeLessThan(mocks.job.queue.mock.invocationCallOrder[0]);
+      });
+
       it('does not undo a copy once the photo from the phone has left the trash', async () => {
         await sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' });
         const change = { ...appendChange.mock.calls[0][0], at: '2026-12-24T21:00:00.000Z' };
