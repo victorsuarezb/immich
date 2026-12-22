@@ -46,7 +46,8 @@ describe('ContributePhotos', () => {
     const screen = await render(ContributePhotos, { text: getFolderPermissionsText('es') });
 
     await expect.element(screen.getByText('Se guardarán en: Familia', { exact: true })).toBeVisible();
-    await screen.getByRole('combobox').selectOptions('Familia Suarez/Bodas');
+    await screen.getByRole('button', { name: 'Desplegar Familia Suarez' }).click();
+    await screen.getByRole('button', { name: 'Bodas', exact: true }).click();
     await screen.getByTestId('contribute-input').upload([photo('boda.jpg'), photo('mala.jpg')]);
     await screen.getByRole('button', { name: 'Subir (2)' }).click();
 
@@ -62,18 +63,20 @@ describe('ContributePhotos', () => {
   it('starts on the album it was opened from', async () => {
     const screen = await render(ContributePhotos, {
       text: getFolderPermissionsText('es'),
-      initialOwnerId: 'unit-b',
       initialAlbum: 'Familia Suarez/Bodas',
     });
 
     await expect.element(screen.getByText('Se guardarán en: Familia Suarez/Bodas')).toBeVisible();
+    await expect
+      .element(screen.getByRole('button', { name: 'Bodas', exact: true }))
+      .toHaveAttribute('aria-pressed', 'true');
   });
 
   it('creates a new folder inside the chosen one', async () => {
     const screen = await render(ContributePhotos, { text: getFolderPermissionsText('es') });
 
     await screen.getByLabelText('En una carpeta nueva dentro de una existente').click();
-    await screen.getByRole('textbox').fill('Navidades 2027');
+    await screen.getByPlaceholder('Por ejemplo: Navidades 2027').fill('Navidades 2027');
     await expect.element(screen.getByText('Se guardarán en: Familia/Navidades 2027')).toBeVisible();
     await screen.getByTestId('contribute-input').upload(photo('a.jpg'));
     await screen.getByRole('button', { name: 'Subir (1)' }).click();

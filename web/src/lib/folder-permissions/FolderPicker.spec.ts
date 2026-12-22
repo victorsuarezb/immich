@@ -59,4 +59,15 @@ describe('FolderPicker', () => {
       .toHaveAttribute('aria-pressed', 'true');
     expect(getNames(screen)).toEqual(['Familia', 'Viajes', 'Roma 2', 'Roma 10', 'Familia Suarez', 'Personal']);
   });
+
+  it('shows the path of folders whose parent is not on the list', async () => {
+    const screen = await render(FolderPicker, {
+      ...props,
+      folders: ['Familia/Viajes', 'Familia/Viajes/2019/Roma', 'Personal/Boda'],
+    });
+
+    await screen.getByRole('button', { name: 'Desplegar Familia/Viajes' }).click();
+    await expect.element(screen.getByRole('button', { name: '2019/Roma', exact: true })).toBeVisible();
+    expect(getNames(screen)).toEqual(['Familia/Viajes', '2019/Roma', 'Personal/Boda']);
+  });
 });

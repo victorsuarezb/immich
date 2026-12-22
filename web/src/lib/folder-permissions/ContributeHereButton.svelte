@@ -21,7 +21,7 @@
       ownerId !== authManager.user.id &&
       folderPermissionsManager.canEdit(ownerId),
   );
-  const href = $derived(`${Route.contribute()}?${new URLSearchParams({ ownerId, album: album.albumName })}`);
+  const href = $derived(`${Route.contribute()}?${new URLSearchParams({ album: album.albumName })}`);
 </script>
 
 {#if visible}

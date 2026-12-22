@@ -11,9 +11,5 @@
 </script>
 
 <UserPageLayout title={data.meta.title}>
-  <ContributePhotos
-    {text}
-    initialOwnerId={page.url.searchParams.get('ownerId') ?? undefined}
-    initialAlbum={page.url.searchParams.get('album') ?? undefined}
-  />
+  <ContributePhotos {text} initialAlbum={page.url.searchParams.get('album') ?? undefined} />
 </UserPageLayout>

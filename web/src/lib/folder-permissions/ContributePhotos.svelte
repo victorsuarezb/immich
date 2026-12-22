@@ -1,4 +1,6 @@
 <script lang="ts">
+  import FolderPicker from '#lib/folder-permissions/FolderPicker.svelte';
+  import { sortFolders } from '#lib/folder-permissions/api.ts';
   import {
     finishContribution,
     getContributionFolders,
@@ -12,48 +14,43 @@
 
   type Item = { file: File; status: 'pending' | 'uploading' | 'uploaded' | 'failed'; error?: string; savedAs?: string };
   type Mode = 'existing' | 'new' | 'inbox';
-  type Place = { key: string; ownerId: string; path: string };
 
-  let {
-    text,
-    initialOwnerId,
-    initialAlbum = '',
-  }: { text: FolderPermissionsText; initialOwnerId?: string; initialAlbum?: string } = $props();
+  let { text, initialAlbum = '' }: { text: FolderPermissionsText; initialAlbum?: string } = $props();
 
   let data = $state<ContributionFolders | null>(null);
   let error = $state<string | null>(null);
   let mode = $state<Mode>('existing');
-  let placeKey = $state('');
+  let folder = $state('');
   let newName = $state('');
   let items = $state<Item[]>([]);
   let busy = $state(false);
   let input = $state<HTMLInputElement>();
 
-  const places = $derived(
-    (data?.folders ?? []).flatMap(({ ownerId, path, albums }) =>
-      [...new Set([path, ...albums])].map((name): Place => ({ key: `${ownerId}|${name}`, ownerId, path: name })),
+  const owners = $derived(
+    new Map(
+      [...(data?.folders ?? [])]
+        .sort((a, b) => a.path.length - b.path.length)
+        .flatMap(({ ownerId, path, albums }) => [path, ...albums].map((name) => [name, ownerId] as const)),
     ),
   );
-  const place = $derived(places.find(({ key }) => key === placeKey));
+  const folders = $derived(sortFolders([...owners.keys()]));
+  const ownerId = $derived(owners.get(folder));
   const target = $derived<ContributionTarget | null>(
     mode === 'inbox'
       ? { inbox: true }
-      : place && (mode === 'existing' || newName.trim())
-        ? { ownerId: place.ownerId, album: place.path, ...(mode === 'new' && { newFolder: newName.trim() }) }
+      : ownerId && (mode === 'existing' || newName.trim())
+        ? { ownerId, album: folder, ...(mode === 'new' && { newFolder: newName.trim() }) }
         : null,
   );
-  const savedIn = $derived(
-    mode === 'inbox' ? data?.inbox : mode === 'new' ? `${place?.path ?? ''}/${newName.trim()}` : place?.path,
-  );
+  const savedIn = $derived(mode === 'inbox' ? data?.inbox : mode === 'new' ? `${folder}/${newName.trim()}` : folder);
   const pending = $derived(items.filter((item) => item.status === 'pending' || item.status === 'failed'));
   const uploaded = $derived(items.filter((item) => item.status === 'uploaded').length);
 
   const load = async () => {
     try {
       data = await getContributionFolders();
-      const initial = places.find(({ key }) => key === `${initialOwnerId}|${initialAlbum}`);
-      placeKey = initial?.key ?? places[0]?.key ?? '';
-      mode = places.length > 0 ? 'existing' : 'inbox';
+      folder = owners.has(initialAlbum) ? initialAlbum : (folders[0] ?? '');
+      mode = folders.length > 0 ? 'existing' : 'inbox';
     } catch (loadError) {
       error = (loadError as Error).message;
     }
@@ -110,8 +107,6 @@
         : item.status === 'uploaded'
           ? text.contribute_uploaded
           : `${text.contribute_failed}: ${item.error ?? ''}`;
-
-  const selectClass = 'rounded-lg border border-gray-300 bg-white p-2 dark:border-gray-700 dark:bg-gray-900';
 </script>
 
 <div class="m-auto flex w-full max-w-2xl flex-col gap-4 p-4" data-testid="folder-permissions-contribute">
@@ -119,14 +114,14 @@
     <Text color="danger">{error}</Text>
   {:else if !data}
     <LoadingSpinner />
-  {:else if places.length === 0 && !data.inbox}
+  {:else if folders.length === 0 && !data.inbox}
     <Text>{text.contribute_none}</Text>
   {:else}
     <Text>{text.contribute_help}</Text>
 
     <fieldset class="flex flex-col gap-2" disabled={busy}>
       <legend class="mb-1"><Text fontWeight="semi-bold">{text.contribute_where}</Text></legend>
-      {#if places.length > 0}
+      {#if folders.length > 0}
         <label class="flex items-center gap-2">
           <input type="radio" name="mode" value="existing" bind:group={mode} />
           {text.contribute_mode_existing}
@@ -147,16 +142,13 @@
     {#if mode === 'inbox'}
       <Text size="small">{text.contribute_inbox_help}</Text>
     {:else}
-      <label class="flex flex-col gap-1">
-        <Text size="small" fontWeight="semi-bold">
-          {mode === 'new' ? text.contribute_parent : text.contribute_folder}
-        </Text>
-        <select class={selectClass} bind:value={placeKey} disabled={busy}>
-          {#each places as option (option.key)}
-            <option value={option.key}>{option.path}</option>
-          {/each}
-        </select>
-      </label>
+      <FolderPicker
+        {folders}
+        bind:value={folder}
+        label={mode === 'new' ? text.contribute_parent : text.contribute_folder}
+        {text}
+        disabled={busy}
+      />
       {#if mode === 'new'}
         <label class="flex flex-col gap-1">
           <Text size="small" fontWeight="semi-bold">{text.contribute_new_name}</Text>
