@@ -67,7 +67,7 @@ const es = {
   copied_from_phone: 'fotos del móvil copiadas a',
   move_title: 'Mover a carpeta',
   move_help:
-    'Mueve las fotos a otra carpeta del NAS. Conservan fecha, ubicación, descripción, etiquetas, caras y su historial. Las fotos de tu móvil se copian a la carpeta con sus datos y la tuya pasa al Archivo, para que la app no la vuelva a subir. Puedes deshacerlo desde Cambios.',
+    'Mueve las fotos a otra carpeta del NAS. Conservan fecha, ubicación, descripción, etiquetas, caras y su historial. Las fotos de tu móvil se copian a la carpeta con sus datos y la tuya va a la papelera. Quítalas antes del móvil: si siguen en él cuando se vacíe la papelera, la app las volverá a subir. Puedes deshacerlo desde Cambios mientras estén en la papelera.',
   move_filter: 'Buscar carpeta',
   move_folder: 'Carpeta de destino',
   move_new_folder: 'Crear dentro una carpeta nueva (opcional)',
@@ -234,7 +234,7 @@ const en: typeof es = {
   copied_from_phone: 'phone photos copied to',
   move_title: 'Move to folder',
   move_help:
-    'Move the photos to another folder on the NAS. They keep their date, location, description, tags, faces and history. Photos from your phone are copied to the folder with their data and yours goes to the Archive, so the app does not upload it again. You can undo it from Changes.',
+    'Move the photos to another folder on the NAS. They keep their date, location, description, tags, faces and history. Photos from your phone are copied to the folder with their data and yours goes to the trash. Remove them from the phone first: if they are still there when the trash is emptied, the app will upload them again. You can undo it from Changes while they are in the trash.',
   move_filter: 'Search folder',
   move_folder: 'Destination folder',
   move_new_folder: 'Create a new folder inside it (optional)',

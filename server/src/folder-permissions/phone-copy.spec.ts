@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { AssetVisibility } from 'src/enum.js';
 import { planPhoneFiles } from 'src/folder-permissions/phone-copy.js';
 
 const asset = (
@@ -9,7 +8,6 @@ const asset = (
   id: 'a',
   originalPath,
   originalFileName,
-  visibility: AssetVisibility.Timeline,
   livePhotoVideoId: null,
 });
 

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import { AlbumUserRole, AssetFileType, AssetVisibility } from 'src/enum.js';
+import { AlbumUserRole, AssetFileType, AssetStatus, AssetVisibility } from 'src/enum.js';
 import type { DownloadFile } from 'src/folder-permissions/download.js';
 import type { PhoneAsset } from 'src/folder-permissions/phone-copy.js';
 import { DB } from 'src/schema/index.js';
@@ -62,7 +62,7 @@ export class FolderPermissionsAssetRepository {
     }
     return this.db
       .selectFrom('asset')
-      .select(['id', 'originalPath', 'originalFileName', 'visibility', 'livePhotoVideoId'])
+      .select(['id', 'originalPath', 'originalFileName', 'livePhotoVideoId'])
       .where('id', 'in', ids)
       .where('ownerId', '=', ownerId)
       .where('libraryId', 'is', null)
@@ -83,6 +83,19 @@ export class FolderPermissionsAssetRepository {
       .where('ownerId', '=', ownerId)
       .where('deletedAt', 'is', null)
       .execute();
+  }
+
+  async getKept(ids: string[]): Promise<string[]> {
+    if (ids.length === 0) {
+      return [];
+    }
+    const rows = await this.db
+      .selectFrom('asset')
+      .select('id')
+      .where('id', 'in', ids)
+      .where('status', 'in', [AssetStatus.Active, AssetStatus.Trashed])
+      .execute();
+    return rows.map(({ id }) => id);
   }
 
   async getForDownload(ownerIds: string[], folder: string, ids?: string[]): Promise<DownloadFile[]> {

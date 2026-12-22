@@ -22,7 +22,7 @@ import { AssetResponseDto, mapAsset } from 'src/dtos/asset-response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { PersonUserRole } from 'src/dtos/person.dto.js';
 import { TagResponseDto, mapTag } from 'src/dtos/tag.dto.js';
-import { AlbumUserRole, AssetVisibility, ImmichWorker, JobName, Permission } from 'src/enum.js';
+import { AlbumUserRole, AssetStatus, ImmichWorker, JobName, Permission } from 'src/enum.js';
 import {
   AlbumAction,
   ExistingAlbum,
@@ -1475,13 +1475,12 @@ export class FolderPermissionsService extends BaseService {
       copies.push({
         id: asset.id,
         files: written.map((path) => posix.relative(table.root, path)),
-        visibility: asset.visibility,
       });
     }
     if (copies.length === 0) {
       return copies;
     }
-    await this.importPhoneCopies(auth, table.root, library, copies);
+    await this.replacePhoneOriginals(auth, table.root, library, copies);
     const copy: PhoneCopyBody = { folder: relative, copies };
     await this.appendChange({
       at: new Date().toISOString(),
@@ -1553,7 +1552,7 @@ export class FolderPermissionsService extends BaseService {
     }
   }
 
-  private async importPhoneCopies(
+  private async replacePhoneOriginals(
     auth: AuthDto,
     root: string,
     library: { id: string; ownerId: string },
@@ -1566,20 +1565,28 @@ export class FolderPermissionsService extends BaseService {
         paths: copies.flatMap(({ files }) => files.map((file) => posix.join(root, file))),
       },
     });
-    await this.assetRepository.updateAll(
-      copies.filter(({ visibility }) => visibility === AssetVisibility.Timeline).map(({ id }) => id),
-      { visibility: AssetVisibility.Archive },
-    );
+    const ids = copies.map(({ id }) => id);
+    await this.assetRepository.updateAll(ids, { deletedAt: new Date(), status: AssetStatus.Trashed });
+    await this.eventRepository.emit('AssetTrashAll', { assetIds: ids, userId: auth.user.id });
     this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.assets(), Resource.albums()] });
   }
 
   private async undoPhoneCopy(auth: AuthDto, change: ChangeSummary) {
     const { copies } = change.body as PhoneCopyBody;
+    const kept = new Set(await this.movableAssetRepository.getKept(copies.map(({ id }) => id)));
+    if (kept.size === 0) {
+      throw new BadRequestException(
+        'The photos from the phone are no longer in the trash, so the copies in the folder are the only ones left',
+      );
+    }
     const { root } = await this.readTable();
     const library = await this.getLibrary(change.ownerId);
     const trash = posix.join(this.trashFolder, change.at.replaceAll(/[^\dA-Za-z]/g, ''));
     const removed: PhoneCopy[] = [];
     for (const copy of copies) {
+      if (!kept.has(copy.id)) {
+        continue;
+      }
       const files: string[] = [];
       for (const file of copy.files) {
         const path = posix.join(root, file);
@@ -1601,10 +1608,7 @@ export class FolderPermissionsService extends BaseService {
         removed.push({ ...copy, files });
       }
     }
-    await this.assetRepository.updateAll(
-      copies.filter(({ visibility }) => visibility === AssetVisibility.Timeline).map(({ id }) => id),
-      { visibility: AssetVisibility.Timeline },
-    );
+    await this.trashRepository.restoreAll([...kept]);
     this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.assets(), Resource.albums()] });
     await this.appendChange({
       at: new Date().toISOString(),
@@ -1617,7 +1621,7 @@ export class FolderPermissionsService extends BaseService {
       before: [],
       undoOf: change.at,
     });
-    return { restored: copies.length };
+    return { restored: kept.size };
   }
 
   private async redoPhoneCopy(auth: AuthDto, change: ChangeSummary, undo: ChangeSummary) {
@@ -1650,7 +1654,7 @@ export class FolderPermissionsService extends BaseService {
     if (restored.length === 0) {
       throw new BadRequestException('The copies could not be put back in the folder');
     }
-    await this.importPhoneCopies(auth, root, library, restored);
+    await this.replacePhoneOriginals(auth, root, library, restored);
     await this.appendChange({
       at: new Date().toISOString(),
       userId: auth.user.id,

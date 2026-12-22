@@ -1,5 +1,4 @@
 import { posix } from 'node:path';
-import { AssetVisibility } from 'src/enum.js';
 import { getFreeFileName, toFileName } from 'src/folder-permissions/contributions.js';
 
 export const PHONE_COPY_METHOD = 'PHONE_COPY';
@@ -8,13 +7,12 @@ export type PhoneAsset = {
   id: string;
   originalPath: string;
   originalFileName: string;
-  visibility: AssetVisibility;
   livePhotoVideoId: string | null;
 };
 
 export type PhoneFile = { source: string; name: string };
 
-export type PhoneCopy = { id: string; files: string[]; visibility: AssetVisibility };
+export type PhoneCopy = { id: string; files: string[] };
 
 export type PhoneCopyBody = { folder: string; copies: PhoneCopy[] };
 

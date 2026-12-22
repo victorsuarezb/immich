@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AlbumUserRole, AssetVisibility, JobName } from 'src/enum.js';
+import { AlbumUserRole, AssetStatus, JobName } from 'src/enum.js';
 import { getUnitEmail } from 'src/folder-permissions/applier-plan.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
@@ -1430,7 +1430,6 @@ describe(FolderPermissionsService.name, () => {
             id: phone,
             originalPath: join(upload, 'IMG_1234.HEIC'),
             originalFileName: 'IMG_1234.HEIC',
-            visibility: AssetVisibility.Timeline,
             livePhotoVideoId: null,
           },
         ]);
@@ -1466,6 +1465,8 @@ describe(FolderPermissionsService.name, () => {
         exif = { getExisting: vi.fn().mockResolvedValue({ keywords: false, faces: false }), write: vi.fn() };
         sut.exifFileRepository = exif;
         mocks.asset.updateAll.mockResolvedValue();
+        assets.getKept = vi.fn().mockResolvedValue([phone]);
+        mocks.trash.restoreAll.mockResolvedValue(1);
       });
 
       it('copies the photo into the folder with its data and archives the one from the phone', async () => {
@@ -1491,14 +1492,18 @@ describe(FolderPermissionsService.name, () => {
           name: JobName.LibrarySyncFiles,
           data: { libraryId: 'familia-library', paths: [copy] },
         });
-        expect(mocks.asset.updateAll).toHaveBeenCalledWith([phone], { visibility: AssetVisibility.Archive });
+        expect(mocks.asset.updateAll).toHaveBeenCalledWith([phone], {
+          deletedAt: expect.any(Date),
+          status: AssetStatus.Trashed,
+        });
+        expect(mocks.event.emit).toHaveBeenCalledWith('AssetTrashAll', { assetIds: [phone], userId: 'admin' });
         expect(appendChange).toHaveBeenCalledWith(
           expect.objectContaining({
             method: 'PHONE_COPY',
             ownerId: familiaId,
             body: {
               folder: 'Familia/Navidades 2026',
-              copies: [{ id: phone, files: ['Familia/Navidades 2026/IMG_1234.HEIC'], visibility: 'timeline' }],
+              copies: [{ id: phone, files: ['Familia/Navidades 2026/IMG_1234.HEIC'] }],
             },
           }),
         );
@@ -1510,7 +1515,6 @@ describe(FolderPermissionsService.name, () => {
             id: phone,
             originalPath: join(upload, 'IMG_1234.HEIC'),
             originalFileName: 'IMG_1234.HEIC',
-            visibility: AssetVisibility.Timeline,
             livePhotoVideoId: motion,
           },
         ]);
@@ -1523,22 +1527,26 @@ describe(FolderPermissionsService.name, () => {
         expect(files.toSorted()).toEqual(['IMG_1234.HEIC', 'IMG_1234.MOV', 'boda.jpg', 'boda.jpg.xmp']);
       });
 
-      it('leaves an archived photo archived and does not overwrite a file', async () => {
+      it('does not overwrite a file in the folder', async () => {
         await writeFile(join(nas, 'Familia', 'IMG_1234.HEIC'), 'other');
-        assets.getPhoneAssets.mockResolvedValue([
-          {
-            id: phone,
-            originalPath: join(upload, 'IMG_1234.HEIC'),
-            originalFileName: 'IMG_1234.HEIC',
-            visibility: AssetVisibility.Archive,
-            livePhotoVideoId: null,
-          },
-        ]);
 
         await sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' });
 
         expect(existsSync(join(nas, 'Familia', 'IMG_1234 (2).HEIC'))).toBe(true);
-        expect(mocks.asset.updateAll).toHaveBeenCalledWith([], { visibility: AssetVisibility.Archive });
+        const content = await readFile(join(nas, 'Familia', 'IMG_1234.HEIC'), 'utf8');
+        expect(content).toBe('other');
+      });
+
+      it('keeps the photo from the phone when it could not be copied', async () => {
+        await rm(join(upload, 'IMG_1234.HEIC'));
+
+        await expect(sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' })).resolves.toEqual({
+          moved: 0,
+          skipped: 1,
+        });
+
+        expect(mocks.asset.updateAll).not.toHaveBeenCalled();
+        expect(appendChange).not.toHaveBeenCalled();
       });
 
       it('only takes photos of the person who asks', async () => {
@@ -1564,7 +1572,8 @@ describe(FolderPermissionsService.name, () => {
           name: JobName.AssetDelete,
           data: { id: 'copy-asset', deleteOnDisk: false },
         });
-        expect(mocks.asset.updateAll).toHaveBeenLastCalledWith([phone], { visibility: AssetVisibility.Timeline });
+        expect(assets.getKept).toHaveBeenCalledWith([phone]);
+        expect(mocks.trash.restoreAll).toHaveBeenCalledWith([phone]);
         const undo = { ...appendChange.mock.calls.at(-1)[0], at: '2026-12-24T21:01:00.000Z' };
         expect(undo).toEqual(expect.objectContaining({ method: 'UNDO', undoOf: change.at }));
 
@@ -1576,8 +1585,23 @@ describe(FolderPermissionsService.name, () => {
           name: JobName.LibrarySyncFiles,
           data: { libraryId: 'familia-library', paths: [copy] },
         });
-        expect(mocks.asset.updateAll).toHaveBeenLastCalledWith([phone], { visibility: AssetVisibility.Archive });
+        expect(mocks.asset.updateAll).toHaveBeenLastCalledWith([phone], {
+          deletedAt: expect.any(Date),
+          status: AssetStatus.Trashed,
+        });
         expect(appendChange).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'REDO', redoOf: change.at }));
+      });
+
+      it('does not undo a copy once the photo from the phone has left the trash', async () => {
+        await sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' });
+        const change = { ...appendChange.mock.calls[0][0], at: '2026-12-24T21:00:00.000Z' };
+        vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change]);
+        assets.getKept.mockResolvedValue([]);
+
+        await expect(sut.undoChange(admin, change.at)).rejects.toThrow('no longer in the trash');
+
+        expect(existsSync(join(nas, 'Familia', 'IMG_1234.HEIC'))).toBe(true);
+        expect(mocks.trash.restoreAll).not.toHaveBeenCalled();
       });
 
       it('does not redo a copy over a file that took its place', async () => {
