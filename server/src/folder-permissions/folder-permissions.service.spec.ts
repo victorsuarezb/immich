@@ -194,16 +194,27 @@ describe(FolderPermissionsService.name, () => {
     mocks.person.getAll.mockImplementation(() =>
       makeStream([
         { ownerId: 'unit', personGroupId: 'guillem', faceAssetId: 'face-1' },
+        { ownerId: 'unit', personGroupId: 'isabel', faceAssetId: null },
         { ownerId: 'unit', personGroupId: 'empty', faceAssetId: null },
       ] as any),
     );
+    mocks.person.getRandomFace.mockImplementation((personGroupId) =>
+      Promise.resolve(personGroupId === 'isabel' ? ({ id: 'face-2' } as any) : undefined),
+    );
+    mocks.person.update.mockResolvedValue({} as any);
 
     await (sut as any).queueMissingPersonThumbnails('unit');
 
     expect(mocks.person.getAll).toHaveBeenCalledWith({ ownerId: 'unit', thumbnailPath: '' });
     expect(mocks.job.queueAll).toHaveBeenCalledWith([
       { name: JobName.PersonGenerateThumbnail, data: { ownerId: 'unit', personGroupId: 'guillem' } },
+      { name: JobName.PersonGenerateThumbnail, data: { ownerId: 'unit', personGroupId: 'isabel' } },
     ]);
+    expect(mocks.person.update).toHaveBeenCalledExactlyOnceWith({
+      ownerId: 'unit',
+      personGroupId: 'isabel',
+      faceAssetId: 'face-2',
+    });
   });
 
   it('lets members follow live changes of the folders they can see', async () => {

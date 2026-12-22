@@ -2348,9 +2348,15 @@ export class FolderPermissionsService extends BaseService {
   private async queueMissingPersonThumbnails(ownerId: string) {
     const jobs: JobItem[] = [];
     for await (const person of this.personRepository.getAll({ ownerId, thumbnailPath: '' })) {
-      if (person.faceAssetId) {
-        jobs.push({ name: JobName.PersonGenerateThumbnail, data: { ownerId, personGroupId: person.personGroupId } });
+      const { personGroupId } = person;
+      if (!person.faceAssetId) {
+        const face = await this.personRepository.getRandomFace(personGroupId);
+        if (!face) {
+          continue;
+        }
+        await this.personRepository.update({ ownerId, personGroupId, faceAssetId: face.id });
       }
+      jobs.push({ name: JobName.PersonGenerateThumbnail, data: { ownerId, personGroupId } });
     }
     if (jobs.length > 0) {
       await this.jobRepository.queueAll(jobs);
