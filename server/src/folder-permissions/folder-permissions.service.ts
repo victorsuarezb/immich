@@ -189,7 +189,7 @@ export class FolderPermissionsService extends BaseService {
 
   @OnEvent({ name: 'JobSuccess', workers: [ImmichWorker.Microservices] })
   onJobSuccess({ job }: ArgOf<'JobSuccess'>) {
-    if (job.name === JobName.FacialRecognition && this.table) {
+    if ((job.name === JobName.FacialRecognition || job.name === JobName.AssetExtractMetadata) && this.table) {
       clearTimeout(this.peopleSyncTimer);
       this.peopleSyncTimer = setTimeout(
         () =>

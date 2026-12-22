@@ -169,6 +169,25 @@ describe(FolderPermissionsService.name, () => {
     vi.useRealTimers();
   });
 
+  it('shares the people of the folders once faces are found or read from the files', async () => {
+    vi.useFakeTimers();
+    const table = { root: '/mnt/nas', units: [] };
+    vi.spyOn(sut as any, 'loadTable').mockResolvedValue(table);
+    const sharePeople = vi.spyOn(sut as any, 'sharePeople').mockResolvedValue(undefined);
+    const syncAlbums = vi.spyOn(sut as any, 'syncAlbums').mockResolvedValue([]);
+    (sut as any).table = table;
+
+    sut.onJobSuccess({ job: { name: JobName.AssetExtractMetadata, data: {} } as any });
+    sut.onJobSuccess({ job: { name: JobName.FacialRecognition, data: {} } as any });
+    sut.onJobSuccess({ job: { name: JobName.AssetExtractMetadata, data: {} } as any });
+    await vi.runAllTimersAsync();
+
+    expect(sharePeople).toHaveBeenCalledTimes(1);
+    expect(sharePeople).toHaveBeenCalledWith(table);
+    expect(syncAlbums).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
   it('lets members follow live changes of the folders they can see', async () => {
     (sut as any).snapshot = {
       loadedAt: Date.now(),
