@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { dump as dumpYaml } from 'js-yaml';
 import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import {
   appendFile,
   chmod,
@@ -12,6 +13,7 @@ import {
   rmdir,
   stat,
   unlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { dirname, posix } from 'node:path';
@@ -20,7 +22,7 @@ import { AssetResponseDto, mapAsset } from 'src/dtos/asset-response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { PersonUserRole } from 'src/dtos/person.dto.js';
 import { TagResponseDto, mapTag } from 'src/dtos/tag.dto.js';
-import { AlbumUserRole, ImmichWorker, JobName, Permission } from 'src/enum.js';
+import { AlbumUserRole, AssetVisibility, ImmichWorker, JobName, Permission } from 'src/enum.js';
 import {
   AlbumAction,
   ExistingAlbum,
@@ -84,7 +86,18 @@ import {
   getDownloadFolder,
   planDownloadArchives,
 } from 'src/folder-permissions/download.js';
+import { FolderExifRepository } from 'src/folder-permissions/exif-file.repository.js';
 import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
+import {
+  FileMetadataAsset,
+  getFieldValues,
+  getMetadataTarget,
+  getPersonTags,
+  isEmbedded,
+  needsExistingCheck,
+  planFileMetadata,
+} from 'src/folder-permissions/file-metadata.js';
+import { FolderMetadataRepository } from 'src/folder-permissions/file-metadata.repository.js';
 import { findDuplicateNames } from 'src/folder-permissions/people.js';
 import {
   AccessLevel,
@@ -95,6 +108,13 @@ import {
   parsePermissionTable,
   serializePermissionTable,
 } from 'src/folder-permissions/permission-table.js';
+import {
+  PHONE_COPY_METHOD,
+  PhoneAsset,
+  PhoneCopy,
+  PhoneCopyBody,
+  planPhoneFiles,
+} from 'src/folder-permissions/phone-copy.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import type { ImmichReadStream } from 'src/repositories/storage.repository.js';
 import { Resource } from 'src/resource-paths.js';
@@ -160,6 +180,12 @@ export class FolderPermissionsService extends BaseService {
 
   @Inject(FolderPermissionsAssetRepository)
   movableAssetRepository!: FolderPermissionsAssetRepository;
+
+  @Inject(FolderMetadataRepository)
+  metadataFileRepository!: FolderMetadataRepository;
+
+  @Inject(FolderExifRepository)
+  exifFileRepository!: FolderExifRepository;
 
   @OnEvent({ name: 'JobSuccess', workers: [ImmichWorker.Microservices] })
   onJobSuccess({ job }: ArgOf<'JobSuccess'>) {
@@ -930,6 +956,9 @@ export class FolderPermissionsService extends BaseService {
     if (change.fields.includes('move')) {
       return this.undoMove(auth, change);
     }
+    if (change.fields.includes('copy')) {
+      return this.undoPhoneCopy(auth, change);
+    }
     const wanted = change.body as { name?: string; birthDate?: string | null };
     return this.restoreChange(auth, change, {
       method: UNDO_METHOD,
@@ -952,6 +981,9 @@ export class FolderPermissionsService extends BaseService {
     }
     if (change.fields.includes('move')) {
       return this.undoMove(auth, change, undo);
+    }
+    if (change.fields.includes('copy')) {
+      return this.redoPhoneCopy(auth, change, undo);
     }
     const faceIds = (undo.body as { faceIds?: string[] }).faceIds;
     return this.restoreChange(auth, change, {
@@ -1389,11 +1421,14 @@ export class FolderPermissionsService extends BaseService {
       throw new BadRequestException('Choose a folder inside the archive');
     }
     const table = await this.loadTable();
+    const phoneAssets = await this.movableAssetRepository.getPhoneAssets(auth.user.id, assetIds as string[]);
+    const phoneIds = new Set(phoneAssets.map(({ id }) => id));
     const moves = await this.performMoves(
       table,
-      (assetIds as string[]).map((id) => ({ id, folder: relative })),
+      (assetIds as string[]).filter((id) => !phoneIds.has(id)).map((id) => ({ id, folder: relative })),
     );
-    const moved = moves.filter(({ id }) => assetIds.includes(id)).length;
+    const copies = await this.copyPhoneAssets(auth, table, relative, phoneAssets);
+    const moved = moves.filter(({ id }) => assetIds.includes(id)).length + copies.length;
     if (moves.length > 0) {
       const move: MoveBody = { folder: relative, moves };
       await this.appendChange({
@@ -1408,6 +1443,226 @@ export class FolderPermissionsService extends BaseService {
       });
     }
     return { moved, skipped: assetIds.length - moved };
+  }
+
+  private async copyPhoneAssets(auth: AuthDto, table: PermissionTable, relative: string, assets: PhoneAsset[]) {
+    if (assets.length === 0) {
+      return [];
+    }
+    const library = this.resolveLibrary(table, relative, await this.libraryRepository.getAll());
+    const folder = posix.join(table.root, relative);
+    await mkdir(folder, { recursive: true });
+    const taken = new Set(await readdir(folder));
+    const motions = await this.movableAssetRepository.getMotionParts(
+      auth.user.id,
+      assets.map(({ livePhotoVideoId }) => livePhotoVideoId).filter((id): id is string => id !== null),
+    );
+    const metadata = await this.getPhoneMetadata(assets.map(({ id }) => id));
+    const copies: PhoneCopy[] = [];
+    for (const asset of assets) {
+      const files = planPhoneFiles(
+        asset,
+        motions.find(({ id }) => id === asset.livePhotoVideoId),
+        taken,
+      );
+      const written = await this.copyPhoneFiles(
+        files.map(({ source, name }) => ({ source, target: posix.join(folder, name) })),
+      );
+      if (written.length === 0) {
+        continue;
+      }
+      await this.writePhoneMetadata(written[0], metadata.get(asset.id));
+      copies.push({
+        id: asset.id,
+        files: written.map((path) => posix.relative(table.root, path)),
+        visibility: asset.visibility,
+      });
+    }
+    if (copies.length === 0) {
+      return copies;
+    }
+    await this.importPhoneCopies(auth, table.root, library, copies);
+    const copy: PhoneCopyBody = { folder: relative, copies };
+    await this.appendChange({
+      at: new Date().toISOString(),
+      userId: auth.user.id,
+      email: auth.user.email,
+      ownerId: library.ownerId,
+      method: PHONE_COPY_METHOD,
+      path: '',
+      body: copy,
+      before: [],
+    });
+    return copies;
+  }
+
+  private async copyPhoneFiles(files: { source: string; target: string }[]) {
+    const written: string[] = [];
+    try {
+      for (const { source, target } of files) {
+        const { atime, mtime } = await stat(source);
+        await copyFile(source, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+        written.push(target);
+        await utimes(target, atime, mtime);
+      }
+      return written;
+    } catch (error) {
+      this.logger.error(`Folder permissions: could not copy ${files[0].source}: ${(error as Error).message}`);
+      for (const path of written) {
+        await unlink(path).catch(() => {});
+      }
+      return [];
+    }
+  }
+
+  private async getPhoneMetadata(ids: string[]) {
+    const [rows, tags, faces] = await Promise.all([
+      this.metadataFileRepository.getAssetsByIds(ids),
+      this.metadataFileRepository.getTags(ids),
+      this.metadataFileRepository.getFaces(ids),
+    ]);
+    const assets = new Map<string, FileMetadataAsset>();
+    for (const row of rows) {
+      const own = faces.filter(({ assetId }) => assetId === row.id);
+      const values = tags.filter(({ assetId }) => assetId === row.id).map(({ value }) => value);
+      const personTags = getPersonTags(
+        values,
+        own.map(({ name }) => name),
+      );
+      assets.set(row.id, { ...row, tags: values.filter((value) => !personTags.includes(value)), faces: own });
+    }
+    return assets;
+  }
+
+  private async writePhoneMetadata(path: string, asset?: FileMetadataAsset) {
+    const target = getMetadataTarget(path);
+    if (!asset || !target || !isEmbedded(target)) {
+      return;
+    }
+    try {
+      const values = getFieldValues(asset, { manageDate: asset.sidecarPath !== null });
+      const existing = needsExistingCheck(values, undefined)
+        ? await this.exifFileRepository.getExisting(path)
+        : undefined;
+      const plan = planFileMetadata(values, target, undefined, existing);
+      if (plan.fields.length > 0) {
+        await this.exifFileRepository.write(path, plan.tags);
+      }
+    } catch (error) {
+      this.logger.warn(`Folder permissions: could not write the data of ${path}: ${(error as Error).message}`);
+    }
+  }
+
+  private async importPhoneCopies(
+    auth: AuthDto,
+    root: string,
+    library: { id: string; ownerId: string },
+    copies: PhoneCopy[],
+  ) {
+    await this.jobRepository.queue({
+      name: JobName.LibrarySyncFiles,
+      data: {
+        libraryId: library.id,
+        paths: copies.flatMap(({ files }) => files.map((file) => posix.join(root, file))),
+      },
+    });
+    await this.assetRepository.updateAll(
+      copies.filter(({ visibility }) => visibility === AssetVisibility.Timeline).map(({ id }) => id),
+      { visibility: AssetVisibility.Archive },
+    );
+    this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.assets(), Resource.albums()] });
+  }
+
+  private async undoPhoneCopy(auth: AuthDto, change: ChangeSummary) {
+    const { copies } = change.body as PhoneCopyBody;
+    const { root } = await this.readTable();
+    const library = await this.getLibrary(change.ownerId);
+    const trash = posix.join(this.trashFolder, change.at.replaceAll(/[^\dA-Za-z]/g, ''));
+    const removed: PhoneCopy[] = [];
+    for (const copy of copies) {
+      const files: string[] = [];
+      for (const file of copy.files) {
+        const path = posix.join(root, file);
+        const asset = library ? await this.assetRepository.getByLibraryIdAndOriginalPath(library.id, path) : undefined;
+        try {
+          await this.moveFile(path, posix.join(trash, file));
+          files.push(file);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            this.logger.warn(`Folder permissions: could not remove ${path}: ${(error as Error).message}`);
+          }
+          continue;
+        }
+        if (asset) {
+          await this.jobRepository.queue({ name: JobName.AssetDelete, data: { id: asset.id, deleteOnDisk: false } });
+        }
+      }
+      if (files.length > 0) {
+        removed.push({ ...copy, files });
+      }
+    }
+    await this.assetRepository.updateAll(
+      copies.filter(({ visibility }) => visibility === AssetVisibility.Timeline).map(({ id }) => id),
+      { visibility: AssetVisibility.Timeline },
+    );
+    this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.assets(), Resource.albums()] });
+    await this.appendChange({
+      at: new Date().toISOString(),
+      userId: auth.user.id,
+      email: auth.user.email,
+      ownerId: change.ownerId,
+      method: UNDO_METHOD,
+      path: '',
+      body: { trash, copies: removed },
+      before: [],
+      undoOf: change.at,
+    });
+    return { restored: copies.length };
+  }
+
+  private async redoPhoneCopy(auth: AuthDto, change: ChangeSummary, undo: ChangeSummary) {
+    const { trash, copies } = undo.body as { trash: string; copies: PhoneCopy[] };
+    const { root } = await this.readTable();
+    const library = await this.getLibrary(change.ownerId);
+    if (!library) {
+      throw new BadRequestException('This folder has no library yet');
+    }
+    const restored: PhoneCopy[] = [];
+    for (const copy of copies) {
+      const files: string[] = [];
+      for (const file of copy.files) {
+        const path = posix.join(root, file);
+        if (await this.storageRepository.checkFileExists(path)) {
+          this.logger.warn(`Folder permissions: ${path} already exists, the copy stays in the trash`);
+          continue;
+        }
+        try {
+          await this.moveFile(posix.join(trash, file), path);
+          files.push(file);
+        } catch (error) {
+          this.logger.warn(`Folder permissions: could not restore ${path}: ${(error as Error).message}`);
+        }
+      }
+      if (files.length > 0) {
+        restored.push({ ...copy, files });
+      }
+    }
+    if (restored.length === 0) {
+      throw new BadRequestException('The copies could not be put back in the folder');
+    }
+    await this.importPhoneCopies(auth, root, library, restored);
+    await this.appendChange({
+      at: new Date().toISOString(),
+      userId: auth.user.id,
+      email: auth.user.email,
+      ownerId: change.ownerId,
+      method: REDO_METHOD,
+      path: '',
+      body: { copies: restored },
+      before: [],
+      redoOf: change.at,
+    });
+    return { restored: restored.length };
   }
 
   async moveFolder(auth: AuthDto, body: unknown) {

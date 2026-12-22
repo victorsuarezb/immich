@@ -1,4 +1,5 @@
 import { CONTRIBUTE_METHOD, MOVE_METHOD } from 'src/folder-permissions/contributions.js';
+import { PHONE_COPY_METHOD } from 'src/folder-permissions/phone-copy.js';
 
 export type AssetSnapshot = {
   id: string;
@@ -49,7 +50,8 @@ export type UndoField =
   | 'name'
   | 'merge'
   | 'contribution'
-  | 'move';
+  | 'move'
+  | 'copy';
 
 export const UNDO_METHOD = 'UNDO';
 export const REDO_METHOD = 'REDO';
@@ -90,6 +92,9 @@ export const getChangedFields = ({ method, path, body = {} }: Pick<ChangeEntry, 
   }
   if (method === MOVE_METHOD) {
     return ['move'] as UndoField[];
+  }
+  if (method === PHONE_COPY_METHOD) {
+    return ['copy'] as UndoField[];
   }
   const fields = new Set<UndoField>();
   const has = (key: string) => body[key] !== undefined;

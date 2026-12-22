@@ -29,7 +29,9 @@
       ? (change.body?.files?.length ?? 0)
       : change.fields.includes('move')
         ? (change.body?.moves?.length ?? 0)
-        : change.assetIds.length;
+        : change.fields.includes('copy')
+          ? (change.body?.copies?.length ?? 0)
+          : change.assetIds.length;
 
   const isWholeArchive = (change: ChangeSummary) => change.fields.includes('name') || change.fields.includes('merge');
 
@@ -125,9 +127,11 @@
                                 : `${text.moved_to}: ${change.body?.folder ?? ''}`
                               : field === 'contribution'
                                 ? `${text.contribution}: ${change.body?.folder ?? ''}`
-                                : field === 'faces'
-                                  ? faceText(change)
-                                  : text[field],
+                                : field === 'copy'
+                                  ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
+                                  : field === 'faces'
+                                    ? faceText(change)
+                                    : text[field],
                     )
                     .join(', ')}
           </td>

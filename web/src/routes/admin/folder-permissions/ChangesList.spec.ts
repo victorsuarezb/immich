@@ -109,6 +109,31 @@ describe('ChangesList', () => {
     await expect.element(screen.getByRole('button', { name: 'Deshacer' })).toBeVisible();
   });
 
+  it('describes photos copied from the phone', async () => {
+    fetchMock.mockResolvedValue(
+      Response.json([
+        change('2026-12-24T21:00:00.000Z', {
+          method: 'PHONE_COPY',
+          fields: ['copy'],
+          assetIds: [],
+          body: {
+            folder: 'Familia/Navidades 2026',
+            copies: [
+              { id: 'a', files: ['Familia/Navidades 2026/IMG_1.HEIC'] },
+              { id: 'b', files: ['Familia/Navidades 2026/IMG_2.HEIC'] },
+            ],
+          },
+        }),
+      ]),
+    );
+
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+
+    await expect.element(screen.getByText('fotos del móvil copiadas a: Familia/Navidades 2026')).toBeVisible();
+    await expect.element(screen.getByText('2', { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Deshacer' })).toBeVisible();
+  });
+
   it('describes photos moved to another folder', async () => {
     fetchMock.mockResolvedValue(
       Response.json([

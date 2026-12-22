@@ -39,6 +39,7 @@ export type ChangeSummary = {
     | 'merge'
     | 'contribution'
     | 'move'
+    | 'copy'
   >;
   body?: {
     add?: string[];
@@ -50,6 +51,7 @@ export type ChangeSummary = {
     folder?: string;
     files?: string[];
     moves?: { id: string; from: string; to: string }[];
+    copies?: { id: string; files: string[] }[];
     source?: string;
   };
   personIds?: string[];

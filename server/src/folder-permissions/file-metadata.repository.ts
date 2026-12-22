@@ -7,12 +7,50 @@ import { DB } from 'src/schema/index.js';
 
 export type MetadataAssetRow = Omit<FileMetadataAsset, 'tags' | 'faces'> & { ownerId: string };
 
+type AssetRow = Awaited<ReturnType<ReturnType<FolderMetadataRepository['selectAssets']>['execute']>>[number];
+
+const toMetadataRow = (row: AssetRow): MetadataAssetRow => ({
+  ...row,
+  sidecarPath: row.sidecarPath ?? null,
+  description: row.description ?? null,
+  dateTimeOriginal: row.dateTimeOriginal ?? null,
+  timeZone: row.timeZone ?? null,
+  lockedProperties: row.lockedProperties ?? null,
+  latitude: row.latitude ?? null,
+  longitude: row.longitude ?? null,
+  rating: row.rating ?? null,
+  orientation: row.orientation ?? null,
+  width: row.width ?? null,
+  height: row.height ?? null,
+});
+
 @Injectable()
 export class FolderMetadataRepository {
   constructor(@InjectKysely() private db: Kysely<DB>) {}
 
   async getAssets(afterId: string | null, limit: number): Promise<MetadataAssetRow[]> {
-    const rows = await this.db
+    const rows = await this.selectAssets()
+      .where('asset.libraryId', 'is not', null)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.isOffline', '=', false)
+      .where('asset.visibility', '!=', AssetVisibility.Hidden)
+      .$if(afterId !== null, (qb) => qb.where('asset.id', '>', afterId!))
+      .orderBy('asset.id')
+      .limit(limit)
+      .execute();
+    return rows.map((row) => toMetadataRow(row));
+  }
+
+  async getAssetsByIds(ids: string[]): Promise<MetadataAssetRow[]> {
+    if (ids.length === 0) {
+      return [];
+    }
+    const rows = await this.selectAssets().where('asset.id', 'in', ids).execute();
+    return rows.map((row) => toMetadataRow(row));
+  }
+
+  private selectAssets() {
+    return this.db
       .selectFrom('asset')
       .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
       .leftJoin('asset_file', (join) =>
@@ -36,29 +74,7 @@ export class FolderMetadataRepository {
         'asset_exif.orientation',
         'asset_exif.exifImageWidth as width',
         'asset_exif.exifImageHeight as height',
-      ])
-      .where('asset.libraryId', 'is not', null)
-      .where('asset.deletedAt', 'is', null)
-      .where('asset.isOffline', '=', false)
-      .where('asset.visibility', '!=', AssetVisibility.Hidden)
-      .$if(afterId !== null, (qb) => qb.where('asset.id', '>', afterId!))
-      .orderBy('asset.id')
-      .limit(limit)
-      .execute();
-    return rows.map((row) => ({
-      ...row,
-      sidecarPath: row.sidecarPath ?? null,
-      description: row.description ?? null,
-      dateTimeOriginal: row.dateTimeOriginal ?? null,
-      timeZone: row.timeZone ?? null,
-      lockedProperties: row.lockedProperties ?? null,
-      latitude: row.latitude ?? null,
-      longitude: row.longitude ?? null,
-      rating: row.rating ?? null,
-      orientation: row.orientation ?? null,
-      width: row.width ?? null,
-      height: row.height ?? null,
-    }));
+      ]);
   }
 
   async getTags(assetIds: string[]): Promise<{ assetId: string; tagId: string; value: string }[]> {

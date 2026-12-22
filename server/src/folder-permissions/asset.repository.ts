@@ -3,6 +3,7 @@ import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { AlbumUserRole, AssetFileType, AssetVisibility } from 'src/enum.js';
 import type { DownloadFile } from 'src/folder-permissions/download.js';
+import type { PhoneAsset } from 'src/folder-permissions/phone-copy.js';
 import { DB } from 'src/schema/index.js';
 
 export type MovableAsset = {
@@ -52,6 +53,35 @@ export class FolderPermissionsAssetRepository {
       ])
       .where('asset.id', 'in', ids)
       .where('asset.deletedAt', 'is', null)
+      .execute();
+  }
+
+  async getPhoneAssets(ownerId: string, ids: string[]): Promise<PhoneAsset[]> {
+    if (ids.length === 0) {
+      return [];
+    }
+    return this.db
+      .selectFrom('asset')
+      .select(['id', 'originalPath', 'originalFileName', 'visibility', 'livePhotoVideoId'])
+      .where('id', 'in', ids)
+      .where('ownerId', '=', ownerId)
+      .where('libraryId', 'is', null)
+      .where('deletedAt', 'is', null)
+      .where('isOffline', '=', false)
+      .where('visibility', 'in', [AssetVisibility.Timeline, AssetVisibility.Archive])
+      .execute();
+  }
+
+  async getMotionParts(ownerId: string, ids: string[]): Promise<{ id: string; originalPath: string }[]> {
+    if (ids.length === 0) {
+      return [];
+    }
+    return this.db
+      .selectFrom('asset')
+      .select(['id', 'originalPath'])
+      .where('id', 'in', ids)
+      .where('ownerId', '=', ownerId)
+      .where('deletedAt', 'is', null)
       .execute();
   }
 

@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AlbumUserRole, JobName } from 'src/enum.js';
+import { AlbumUserRole, AssetVisibility, JobName } from 'src/enum.js';
 import { getUnitEmail } from 'src/folder-permissions/applier-plan.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
@@ -1088,6 +1088,8 @@ describe(FolderPermissionsService.name, () => {
         ),
         getFaces: vi.fn().mockResolvedValue([{ id: 'face-1', personGroupId: ana }]),
         move: vi.fn(),
+        getPhoneAssets: vi.fn().mockResolvedValue([]),
+        getMotionParts: vi.fn().mockResolvedValue([]),
       };
       sut.movableAssetRepository = assets;
       appendChange = vi.spyOn(sut as any, 'appendChange').mockResolvedValue(undefined);
@@ -1408,6 +1410,196 @@ describe(FolderPermissionsService.name, () => {
           'Familia/Eventos/Cumple',
           'Familia/Eventos/Cumple/Tarta',
         ]);
+      });
+    });
+
+    describe('photos from the phone', () => {
+      const phone = '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b';
+      const motion = '6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b9c';
+      let upload: string;
+      let exif: any;
+
+      beforeEach(async () => {
+        upload = join(root, 'library', 'Victor', '2026', '2026-12-24');
+        await mkdir(upload, { recursive: true });
+        await writeFile(join(upload, 'IMG_1234.HEIC'), 'heic');
+        await writeFile(join(upload, 'IMG_1234.MOV'), 'mov');
+        await utimes(join(upload, 'IMG_1234.HEIC'), new Date('2026-12-24T20:00:00Z'), new Date('2026-12-24T20:00:00Z'));
+        assets.getPhoneAssets.mockResolvedValue([
+          {
+            id: phone,
+            originalPath: join(upload, 'IMG_1234.HEIC'),
+            originalFileName: 'IMG_1234.HEIC',
+            visibility: AssetVisibility.Timeline,
+            livePhotoVideoId: null,
+          },
+        ]);
+        sut.metadataFileRepository = {
+          getAssetsByIds: vi.fn().mockResolvedValue([
+            {
+              id: phone,
+              ownerId: 'admin',
+              originalPath: join(upload, 'IMG_1234.HEIC'),
+              sidecarPath: null,
+              description: 'Cena de Nochebuena',
+              dateTimeOriginal: null,
+              timeZone: null,
+              lockedProperties: null,
+              latitude: null,
+              longitude: null,
+              rating: null,
+              orientation: null,
+              width: 4000,
+              height: 3000,
+            },
+          ]),
+          getTags: vi.fn().mockResolvedValue([
+            { assetId: phone, tagId: 't1', value: 'Navidad' },
+            { assetId: phone, tagId: 't2', value: 'Ana Pérez' },
+          ]),
+          getFaces: vi
+            .fn()
+            .mockResolvedValue([
+              { assetId: phone, name: 'Ana Pérez', x1: 1, y1: 1, x2: 2, y2: 2, imageWidth: 4000, imageHeight: 3000 },
+            ]),
+        } as any;
+        exif = { getExisting: vi.fn().mockResolvedValue({ keywords: false, faces: false }), write: vi.fn() };
+        sut.exifFileRepository = exif;
+        mocks.asset.updateAll.mockResolvedValue();
+      });
+
+      it('copies the photo into the folder with its data and archives the one from the phone', async () => {
+        await expect(
+          sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia', newFolder: 'Navidades 2026' }),
+        ).resolves.toEqual({ moved: 1, skipped: 0 });
+
+        const copy = join(nas, 'Familia', 'Navidades 2026', 'IMG_1234.HEIC');
+        expect(existsSync(copy)).toBe(true);
+        expect(existsSync(join(upload, 'IMG_1234.HEIC'))).toBe(true);
+        const { mtime } = await stat(copy);
+        expect(mtime.toISOString()).toBe('2026-12-24T20:00:00.000Z');
+        expect(assets.move).not.toHaveBeenCalled();
+        expect(exif.write).toHaveBeenCalledWith(
+          copy,
+          expect.objectContaining({
+            'XMP-dc:Description': 'Cena de Nochebuena',
+            'XMP-dc:Subject': ['Navidad', 'Ana Pérez'],
+            'XMP-mwg-rs:RegionInfo': expect.anything(),
+          }),
+        );
+        expect(mocks.job.queue).toHaveBeenCalledWith({
+          name: JobName.LibrarySyncFiles,
+          data: { libraryId: 'familia-library', paths: [copy] },
+        });
+        expect(mocks.asset.updateAll).toHaveBeenCalledWith([phone], { visibility: AssetVisibility.Archive });
+        expect(appendChange).toHaveBeenCalledWith(
+          expect.objectContaining({
+            method: 'PHONE_COPY',
+            ownerId: familiaId,
+            body: {
+              folder: 'Familia/Navidades 2026',
+              copies: [{ id: phone, files: ['Familia/Navidades 2026/IMG_1234.HEIC'], visibility: 'timeline' }],
+            },
+          }),
+        );
+      });
+
+      it('copies the video of a live photo with it', async () => {
+        assets.getPhoneAssets.mockResolvedValue([
+          {
+            id: phone,
+            originalPath: join(upload, 'IMG_1234.HEIC'),
+            originalFileName: 'IMG_1234.HEIC',
+            visibility: AssetVisibility.Timeline,
+            livePhotoVideoId: motion,
+          },
+        ]);
+        assets.getMotionParts.mockResolvedValue([{ id: motion, originalPath: join(upload, 'IMG_1234.MOV') }]);
+
+        await sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' });
+
+        expect(assets.getMotionParts).toHaveBeenCalledWith('admin', [motion]);
+        const files = await readdir(join(nas, 'Familia'));
+        expect(files.toSorted()).toEqual(['IMG_1234.HEIC', 'IMG_1234.MOV', 'boda.jpg', 'boda.jpg.xmp']);
+      });
+
+      it('leaves an archived photo archived and does not overwrite a file', async () => {
+        await writeFile(join(nas, 'Familia', 'IMG_1234.HEIC'), 'other');
+        assets.getPhoneAssets.mockResolvedValue([
+          {
+            id: phone,
+            originalPath: join(upload, 'IMG_1234.HEIC'),
+            originalFileName: 'IMG_1234.HEIC',
+            visibility: AssetVisibility.Archive,
+            livePhotoVideoId: null,
+          },
+        ]);
+
+        await sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' });
+
+        expect(existsSync(join(nas, 'Familia', 'IMG_1234 (2).HEIC'))).toBe(true);
+        expect(mocks.asset.updateAll).toHaveBeenCalledWith([], { visibility: AssetVisibility.Archive });
+      });
+
+      it('only takes photos of the person who asks', async () => {
+        await sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' });
+
+        expect(assets.getPhoneAssets).toHaveBeenCalledWith('admin', [phone]);
+      });
+
+      it('undoes and redoes a copy from the phone', async () => {
+        await sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia', newFolder: 'Navidades 2026' });
+        const change = { ...appendChange.mock.calls[0][0], at: '2026-12-24T21:00:00.000Z' };
+        vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change]);
+        const copy = join(nas, 'Familia', 'Navidades 2026', 'IMG_1234.HEIC');
+        mocks.asset.getByLibraryIdAndOriginalPath.mockResolvedValue({ id: 'copy-asset' } as any);
+        (sut as any).trashFolder = join(root, 'trash');
+
+        await expect(sut.undoChange(admin, change.at)).resolves.toEqual({ restored: 1 });
+
+        expect(existsSync(copy)).toBe(false);
+        expect(existsSync(join(upload, 'IMG_1234.HEIC'))).toBe(true);
+        expect(mocks.asset.getByLibraryIdAndOriginalPath).toHaveBeenCalledWith('familia-library', copy);
+        expect(mocks.job.queue).toHaveBeenCalledWith({
+          name: JobName.AssetDelete,
+          data: { id: 'copy-asset', deleteOnDisk: false },
+        });
+        expect(mocks.asset.updateAll).toHaveBeenLastCalledWith([phone], { visibility: AssetVisibility.Timeline });
+        const undo = { ...appendChange.mock.calls.at(-1)[0], at: '2026-12-24T21:01:00.000Z' };
+        expect(undo).toEqual(expect.objectContaining({ method: 'UNDO', undoOf: change.at }));
+
+        vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change, undo]);
+        await expect(sut.redoChange(admin, change.at)).resolves.toEqual({ restored: 1 });
+
+        expect(existsSync(copy)).toBe(true);
+        expect(mocks.job.queue).toHaveBeenLastCalledWith({
+          name: JobName.LibrarySyncFiles,
+          data: { libraryId: 'familia-library', paths: [copy] },
+        });
+        expect(mocks.asset.updateAll).toHaveBeenLastCalledWith([phone], { visibility: AssetVisibility.Archive });
+        expect(appendChange).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'REDO', redoOf: change.at }));
+      });
+
+      it('does not redo a copy over a file that took its place', async () => {
+        await sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' });
+        const change = { ...appendChange.mock.calls[0][0], at: '2026-12-24T21:00:00.000Z' };
+        vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change]);
+        (sut as any).trashFolder = join(root, 'trash');
+        await sut.undoChange(admin, change.at);
+        const undo = { ...appendChange.mock.calls.at(-1)[0], at: '2026-12-24T21:01:00.000Z' };
+        await writeFile(join(nas, 'Familia', 'IMG_1234.HEIC'), 'new');
+        vi.spyOn(sut as any, 'readChanges').mockResolvedValue([change, undo]);
+
+        await expect(sut.redoChange(admin, change.at)).rejects.toThrow('could not be put back');
+        const content = await readFile(join(nas, 'Familia', 'IMG_1234.HEIC'), 'utf8');
+        expect(content).toBe('new');
+      });
+
+      it('refuses to copy into a folder without its own library', async () => {
+        await expect(sut.moveAssets(admin, { assetIds: [phone], folder: 'Otra' })).rejects.toThrow(
+          'No library imports',
+        );
+        expect(existsSync(join(nas, 'Otra'))).toBe(false);
       });
     });
   });
