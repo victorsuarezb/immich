@@ -16,7 +16,7 @@ const row = (overrides: Partial<MetadataAssetRow> = {}): MetadataAssetRow => ({
   description: 'Cumpleaños',
   dateTimeOriginal: null,
   timeZone: null,
-  lockedProperties: null,
+  lockedProperties: ['description'],
   latitude: null,
   longitude: null,
   rating: null,
@@ -47,7 +47,7 @@ describe(FolderMetadataService.name, () => {
     getFaces: ReturnType<typeof vi.fn>;
     removeTags: ReturnType<typeof vi.fn>;
   };
-  let exif: { write: ReturnType<typeof vi.fn>; getExisting: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> };
+  let exif: { write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> };
 
   const idle = { active: 0, waiting: 0, delayed: 0, completed: 0, failed: 0 };
 
@@ -64,13 +64,13 @@ describe(FolderMetadataService.name, () => {
     };
     exif = {
       write: vi.fn().mockResolvedValue(undefined),
-      getExisting: vi.fn().mockResolvedValue({ keywords: false, faces: false }),
       end: vi.fn(),
     };
     sut.metadataFileRepository = files as any;
     sut.exifFileRepository = exif as any;
     mocks.job.getJobCounts.mockResolvedValue(idle);
     mocks.storage.checkFileExists.mockResolvedValue(true);
+    mocks.metadata.readTags.mockResolvedValue({ SourceFile: 'photo' } as any);
     mocks.asset.upsertFile.mockResolvedValue();
     mocks.asset.deleteFile.mockResolvedValue();
     mocks.asset.upsertExif.mockResolvedValue();
@@ -218,17 +218,53 @@ describe(FolderMetadataService.name, () => {
     );
   });
 
-  it('clears keywords left by older tools only after checking the file', async () => {
-    serve([row({ description: null })]);
-    exif.getExisting.mockResolvedValue({ keywords: true, faces: false });
+  it('leaves alone the photos nobody edited in Immich', async () => {
+    serve([row({ lockedProperties: null, rating: 4, latitude: 39.47, longitude: -0.37 })]);
 
-    await sut.run('manual');
+    await expect(sut.preview()).resolves.toMatchObject({ checked: 1, written: 0, samples: [] });
+    await expect(sut.run('nightly')).resolves.toMatchObject({ checked: 1, written: 0 });
 
-    expect(exif.getExisting).toHaveBeenCalledWith('/mnt/nas/Familia/IMG_1.jpg');
-    expect(exif.write).toHaveBeenCalledWith(
-      '/mnt/nas/Familia/IMG_1.jpg',
-      expect.objectContaining({ 'XMP-dc:Subject': null, 'IPTC:Keywords': null }),
+    expect(mocks.metadata.readTags).not.toHaveBeenCalled();
+    expect(exif.write).not.toHaveBeenCalled();
+  });
+
+  it('writes the edited field and leaves the rest of the photo as it was', async () => {
+    serve([row({ rating: 4 })]);
+    mocks.metadata.readTags.mockResolvedValue({ SourceFile: 'photo', Rating: 4, ImageDescription: 'DCIM' } as any);
+
+    await sut.run('nightly');
+
+    const [, tags] = exif.write.mock.calls[0];
+    expect(tags).toMatchObject({ 'EXIF:ImageDescription': 'Cumpleaños' });
+    expect(Object.keys(tags).some((key) => key.includes('Rating'))).toBe(false);
+  });
+
+  it('keeps the people Lightroom left in the photo, also after naming and removing someone', async () => {
+    const Area = { X: 0.9, Y: 0.9, W: 0.05, H: 0.05, Unit: 'normalized' };
+    mocks.metadata.readTags.mockResolvedValue({
+      SourceFile: 'photo',
+      ImageDescription: 'Cumpleaños',
+      RegionInfo: { RegionList: [{ Name: 'Carmen', Type: 'Face', Area }] },
+    } as any);
+    serve([row({ lockedProperties: null })]);
+    files.getFaces.mockResolvedValue([face]);
+    await sut.run('nightly');
+    files.getFaces.mockResolvedValue([]);
+    await sut.run('nightly');
+
+    const names = exif.write.mock.calls.map(([, tags]) =>
+      tags['XMP-mwg-rs:RegionInfo'].RegionList.map(({ Name }: { Name: string }) => Name),
     );
+    expect(names).toEqual([[face.name, 'Carmen'], ['Carmen']]);
+    expect(mocks.metadata.readTags).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not write into a photo it could not read', async () => {
+    serve([row()]);
+    mocks.metadata.readTags.mockResolvedValue({} as any);
+
+    await expect(sut.run('nightly')).resolves.toMatchObject({ failed: 1, written: 0 });
+    expect(exif.write).not.toHaveBeenCalled();
   });
 
   it('previews without changing anything', async () => {

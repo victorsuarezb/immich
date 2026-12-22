@@ -1680,7 +1680,8 @@ describe(FolderPermissionsService.name, () => {
               { assetId: phone, name: 'Ana Pérez', x1: 1, y1: 1, x2: 2, y2: 2, imageWidth: 4000, imageHeight: 3000 },
             ]),
         } as any;
-        exif = { getExisting: vi.fn().mockResolvedValue({ keywords: false, faces: false }), write: vi.fn() };
+        exif = { write: vi.fn() };
+        mocks.metadata.readTags.mockResolvedValue({ SourceFile: 'photo' } as any);
         sut.exifFileRepository = exif;
         mocks.asset.updateAll.mockResolvedValue();
         assets.getKept = vi.fn().mockResolvedValue([phone]);

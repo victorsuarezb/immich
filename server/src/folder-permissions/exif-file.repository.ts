@@ -3,9 +3,6 @@ import { ExifTool, WriteTags } from 'exiftool-vendored';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ExistingData } from 'src/folder-permissions/file-metadata.js';
-
-const hasValues = (value: unknown) => (Array.isArray(value) ? value.length > 0 : value !== undefined && value !== '');
 
 export const WINDOWS_VIDEO_CONFIG = String.raw`%Image::ExifTool::UserDefined = (
     'Image::ExifTool::Microsoft::Xtra' => {
@@ -56,16 +53,6 @@ export class FolderExifRepository {
       });
     }
     return this.exiftool;
-  }
-
-  async getExisting(path: string): Promise<ExistingData> {
-    const tags = (await this.tool.read(path)) as Record<string, unknown>;
-    return {
-      keywords: ['Subject', 'Keywords', 'TagsList', 'HierarchicalSubject', 'Category'].some((key) =>
-        hasValues(tags[key]),
-      ),
-      faces: hasValues(tags.RegionInfo) || hasValues(tags.RegionInfoMP),
-    };
   }
 
   async write(path: string, tags: Record<string, unknown>) {

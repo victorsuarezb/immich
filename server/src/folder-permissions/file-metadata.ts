@@ -45,7 +45,9 @@ export type FileMetadataAsset = {
 };
 
 export type FileDate = { local: string; offset: string | null };
-export type FileRegion = { name: string; x: number; y: number; w: number; h: number };
+export type FileRegion = { name: string; x: number; y: number; w: number; h: number; type?: string };
+export type ForeignData = { words: string[]; regions: FileRegion[]; width: number; height: number };
+export type FileBaseline = { hashes: FieldHashes; foreign?: ForeignData };
 
 export type FieldValues = {
   description: string | null;
@@ -55,8 +57,6 @@ export type FieldValues = {
   keywords: { tags: string[]; people: string[] } | null;
   faces: { width: number; height: number; regions: FileRegion[] } | null;
 };
-
-export type ExistingData = { keywords: boolean; faces: boolean };
 
 export type FilePlan = {
   fields: MetadataField[];
@@ -69,7 +69,6 @@ const HEIF_EXTENSIONS = new Set(['.heic', '.heif', '.hif']);
 const XMP_EXTENSIONS = new Set(['.png']);
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.m4v', '.mov']);
 const NONE = 'none';
-const CLEARED_IF_WRITTEN = new Set<MetadataField>(['description', 'gps', 'rating']);
 const PEOPLE_TAG_PARENTS = new Set(['people', 'personas']);
 
 export const getMetadataTarget = (path: string): MetadataTarget | null => {
@@ -221,9 +220,114 @@ export const getFieldHashes = (values: FieldValues): Required<FieldHashes> => ({
 const wasWritten = (previous: FieldHashes | undefined, field: MetadataField) =>
   previous?.[field] !== undefined && previous[field] !== NONE;
 
-export const needsExistingCheck = (values: FieldValues, previous: FieldHashes | undefined) =>
-  (values.keywords === null && previous?.keywords === undefined) ||
-  (values.faces === null && previous?.faces === undefined);
+export const isUntouched = (
+  asset: Pick<FileMetadataAsset, 'sidecarPath' | 'lockedProperties' | 'faces'>,
+  previous: FieldHashes | undefined,
+) =>
+  !previous &&
+  asset.sidecarPath === null &&
+  !asset.lockedProperties?.length &&
+  asset.faces.every(({ name }) => !name.trim());
+
+const toList = (value: unknown): string[] =>
+  value === undefined || value === null ? [] : (Array.isArray(value) ? value : [value]).map(String);
+
+const getFileTags = (tags: Record<string, unknown>) => {
+  if (tags.TagsList) {
+    return toList(tags.TagsList);
+  }
+  if (tags.HierarchicalSubject) {
+    return toList(tags.HierarchicalSubject).map((tag) =>
+      tag
+        .split('|')
+        .map((part) => part.replaceAll('/', '|'))
+        .join('/'),
+    );
+  }
+  return toList(tags.Keywords);
+};
+
+type RawArea = { X?: unknown; Y?: unknown; W?: unknown; H?: unknown; Unit?: string };
+type RawRegions = {
+  AppliedToDimensions?: { W?: unknown; H?: unknown };
+  RegionList?: { Area?: RawArea; Name?: unknown; Type?: string }[];
+};
+type RawMicrosoftRegions = { Regions?: { PersonDisplayName?: unknown; Rectangle?: string }[] };
+
+const getFileRegions = (tags: Record<string, unknown>) => {
+  const info = (tags.RegionInfo ?? {}) as RawRegions;
+  const width = Number(info.AppliedToDimensions?.W) || 0;
+  const height = Number(info.AppliedToDimensions?.H) || 0;
+  const regions: FileRegion[] = toArray(info.RegionList).map(({ Area, Name, Type }) => {
+    const isPixel = Area?.Unit === 'pixel' && width > 0 && height > 0;
+    const [scaleX, scaleY] = isPixel ? [width, height] : [1, 1];
+    return {
+      name: String(Name ?? '').trim(),
+      x: Number(Area?.X) / scaleX,
+      y: Number(Area?.Y) / scaleY,
+      w: Number(Area?.W ?? 0) / scaleX,
+      h: Number(Area?.H ?? 0) / scaleY,
+      ...(Type && Type !== 'Face' && { type: Type }),
+    };
+  });
+  for (const region of toArray((tags.RegionInfoMP as RawMicrosoftRegions | undefined)?.Regions)) {
+    const name = String(region.PersonDisplayName ?? '').trim();
+    const [left, top, w, h] = (region.Rectangle ?? '').split(',').map(Number);
+    if (name && regions.every((item) => !isSameName(item.name, name))) {
+      regions.push({ name, x: left + w / 2, y: top + h / 2, w, h });
+    }
+  }
+  return {
+    width,
+    height,
+    regions: regions.filter(({ x, y, w, h }) => [x, y, w, h].every((value) => Number.isFinite(value))),
+  };
+};
+
+const toArray = <T>(value: T[] | T | undefined): T[] =>
+  value === undefined ? [] : Array.isArray(value) ? value : [value];
+
+const isSameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+const withoutKnown = (foreign: FileRegion[], known: FileRegion[]) =>
+  foreign.filter((region) =>
+    known.every(
+      (face) =>
+        !(
+          isSameName(face.name, region.name) ||
+          (Math.abs(face.x - region.x) <= face.w / 2 && Math.abs(face.y - region.y) <= face.h / 2)
+        ),
+    ),
+  );
+
+export const getFileBaseline = (tags: Record<string, unknown>, values: FieldValues): FileBaseline => {
+  if (!tags.SourceFile) {
+    throw new Error('Could not read the data already in the file');
+  }
+  const rating = Number(tags.Rating);
+  const fileTags = unique(getFileTags(tags)).toSorted();
+  const latitude = Number(tags.GPSLatitude ?? NaN);
+  const longitude = Number(tags.GPSLongitude ?? NaN);
+  const hasGps = Number.isFinite(latitude) && Number.isFinite(longitude) && !(latitude === 0 && longitude === 0);
+  const { date: _, ...hashes } = getFieldHashes({
+    description: String(tags.ImageDescription || tags.Description || '').trim() || null,
+    date: null,
+    gps: hasGps ? { latitude, longitude } : null,
+    rating: rating >= 1 && rating <= 5 ? Math.round(rating) : null,
+    keywords: fileTags.length > 0 ? { tags: fileTags, people: [] } : null,
+    faces: null,
+  });
+  const known = new Set([...fileTags, ...tagParts(fileTags), ...(values.keywords?.people ?? [])]);
+  const words = unique([...toList(tags.Keywords), ...toList(tags.Subject)]).filter((word) => !known.has(word));
+  const { regions: all, width, height } = getFileRegions(tags);
+  const regions = withoutKnown(all, values.faces?.regions ?? []);
+  return words.length > 0 || regions.length > 0 ? { hashes, foreign: { words, regions, width, height } } : { hashes };
+};
+
+export const getUnreadBaseline = (values: FieldValues): FileBaseline => {
+  const { description, gps, rating } = getFieldHashes(values);
+  return { hashes: { description, gps, rating } };
+};
 
 const toPercent = (rating: number) => [0, 1, 25, 50, 75, 99][rating];
 
@@ -303,10 +407,10 @@ const ratingTags = (target: MetadataTarget, rating: number | null) => {
   }
 };
 
-const keywordTags = (target: MetadataTarget, keywords: FieldValues['keywords']) => {
+const keywordTags = (target: MetadataTarget, keywords: FieldValues['keywords'], foreign: string[]) => {
   const tags = keywords?.tags ?? [];
   const people = keywords?.people ?? [];
-  const words = orNull(unique([...tagParts(tags), ...people]));
+  const words = orNull(unique([...tagParts(tags), ...people, ...foreign]));
   const xmp = {
     'XMP-dc:Subject': words,
     'XMP-digiKam:TagsList': orNull(tags),
@@ -314,7 +418,7 @@ const keywordTags = (target: MetadataTarget, keywords: FieldValues['keywords']) 
   };
   switch (target) {
     case MetadataTarget.Full: {
-      return { ...xmp, 'IPTC:Keywords': orNull(tagParts(tags)) };
+      return { ...xmp, 'IPTC:Keywords': orNull(unique([...tagParts(tags), ...foreign])) };
     }
     case MetadataTarget.Video: {
       return {
@@ -330,27 +434,33 @@ const keywordTags = (target: MetadataTarget, keywords: FieldValues['keywords']) 
   }
 };
 
-const faceTags = (faces: FieldValues['faces']) => {
-  if (!faces) {
+const faceTags = (faces: FieldValues['faces'], foreign: ForeignData | undefined) => {
+  const known = faces?.regions ?? [];
+  const regions = [...known, ...withoutKnown(foreign?.regions ?? [], known)];
+  if (regions.length === 0) {
     return { 'XMP-mwg-rs:RegionInfo': null, 'XMP-MP:RegionInfoMP': null };
   }
+  const people = regions.filter(({ name, type }) => name && !type);
   return {
     'XMP-mwg-rs:RegionInfo': {
-      AppliedToDimensions: { W: faces.width, H: faces.height, Unit: 'pixel' },
-      RegionList: faces.regions.map((region) => ({
+      AppliedToDimensions: { W: faces?.width ?? foreign?.width, H: faces?.height ?? foreign?.height, Unit: 'pixel' },
+      RegionList: regions.map((region) => ({
         Area: { X: region.x, Y: region.y, W: region.w, H: region.h, Unit: 'normalized' },
-        Name: region.name,
-        Type: 'Face',
+        ...(region.name && { Name: region.name }),
+        Type: region.type ?? 'Face',
       })),
     },
-    'XMP-MP:RegionInfoMP': {
-      Regions: faces.regions.map((region) => ({
-        PersonDisplayName: region.name,
-        Rectangle: [region.x - region.w / 2, region.y - region.h / 2, region.w, region.h]
-          .map((value) => formatDecimal(round(value)))
-          .join(', '),
-      })),
-    },
+    'XMP-MP:RegionInfoMP':
+      people.length === 0
+        ? null
+        : {
+            Regions: people.map((region) => ({
+              PersonDisplayName: region.name,
+              Rectangle: [region.x - region.w / 2, region.y - region.h / 2, region.w, region.h]
+                .map((value) => formatDecimal(round(value)))
+                .join(', '),
+            })),
+          },
   };
 };
 
@@ -359,7 +469,6 @@ const shouldWrite = (
   values: FieldValues,
   hashes: Required<FieldHashes>,
   previous: FieldHashes | undefined,
-  existing: ExistingData | undefined,
 ) => {
   if (previous?.[field] === hashes[field]) {
     return false;
@@ -367,26 +476,19 @@ const shouldWrite = (
   if (values[field] !== null) {
     return true;
   }
-  if (field === 'date') {
-    return false;
-  }
-  if (CLEARED_IF_WRITTEN.has(field)) {
-    return wasWritten(previous, field);
-  }
-  return wasWritten(previous, field) || (previous?.[field] === undefined && !!existing?.[field as keyof ExistingData]);
+  return field !== 'date' && wasWritten(previous, field);
 };
 
 export const planFileMetadata = (
   fieldValues: FieldValues,
   target: MetadataTarget,
   previous: FieldHashes | undefined,
-  existing?: ExistingData,
+  foreign?: ForeignData,
 ): FilePlan => {
   const values = target === MetadataTarget.Video ? { ...fieldValues, faces: null } : fieldValues;
   const hashes = getFieldHashes(values);
   const fields = METADATA_FIELDS.filter(
-    (field) =>
-      !(field === 'faces' && target === MetadataTarget.Video) && shouldWrite(field, values, hashes, previous, existing),
+    (field) => !(field === 'faces' && target === MetadataTarget.Video) && shouldWrite(field, values, hashes, previous),
   );
   const tags: Record<string, unknown> = {};
   for (const field of fields) {
@@ -411,11 +513,11 @@ export const planFileMetadata = (
         break;
       }
       case 'keywords': {
-        Object.assign(tags, keywordTags(target, values.keywords));
+        Object.assign(tags, keywordTags(target, values.keywords, foreign?.words ?? []));
         break;
       }
       case 'faces': {
-        Object.assign(tags, faceTags(values.faces));
+        Object.assign(tags, faceTags(values.faces, foreign));
         break;
       }
     }

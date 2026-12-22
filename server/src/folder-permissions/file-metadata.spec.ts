@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   FileMetadataAsset,
   MetadataTarget,
-  getFieldHashes,
   getFieldValues,
+  getFileBaseline,
   getImmichSidecar,
   getMetadataTarget,
   getPersonTags,
   getWritePath,
-  needsExistingCheck,
+  isUntouched,
   planFileMetadata,
   toStoredRegion,
 } from 'src/folder-permissions/file-metadata.js';
@@ -276,7 +276,7 @@ describe('planFileMetadata', () => {
 
   it('writes nothing again when nothing changed', () => {
     const values = getFieldValues(asset({ description: 'x', faces: [face] }));
-    const first = planFileMetadata(values, MetadataTarget.Full, undefined, { keywords: false, faces: false });
+    const first = planFileMetadata(values, MetadataTarget.Full, undefined);
     const second = planFileMetadata(values, MetadataTarget.Full, first.hashes);
     expect(second.fields).toEqual([]);
     expect(second.hashes).toEqual(first.hashes);
@@ -302,25 +302,8 @@ describe('planFileMetadata', () => {
     expect(cleared.fields).toContain('description');
     expect(cleared.tags['EXIF:ImageDescription']).toBeNull();
 
-    const untouched = planFileMetadata(getFieldValues(asset()), MetadataTarget.Full, undefined, {
-      keywords: false,
-      faces: false,
-    });
+    const untouched = planFileMetadata(getFieldValues(asset()), MetadataTarget.Full, undefined);
     expect(untouched.fields).toEqual([]);
-  });
-
-  it('clears old keywords and regions when Immich has none', () => {
-    const plan = planFileMetadata(getFieldValues(asset()), MetadataTarget.Full, undefined, {
-      keywords: true,
-      faces: true,
-    });
-    expect(plan.fields).toEqual(['keywords', 'faces']);
-    expect(plan.tags).toMatchObject({
-      'XMP-dc:Subject': null,
-      'XMP-lr:HierarchicalSubject': null,
-      'IPTC:Keywords': null,
-      'XMP-mwg-rs:RegionInfo': null,
-    });
   });
 
   it('never removes a date', () => {
@@ -329,12 +312,100 @@ describe('planFileMetadata', () => {
     const later = planFileMetadata(getFieldValues(asset()), MetadataTarget.Full, first.hashes);
     expect(later.fields).not.toContain('date');
   });
+});
 
-  it('checks the file only when it may hold old keywords or regions', () => {
-    const empty = getFieldValues(asset());
-    expect(needsExistingCheck(empty, undefined)).toBe(true);
-    expect(needsExistingCheck(empty, getFieldHashes(empty))).toBe(false);
-    expect(needsExistingCheck(getFieldValues(asset({ tags: ['x'], faces: [face] })), undefined)).toBe(false);
+const region = (name: string, x: number) => ({
+  Name: name,
+  Type: 'Face',
+  Area: { X: x, Y: 0.5, W: 0.1, H: 0.1, Unit: 'normalized' },
+});
+
+describe('getFileBaseline', () => {
+  const file = {
+    SourceFile: '/mnt/nas/IMG_1.jpg',
+    ImageDescription: 'OLYMPUS DIGITAL CAMERA         ',
+    Rating: 4,
+    GPSLatitude: 39.47,
+    GPSLongitude: -0.37,
+    HierarchicalSubject: ['Lugares|Playa'],
+    Keywords: ['Playa', 'Verano'],
+    Subject: ['Playa', 'Verano'],
+    RegionInfo: { AppliedToDimensions: { W: 800, H: 600 }, RegionList: [region('Carmen', 0.9)] },
+  };
+  const read = {
+    description: 'OLYMPUS DIGITAL CAMERA',
+    rating: 4,
+    latitude: 39.47,
+    longitude: -0.37,
+    tags: ['Lugares/Playa'],
+  };
+
+  it('writes nothing that Immich only read from the file', () => {
+    const values = getFieldValues(asset(read));
+    const { hashes, foreign } = getFileBaseline(file, values);
+    expect(planFileMetadata(values, MetadataTarget.Full, hashes, foreign).fields).toEqual([]);
+  });
+
+  it('only writes what was edited in Immich', () => {
+    const values = getFieldValues(asset({ ...read, rating: null, description: 'La abuela en Londres' }));
+    const { hashes, foreign } = getFileBaseline(file, values);
+    const plan = planFileMetadata(values, MetadataTarget.Full, hashes, foreign);
+    expect(plan.fields).toEqual(['description', 'rating']);
+    expect(plan.tags).toMatchObject({ 'EXIF:ImageDescription': 'La abuela en Londres', 'XMP-xmp:Rating': null });
+  });
+
+  it('keeps the people and keywords of the file that Immich does not know', () => {
+    const values = getFieldValues(asset({ ...read, tags: ['Boda'], faces: [face] }));
+    const { hashes, foreign } = getFileBaseline(file, values);
+    const plan = planFileMetadata(values, MetadataTarget.Full, hashes, foreign);
+    expect(plan.fields).toEqual(['keywords', 'faces']);
+    expect(plan.tags['XMP-dc:Subject']).toEqual(['Boda', face.name, 'Verano']);
+    expect(plan.tags['IPTC:Keywords']).toEqual(['Boda', 'Verano']);
+    expect(plan.tags['XMP-mwg-rs:RegionInfo']).toMatchObject({ RegionList: [{ Name: face.name }, { Name: 'Carmen' }] });
+    expect(plan.tags['XMP-MP:RegionInfoMP']).toMatchObject({
+      Regions: [{ PersonDisplayName: face.name }, { PersonDisplayName: 'Carmen' }],
+    });
+
+    const removed = planFileMetadata(getFieldValues(asset(read)), MetadataTarget.Full, plan.hashes, foreign);
+    expect(removed.tags['XMP-mwg-rs:RegionInfo']).toMatchObject({ RegionList: [{ Name: 'Carmen' }] });
+  });
+
+  it('replaces a face of the file when Immich names the same person or the same spot', () => {
+    const values = getFieldValues(asset({ faces: [face] }));
+    const [{ x, y }] = values.faces!.regions;
+    const spot = { ...region('Anita', x), Area: { X: x, Y: y, W: 0.1, H: 0.1, Unit: 'normalized' } };
+    const tags = { ...file, RegionInfo: { RegionList: [spot, region(face.name.toUpperCase(), 0.95)] } };
+    expect(getFileBaseline(tags, values).foreign?.regions).toEqual([]);
+  });
+
+  it('reads the faces of Windows and the ones measured in pixels', () => {
+    const tags = {
+      SourceFile: 'a',
+      RegionInfo: {
+        AppliedToDimensions: { W: 800, H: 600 },
+        RegionList: [{ Name: 'Luis', Area: { X: 400, Y: 300, W: 80, H: 60, Unit: 'pixel' } }],
+      },
+      RegionInfoMP: { Regions: [{ PersonDisplayName: 'Carmen', Rectangle: '0.25, 0.25, 0.5, 0.5' }] },
+    };
+    expect(getFileBaseline(tags, getFieldValues(asset())).foreign?.regions).toEqual([
+      { name: 'Luis', x: 0.5, y: 0.5, w: 0.1, h: 0.1 },
+      { name: 'Carmen', x: 0.5, y: 0.5, w: 0.5, h: 0.5 },
+    ]);
+  });
+
+  it('refuses to guess when the file could not be read', () => {
+    expect(() => getFileBaseline({}, getFieldValues(asset()))).toThrow('Could not read');
+  });
+});
+
+describe('isUntouched', () => {
+  it('is a photo nobody edited or named anyone in, and never written before', () => {
+    expect(isUntouched(asset({ description: 'x' }), undefined)).toBe(true);
+    expect(isUntouched(asset({ faces: [{ ...face, name: '' }] }), undefined)).toBe(true);
+    expect(isUntouched(asset({ faces: [face] }), undefined)).toBe(false);
+    expect(isUntouched(asset({ sidecarPath: '/a.jpg.xmp' }), undefined)).toBe(false);
+    expect(isUntouched(asset({ lockedProperties: ['rating'] }), undefined)).toBe(false);
+    expect(isUntouched(asset(), { description: 'none' })).toBe(false);
   });
 });
 

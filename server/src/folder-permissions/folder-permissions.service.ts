@@ -91,10 +91,10 @@ import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.rep
 import {
   FileMetadataAsset,
   getFieldValues,
+  getFileBaseline,
   getMetadataTarget,
   getPersonTags,
   isEmbedded,
-  needsExistingCheck,
   planFileMetadata,
 } from 'src/folder-permissions/file-metadata.js';
 import { FolderMetadataRepository } from 'src/folder-permissions/file-metadata.repository.js';
@@ -1564,10 +1564,11 @@ export class FolderPermissionsService extends BaseService {
     }
     try {
       const values = getFieldValues(asset, { manageDate: asset.sidecarPath !== null });
-      const existing = needsExistingCheck(values, undefined)
-        ? await this.exifFileRepository.getExisting(path)
-        : undefined;
-      const plan = planFileMetadata(values, target, undefined, existing);
+      const { hashes, foreign } = getFileBaseline(
+        (await this.metadataRepository.readTags(path)) as Record<string, unknown>,
+        values,
+      );
+      const plan = planFileMetadata(values, target, hashes, foreign);
       if (plan.fields.length > 0) {
         await this.exifFileRepository.write(path, plan.tags);
       }

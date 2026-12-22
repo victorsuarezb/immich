@@ -5,17 +5,21 @@ import { OnEvent } from 'src/decorators.js';
 import { AssetFileType, ImmichWorker, QueueName } from 'src/enum.js';
 import { FolderExifRepository } from 'src/folder-permissions/exif-file.repository.js';
 import {
-  ExistingData,
   FieldHashes,
+  FieldValues,
+  FileBaseline,
+  ForeignData,
   MetadataField,
   MetadataTarget,
   getFieldValues,
+  getFileBaseline,
   getImmichSidecar,
   getMetadataTarget,
   getPersonTags,
+  getUnreadBaseline,
   getWritePath,
   isEmbedded,
-  needsExistingCheck,
+  isUntouched,
   planFileMetadata,
 } from 'src/folder-permissions/file-metadata.js';
 import { FolderMetadataRepository, MetadataAssetRow } from 'src/folder-permissions/file-metadata.repository.js';
@@ -79,7 +83,7 @@ export type MetadataPreview = MetadataCounts & {
   samples: MetadataSample[];
 };
 
-type StoredHashes = FieldHashes & { target?: MetadataTarget };
+type StoredHashes = FieldHashes & { target?: MetadataTarget; foreign?: ForeignData };
 type MetadataState = { assets: Record<string, StoredHashes> };
 
 type AssetOutcome = { sample: MetadataSample | null; failed?: string };
@@ -289,6 +293,10 @@ export class FolderMetadataService extends BaseService {
       return { sample: null };
     }
     const faces = batch.faces.filter((face) => face.assetId === asset.id);
+    const stored = state.assets[asset.id];
+    if (isUntouched({ ...asset, faces }, stored)) {
+      return { sample: null };
+    }
     const allTags = batch.tags.filter((tag) => tag.assetId === asset.id);
     const personTags = getPersonTags(
       allTags.map(({ value }) => value),
@@ -300,7 +308,6 @@ export class FolderMetadataService extends BaseService {
       { ...asset, tags: tags.map(({ value }) => value), faces },
       { manageDate: immichSidecar !== null },
     );
-    const stored = state.assets[asset.id];
     const previous = (stored?.target ?? legacyTarget(target)) === target ? stored : undefined;
     const path = getWritePath(asset, target);
     const sample = (fields: MetadataField[]): MetadataSample | null =>
@@ -308,13 +315,17 @@ export class FolderMetadataService extends BaseService {
         ? { path: asset.originalPath, fields, removeSidecar: immichSidecar !== null, personTags }
         : null;
 
-    if (dryRun) {
-      return { sample: sample(planFileMetadata(values, target, previous).fields) };
-    }
-
     try {
-      const existing = needsExistingCheck(values, previous) ? await this.getExisting(path) : undefined;
-      const plan = planFileMetadata(values, target, previous, existing);
+      if (dryRun) {
+        const isEdited = asset.sidecarPath !== null || !!asset.lockedProperties?.length;
+        const baseline =
+          previous ?? (isEdited ? await this.readBaseline(asset, path, values) : getUnreadBaseline(values)).hashes;
+        return { sample: sample(planFileMetadata(values, target, baseline).fields) };
+      }
+      const { hashes, foreign }: FileBaseline = previous
+        ? { hashes: previous, foreign: stored?.foreign }
+        : await this.readBaseline(asset, path, values);
+      const plan = planFileMetadata(values, target, hashes, foreign);
       if (personTags.length > 0) {
         await this.metadataFileRepository.removeTags(
           asset.id,
@@ -337,7 +348,7 @@ export class FolderMetadataService extends BaseService {
         await this.moveToTrash(immichSidecar);
         await this.assetRepository.deleteFile({ assetId: asset.id, type: AssetFileType.Sidecar, edited: false });
       }
-      state.assets[asset.id] = { ...plan.hashes, target };
+      state.assets[asset.id] = { ...plan.hashes, target, ...(foreign && { foreign }) };
       return { sample: sample(plan.fields) };
     } catch (error) {
       this.logger.warn(`Folder metadata: could not write ${path}: ${(error as Error).message}`);
@@ -345,11 +356,10 @@ export class FolderMetadataService extends BaseService {
     }
   }
 
-  private async getExisting(path: string): Promise<ExistingData> {
-    if (!(await this.storageRepository.checkFileExists(path))) {
-      return { keywords: false, faces: false };
-    }
-    return this.exifFileRepository.getExisting(path);
+  private async readBaseline(asset: MetadataAssetRow, path: string, values: FieldValues): Promise<FileBaseline> {
+    const source = (await this.storageRepository.checkFileExists(path)) ? path : asset.originalPath;
+    const tags = (await this.metadataRepository.readTags(source)) as Record<string, unknown>;
+    return getFileBaseline(tags, values);
   }
 
   private async moveToTrash(path: string) {

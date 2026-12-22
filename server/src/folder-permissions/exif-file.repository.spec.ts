@@ -1,10 +1,15 @@
 import { ExifTool } from 'exiftool-vendored';
-import { mkdtemp, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FolderExifRepository } from 'src/folder-permissions/exif-file.repository.js';
-import { MetadataTarget, getFieldValues, planFileMetadata } from 'src/folder-permissions/file-metadata.js';
+import {
+  MetadataTarget,
+  getFieldValues,
+  getFileBaseline,
+  planFileMetadata,
+} from 'src/folder-permissions/file-metadata.js';
 import { exiftoolOptions } from 'src/repositories/metadata.repository.js';
 
 const TINY_MP4 =
@@ -73,27 +78,41 @@ describe(FolderExifRepository.name, () => {
     expect(tags.RegionInfoMP.Regions[0].PersonDisplayName).toBe('Ana García López');
   });
 
-  it('reports old keywords and regions, and removes them', async () => {
-    const plan = planFileMetadata(getFieldValues(asset), MetadataTarget.Full, undefined);
-    await sut.write(file, plan.tags);
-    expect(await sut.getExisting(file)).toEqual({ keywords: true, faces: true });
-
-    const empty = { ...asset, tags: [], faces: [] };
-    const clear = planFileMetadata(getFieldValues(empty), MetadataTarget.Full, undefined, {
-      keywords: true,
-      faces: true,
+  it('removes only what it wrote, and keeps the people and captions of older tools', async () => {
+    const area = { X: 0.9, Y: 0.9, W: 0.05, H: 0.05, Unit: 'normalized' };
+    await sut.write(file, {
+      'EXIF:ImageDescription': 'OLYMPUS DIGITAL CAMERA',
+      'XMP-dc:Description': 'La abuela en Londres',
+      'XMP-dc:Subject': ['Playa', 'Verano'],
+      'XMP-lr:HierarchicalSubject': ['Lugares|Playa'],
+      'XMP-mwg-rs:RegionInfo': {
+        AppliedToDimensions: { W: 8, H: 6, Unit: 'pixel' },
+        RegionList: [{ Name: 'Carmen', Type: 'Face', Area: area }],
+      },
     });
+    const none = { description: 'OLYMPUS DIGITAL CAMERA', latitude: null, longitude: null, rating: null };
+    const read = { ...asset, ...none, lockedProperties: null, tags: ['Lugares/Playa'], faces: [] };
+    const before = getFileBaseline((await immich.read(file)) as Record<string, unknown>, getFieldValues(read));
+    const same = planFileMetadata(getFieldValues(read), MetadataTarget.Full, before.hashes, before.foreign);
+    expect(same.fields).toEqual([]);
+
+    const named = getFieldValues({ ...read, faces: asset.faces });
+    const plan = planFileMetadata(named, MetadataTarget.Full, before.hashes, before.foreign);
+    expect(plan.fields).toEqual(['keywords', 'faces']);
+    await sut.write(file, plan.tags);
+    let tags = (await immich.read(file)) as Record<string, any>;
+    expect(tags.RegionInfo.RegionList.map(({ Name }: any) => Name)).toEqual(['Ana García López', 'Carmen']);
+    expect(tags.Subject).toEqual(['Lugares', 'Playa', 'Ana García López', 'Verano']);
+
+    const clear = planFileMetadata(getFieldValues(read), MetadataTarget.Full, plan.hashes, before.foreign);
     await sut.write(file, clear.tags);
+    tags = (await immich.read(file)) as Record<string, any>;
+    expect(tags.RegionInfo.RegionList.map(({ Name }: any) => Name)).toEqual(['Carmen']);
+    expect(tags.Subject).toEqual(['Lugares', 'Playa', 'Verano']);
 
-    expect(await sut.getExisting(file)).toEqual({ keywords: false, faces: false });
-  });
-
-  it.each(['jpg', 'mp4'])('ignores embedded json tags in a .%s file', async (extension) => {
-    const target = join(folder, `json-${Date.now()}.${extension}`);
-    await sut.write(file, { XiaomiSettings: '{"Keywords":"x","RegionInfo":"y"}' } as Record<string, unknown>);
-    await rename(file, target);
-
-    expect(await sut.getExisting(target)).toEqual({ keywords: false, faces: false });
+    const grouped = new ExifTool({ readArgs: ['-G1', '-a'] });
+    const raw = (await grouped.read(file).finally(() => grouped.end())) as Record<string, any>;
+    expect(raw['XMP-dc:Description']).toBe('La abuela en Londres');
   });
 
   it('writes everything inside an MP4 where Windows, Apple and Immich read it', async () => {
@@ -127,7 +146,6 @@ describe(FolderExifRepository.name, () => {
     } finally {
       await grouped.end();
     }
-    expect(await sut.getExisting(video)).toEqual({ keywords: true, faces: false });
 
     const clear = planFileMetadata(
       getFieldValues({ ...asset, tags: [], faces: [], description: null }),
@@ -135,8 +153,9 @@ describe(FolderExifRepository.name, () => {
       plan.hashes,
     );
     await sut.write(video, clear.tags);
-    expect(await sut.getExisting(video)).toEqual({ keywords: false, faces: false });
     const cleared = (await immich.read(video)) as Record<string, any>;
+    expect(cleared.Subject).toBeUndefined();
+    expect(cleared.Keywords).toBeUndefined();
     expect(cleared.Description).toBeUndefined();
   });
 
