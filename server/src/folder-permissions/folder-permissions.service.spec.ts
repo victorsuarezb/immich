@@ -30,6 +30,8 @@ describe(FolderPermissionsService.name, () => {
   beforeEach(() => {
     ({ sut, mocks } = newTestService(FolderPermissionsService));
     mocks.person.getAll.mockImplementation(() => makeStream([]));
+    mocks.personUser.searchPeopleUsers.mockResolvedValue([]);
+    sut.movableAssetRepository = { getForAdoption: vi.fn().mockResolvedValue([]) } as any;
   });
 
   it('applies nothing when the table is invalid', async () => {
@@ -151,6 +153,126 @@ describe(FolderPermissionsService.name, () => {
       ],
       'unit',
     );
+  });
+
+  it('takes albums and people away when a folder leaves the table or loses its members', async () => {
+    const gone = { id: 'gone', name: 'Carpeta: Viajes', email: getUnitEmail({ path: 'Viajes' }), clusterGroupId: 'cg' };
+    const cartas = { id: 'cartas', name: 'Carpeta: Cartas', email: getUnitEmail({ path: 'Cartas' }) };
+    mocks.storage.readFile.mockResolvedValue(Buffer.from('root: /mnt/nas\nunits:\n  Cartas:\n'));
+    mocks.user.getList.mockResolvedValue([admin, padre, gone, { ...cartas, clusterGroupId: 'cg-admin' }] as any);
+    mocks.library.getAll.mockResolvedValue([]);
+    mocks.partner.getAll.mockResolvedValue([]);
+    mocks.library.create.mockResolvedValue({ id: 'library' } as any);
+    mocks.user.getByEmail.mockResolvedValue({ ...cartas, clusterGroupId: 'cg-admin' } as any);
+    mocks.partner.create.mockResolvedValue({} as any);
+    mocks.personUser.createAllForOwner.mockResolvedValue([]);
+    mocks.personUser.searchPeopleUsers.mockImplementation((ownerId: string) =>
+      Promise.resolve([
+        { personId: `person-${ownerId}`, sharedWithId: 'admin' },
+        { personId: `person-${ownerId}`, sharedWithId: 'padre' },
+      ] as any),
+    );
+    mocks.view.getUniqueOriginalPaths.mockResolvedValue([]);
+    mocks.album.getAll.mockImplementation((ownerId: string) =>
+      Promise.resolve([
+        {
+          id: `album-${ownerId}`,
+          albumName: ownerId === 'gone' ? 'Viajes' : 'Cartas',
+          albumUsers: [
+            { role: AlbumUserRole.Owner, user: { id: ownerId } },
+            { role: AlbumUserRole.Viewer, user: { id: 'padre' } },
+          ],
+        },
+      ] as any),
+    );
+    mocks.album.getAssetIds.mockResolvedValue(new Set());
+    mocks.albumUser.delete.mockResolvedValue();
+
+    const result = await sut.apply();
+
+    expect(result.errors).toEqual([]);
+    expect(mocks.personUser.deleteAll).toHaveBeenCalledWith('cartas', [
+      expect.objectContaining({ sharedWithId: 'padre' }),
+    ]);
+    expect(mocks.personUser.deleteAll).toHaveBeenCalledWith('gone', [
+      expect.objectContaining({ sharedWithId: 'admin' }),
+      expect.objectContaining({ sharedWithId: 'padre' }),
+    ]);
+    expect(mocks.albumUser.delete).toHaveBeenCalledWith({ albumId: 'album-gone', userId: 'padre' });
+    expect(mocks.albumUser.delete).toHaveBeenCalledWith({ albumId: 'album-cartas', userId: 'padre' });
+  });
+
+  it('keeps the photos, people and tags of a subfolder that gets its own permissions', async () => {
+    const boda = getUnitEmail({ path: 'Personal/Boda' });
+    const personal = { id: 'personal', email: getUnitEmail({ path: 'Personal' }), clusterGroupId: 'cg-admin' };
+    const created = { id: 'boda', email: boda, clusterGroupId: 'cg-admin' };
+    const users: any[] = [admin, { ...padre, clusterGroupId: 'cg-admin' }, personal];
+    const libraries: any[] = [
+      { id: 'lib-personal', ownerId: 'personal', importPaths: ['/mnt/nas/Personal'], exclusionPatterns: [] },
+    ];
+    const asset = {
+      id: 'photo',
+      ownerId: 'personal',
+      libraryId: 'lib-personal',
+      originalPath: '/mnt/nas/Personal/Boda/a.jpg',
+      sidecarPath: null,
+      livePhotoVideoId: null,
+    };
+    const getForAdoption = vi.fn((ownerId: string) => Promise.resolve(ownerId === 'boda' ? [asset] : []));
+    const move = vi.fn();
+    sut.movableAssetRepository = {
+      getForAdoption,
+      move,
+      getFaces: vi.fn().mockResolvedValue([{ id: 'face', personGroupId: 'ana' }]),
+    } as any;
+    vi.spyOn(sut as any, 'getTagValues').mockResolvedValue(['Boda']);
+    vi.spyOn(sut as any, 'syncAlbums').mockResolvedValue([]);
+    const applyTags = vi.spyOn(sut as any, 'applyTagValues').mockResolvedValue({ tagged: 1, untagged: 0 });
+    mocks.storage.readFile.mockResolvedValue(
+      Buffer.from('root: /mnt/nas\nunits:\n  Personal:\n  Personal/Boda:\n    people:\n      padre@x.com: view\n'),
+    );
+    mocks.user.getList.mockImplementation(() => Promise.resolve([...users]));
+    mocks.user.getAdmin.mockResolvedValue(admin as any);
+    mocks.user.getAdminIds.mockResolvedValue(['admin']);
+    mocks.user.getByEmail.mockImplementation((email) => Promise.resolve(users.find((user) => user.email === email)));
+    mocks.clusterGroup.create.mockResolvedValue({ id: 'cg-new' } as any);
+    mocks.user.create.mockImplementation(() => {
+      users.push(created);
+      return Promise.resolve(created as any);
+    });
+    mocks.user.update.mockResolvedValue({} as any);
+    mocks.person.reassignCluster.mockResolvedValue();
+    mocks.library.getAll.mockImplementation(() => Promise.resolve([...libraries]));
+    mocks.library.create.mockImplementation((library) => {
+      libraries.push({ ...library, id: 'lib-boda' });
+      return Promise.resolve({ id: 'lib-boda' } as any);
+    });
+    mocks.partner.getAll.mockResolvedValue([]);
+    mocks.partner.create.mockResolvedValue({} as any);
+    mocks.personUser.createAllForOwner.mockResolvedValue([]);
+    mocks.person.getByGroupId.mockImplementation(({ ownerId }: any) =>
+      Promise.resolve(ownerId === 'personal' ? ({ name: 'Ana Pérez', birthDate: null } as any) : undefined),
+    );
+
+    const result = await sut.apply();
+
+    expect(result.errors).toEqual([]);
+    expect(getForAdoption).toHaveBeenCalledWith('personal', ['boda'], '/mnt/nas/Personal', ['/mnt/nas/Personal/Boda']);
+    expect(move).toHaveBeenCalledExactlyOnceWith(
+      asset,
+      expect.objectContaining({
+        originalPath: asset.originalPath,
+        libraryId: 'lib-boda',
+        ownerId: 'boda',
+        leaveAlbum: 'Personal/Boda',
+      }),
+    );
+    expect(mocks.person.create).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerId: 'boda', personGroupId: 'ana', name: 'Ana Pérez' }),
+    );
+    expect(applyTags).toHaveBeenCalledWith('boda', ['photo'], ['Boda'], []);
+    const scan = mocks.job.queue.mock.calls.findIndex(([{ name }]) => name === JobName.LibrarySyncFilesQueueAll);
+    expect(move.mock.invocationCallOrder[0]).toBeLessThan(mocks.job.queue.mock.invocationCallOrder[scan]);
   });
 
   it('only syncs albums after library scans once the table is loaded', async () => {
@@ -333,6 +455,10 @@ describe(FolderPermissionsService.name, () => {
           ['padre', new Set([unitId])],
           ['amiga', new Set([unitId])],
         ]),
+        units: new Map([
+          [unitId, 'Familia'],
+          ['other-unit', 'Personal'],
+        ]),
       };
       faces = {
         getFaces: vi.fn().mockResolvedValue([{ id: face, assetId: photo, personId: null }]),
@@ -502,6 +628,29 @@ describe(FolderPermissionsService.name, () => {
         },
       ]);
       faces.getFaces.mockResolvedValue([{ id: face, assetId: photo, personId: ana }]);
+
+      await sut.undoChange(editor, '1');
+
+      expect(faces.assign).toHaveBeenCalledWith(face, null);
+      expect(mocks.asset.upsertExif).not.toHaveBeenCalled();
+    });
+
+    it('undoes a face change after the photo went to another folder', async () => {
+      vi.spyOn(sut as any, 'readChanges').mockResolvedValue([
+        {
+          at: '1',
+          userId: 'padre',
+          email: 'padre@x.com',
+          ownerId: unitId,
+          method: 'PUT',
+          path: `/api/faces/${ana}`,
+          body: { id: face },
+          before: [{ id: photo, faces: [{ id: face, personId: null }] }],
+        },
+      ]);
+      faces.getFaces.mockResolvedValue([{ id: face, assetId: photo, personId: ana }]);
+
+      mocks.asset.getById.mockResolvedValue({ id: photo, ownerId: 'other-unit', exifInfo: {} } as any);
 
       await sut.undoChange(editor, '1');
 

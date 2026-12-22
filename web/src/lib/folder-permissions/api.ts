@@ -10,7 +10,6 @@ export type PermissionUnit = {
 
 export type PermissionTable = {
   root: string;
-  privatePaths: string[];
   units: PermissionUnit[];
   groups: Record<string, string[]>;
 };
@@ -80,7 +79,6 @@ export const saveTable = (table: PermissionTable) =>
     method: 'PUT',
     body: JSON.stringify({
       root: table.root,
-      private: table.privatePaths,
       units: Object.fromEntries(table.units.map((unit) => [unit.path, { groups: unit.groups, people: unit.people }])),
       groups: table.groups,
     }),
@@ -158,9 +156,6 @@ export const findUnit = (table: PermissionTable, path: string) => {
 const LEVEL_ORDER: AccessLevel[] = ['none', 'view', 'edit'];
 
 export const getEffectiveLevel = (table: PermissionTable, path: string, email: string): AccessLevel => {
-  if (table.privatePaths.some((value) => isSameOrBelow(path, value))) {
-    return 'none';
-  }
   const unit = findUnit(table, path);
   if (!unit) {
     return 'none';

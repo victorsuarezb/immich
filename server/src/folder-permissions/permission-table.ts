@@ -62,12 +62,10 @@ export type PermissionUnit = {
   path: string;
   groups: Record<string, AccessLevel>;
   people: Record<string, AccessLevel>;
-  isPrivate?: boolean;
 };
 
 export type PermissionTable = {
   root: string;
-  privatePaths: string[];
   units: PermissionUnit[];
   groups: Record<string, string[]>;
 };
@@ -122,16 +120,6 @@ export const parsePermissionTable = (text: string): PermissionTable => {
     problems.push(`root: "${root}" must be an absolute path`);
   }
 
-  const privatePaths: string[] = [];
-  for (const value of result.data.private) {
-    const normalized = normalizeUnitPath(value);
-    if (normalized) {
-      privatePaths.push(normalized);
-    } else {
-      problems.push(`private: "${value}" is not a valid folder path`);
-    }
-  }
-
   const units: PermissionUnit[] = [];
   const seen = new Map<string, string>();
   for (const [key, unit] of Object.entries(result.data.units)) {
@@ -148,11 +136,6 @@ export const parsePermissionTable = (text: string): PermissionTable => {
     }
     seen.set(path.toLowerCase(), key);
 
-    const privatePath = privatePaths.find((value) => isSameOrBelow(path, value));
-    if (privatePath) {
-      problems.push(`units: "${key}" is inside the private folder "${privatePath}"`);
-    }
-
     for (const group of Object.keys(unit.groups)) {
       if (!groups[group]) {
         problems.push(`units > ${key}: group "${group}" is not defined under groups`);
@@ -162,16 +145,28 @@ export const parsePermissionTable = (text: string): PermissionTable => {
     units.push({ path, groups: unit.groups, people: unit.people });
   }
 
+  for (const value of result.data.private) {
+    const path = normalizeUnitPath(value);
+    if (!path) {
+      problems.push(`private: "${value}" is not a valid folder path`);
+    } else if (seen.has(path.toLowerCase())) {
+      problems.push(`private: "${value}" is also listed under units`);
+    } else {
+      seen.set(path.toLowerCase(), value);
+      units.push({ path, groups: {}, people: {} });
+    }
+  }
+
   if (problems.length > 0) {
     throw new PermissionTableError(problems);
   }
 
-  return { root: posix.normalize(root), privatePaths, units, groups };
+  return { root: posix.normalize(root), units, groups };
 };
 
 export const findUnit = (table: PermissionTable, relativePath: string): PermissionUnit | null => {
   const path = normalizeUnitPath(relativePath);
-  if (!path || table.privatePaths.some((privatePath) => isSameOrBelow(path, privatePath))) {
+  if (!path) {
     return null;
   }
 
@@ -182,16 +177,6 @@ export const findUnit = (table: PermissionTable, relativePath: string): Permissi
     }
   }
   return best;
-};
-
-export const addPrivateUnits = (table: PermissionTable): PermissionTable => {
-  const units = [...table.units];
-  for (const path of table.privatePaths.toSorted((a, b) => a.length - b.length)) {
-    if (units.every((unit) => !(unit.isPrivate && isSameOrBelow(path, unit.path)))) {
-      units.push({ path, groups: {}, people: {}, isPrivate: true });
-    }
-  }
-  return { ...table, privatePaths: [], units };
 };
 
 export const getAccessLevel = (table: PermissionTable, unit: PermissionUnit, email: string): AccessLevel => {
@@ -222,13 +207,9 @@ const escapeGlob = (value: string) => value.replaceAll(/[\\*?[\]{}]/g, (characte
 
 export const getLibraryLayout = (table: PermissionTable, unit: PermissionUnit) => {
   const absolute = (path: string) => posix.join(table.root, path);
-  const excluded = [
-    ...getChildUnits(table, unit).map((child) => child.path),
-    ...table.privatePaths.filter((privatePath) => isSameOrBelow(privatePath, unit.path)),
-  ];
   return {
     importPath: absolute(unit.path),
-    exclusionPatterns: excluded.map((path) => `${escapeGlob(absolute(path))}/**`),
+    exclusionPatterns: getChildUnits(table, unit).map(({ path }) => `${escapeGlob(absolute(path))}/**`),
   };
 };
 
@@ -263,8 +244,5 @@ export const serializePermissionTable = (table: PermissionTable): string => {
     units[unit.path] = entry;
   }
 
-  return dumpYaml(
-    { root: table.root, private: table.privatePaths, units, groups: table.groups },
-    { lineWidth: -1, noRefs: true, sortKeys: false },
-  );
+  return dumpYaml({ root: table.root, units, groups: table.groups }, { lineWidth: -1, noRefs: true, sortKeys: false });
 };

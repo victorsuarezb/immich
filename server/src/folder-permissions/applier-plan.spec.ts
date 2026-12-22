@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ApplierState, getUnitEmail, planApply } from 'src/folder-permissions/applier-plan.js';
-import { AccessLevel, addPrivateUnits, parsePermissionTable } from 'src/folder-permissions/permission-table.js';
+import { AccessLevel, parsePermissionTable } from 'src/folder-permissions/permission-table.js';
 
 const table = parsePermissionTable(`
 root: /mnt/nas
-private: [Personal]
 units:
   Familia:
     groups:
@@ -59,8 +58,19 @@ const applied = (): ApplierState => {
 };
 
 describe('planApply', () => {
-  it('gives a private folder only to the administrator', () => {
-    const plan = planApply(addPrivateUnits(table), base());
+  it('gives a folder without members only to the administrator, and a folder inside it to who is chosen', () => {
+    const personal = parsePermissionTable(
+      'root: /mnt/nas\nunits:\n  Personal:\n  Personal/Boda:\n    people:\n      padre@x.com: view\n',
+    );
+
+    const plan = planApply(personal, base());
+
+    expect(plan.access.get('Personal/Boda')).toEqual(
+      new Map([
+        ['admin', AccessLevel.Edit],
+        ['padre', AccessLevel.View],
+      ]),
+    );
 
     expect(plan.access.get('Personal')).toEqual(new Map([['admin', AccessLevel.Edit]]));
     expect(plan.actions).toContainEqual(
@@ -71,6 +81,15 @@ describe('planApply', () => {
         (action) => action.type === 'create-partner' && action.unitEmail === getUnitEmail({ path: 'Personal' }),
       ),
     ).toEqual([expect.objectContaining({ sharedWithId: 'admin' })]);
+  });
+
+  it('empties the library of a folder that now follows the folder above', () => {
+    const parent = parsePermissionTable('root: /mnt/nas\nunits:\n  Familia:\n');
+    const other = parsePermissionTable('root: /mnt/nas\nunits:\n  Otra:\n');
+    const emptied = { type: 'update-library', libraryId: 'lib-Familia/Rama paterna', importPaths: [] };
+
+    expect(planApply(parent, applied()).actions).toContainEqual(expect.objectContaining(emptied));
+    expect(planApply(other, applied()).actions).not.toContainEqual(expect.objectContaining(emptied));
   });
 
   it('creates accounts, libraries and partners on a fresh server', () => {

@@ -4,7 +4,6 @@
     getAncestors,
     getEffectiveLevel,
     getPanel,
-    isSameOrBelow,
     parentOf,
     saveTable,
     type AccessLevel,
@@ -37,7 +36,7 @@
       const data = await getPanel();
       table = structuredClone(data.table);
       panel = data;
-      for (const path of [...data.table.units.map((unit) => unit.path), ...data.table.privatePaths]) {
+      for (const { path } of data.table.units) {
         for (const ancestor of getAncestors(path)) {
           expanded.add(ancestor);
         }
@@ -85,16 +84,11 @@
     }
   };
 
-  const isShared = (path: string) =>
-    !!getOwnUnit(path) || (table?.privatePaths.some((value) => value.toLowerCase() === path.toLowerCase()) ?? false);
   const flat = $derived(query.trim().length > 0 || onlyShared);
   const rows = $derived.by(() => {
     const needle = query.trim().toLowerCase();
     return folders.filter((path) => {
-      if (insidePrivate(path)) {
-        return false;
-      }
-      if (onlyShared && !isShared(path)) {
+      if (onlyShared && !getOwnUnit(path)) {
         return false;
       }
       if (needle) {
@@ -120,10 +114,6 @@
 
   const levelText = (level: AccessLevel) => (level === 'edit' ? text.edit : level === 'view' ? text.view : text.none);
 
-  const isPrivate = (path: string) => table?.privatePaths.some((value) => isSameOrBelow(path, value)) ?? false;
-  const insidePrivate = (path: string) =>
-    table?.privatePaths.some((value) => path.toLowerCase() !== value.toLowerCase() && isSameOrBelow(path, value)) ??
-    false;
   const getOwnUnit = (path: string) => table?.units.find((unit) => unit.path.toLowerCase() === path.toLowerCase());
   const depth = (path: string) => path.split('/').length - 1;
   const leaf = (path: string) => path.split('/').at(-1);
@@ -169,18 +159,6 @@
       groups: { ...inherited?.groups },
       people: { ...inherited?.people },
     });
-  };
-
-  const togglePrivate = (path: string) => {
-    if (!table) {
-      return;
-    }
-    if (table.privatePaths.some((value) => value.toLowerCase() === path.toLowerCase())) {
-      table.privatePaths = table.privatePaths.filter((value) => value.toLowerCase() !== path.toLowerCase());
-      return;
-    }
-    table.privatePaths.push(path);
-    table.units = table.units.filter((unit) => !isSameOrBelow(unit.path, path));
   };
 
   const setLevel = (path: string, kind: 'groups' | 'people', key: string, level: AccessLevel | 'inherit') => {
@@ -318,7 +296,6 @@
             <th class="sticky inset-s-0 z-30 border-e border-gray-200 bg-light p-2 text-start dark:border-gray-700">
               {text.folder}
             </th>
-            <th class="p-2">{text.private}</th>
             <th class="p-2">{text.own}</th>
             {#if checkEmail}
               <th class="p-2 whitespace-nowrap">
@@ -362,7 +339,7 @@
                   {path}
                 {:else}
                   <span class="inline-flex items-center gap-1">
-                    {#if parents.has(path) && !isPrivate(path)}
+                    {#if parents.has(path)}
                       <button
                         type="button"
                         aria-label="{expanded.has(path) ? text.collapse : text.expand} {path}"
@@ -378,18 +355,13 @@
                 {/if}
               </td>
               <td class="p-2 text-center">
-                <input type="checkbox" checked={isPrivate(path)} onchange={() => togglePrivate(path)} />
-              </td>
-              <td class="p-2 text-center">
-                <input type="checkbox" checked={!!own} disabled={isPrivate(path)} onchange={() => toggleOwn(path)} />
+                <input type="checkbox" checked={!!own} onchange={() => toggleOwn(path)} />
               </td>
               {#if checkEmail}
                 {const level = $derived(getEffectiveLevel(table, path, checkEmail))}
                 <td class="p-2 text-center font-semibold" class:opacity-60={level === 'none'}>{levelText(level)}</td>
               {/if}
-              {#if isPrivate(path)}
-                <td class="p-2 opacity-60" colspan={columns.length}>{text.private_note}</td>
-              {:else if own}
+              {#if own}
                 {#each columns as column (`${column.group}:${column.user?.id ?? ''}`)}
                   {#if column.user}
                     <td class="bg-subtle p-2 text-center">
@@ -428,7 +400,7 @@
             </tr>
           {:else}
             <tr>
-              <td class="p-4 opacity-60" colspan={3 + columns.length}>{text.no_folders}</td>
+              <td class="p-4 opacity-60" colspan={2 + columns.length}>{text.no_folders}</td>
             </tr>
           {/each}
         </tbody>

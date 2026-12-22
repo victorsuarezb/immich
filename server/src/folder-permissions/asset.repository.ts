@@ -140,6 +140,42 @@ export class FolderPermissionsAssetRepository {
     return assets.map(({ id }) => id);
   }
 
+  async getForAdoption(
+    ownerId: string,
+    fromOwnerIds: string[],
+    folder: string,
+    excluded: string[],
+  ): Promise<MovableAsset[]> {
+    if (fromOwnerIds.length === 0) {
+      return [];
+    }
+    const rows = await this.db
+      .selectFrom('asset')
+      .select('asset.id')
+      .where('asset.ownerId', 'in', fromOwnerIds)
+      .where('asset.libraryId', 'is not', null)
+      .where('asset.deletedAt', 'is', null)
+      .where(sql<boolean>`starts_with(asset."originalPath", ${`${folder}/`})`)
+      .where((eb) => eb.and(excluded.map((path) => sql<boolean>`not starts_with(asset."originalPath", ${`${path}/`})`)))
+      .where(({ not, exists, selectFrom }) =>
+        not(
+          exists(
+            selectFrom('asset as present')
+              .select('present.id')
+              .where('present.ownerId', '=', ownerId)
+              .where('present.libraryId', 'is not', null)
+              .whereRef('present.originalPath', '=', 'asset.originalPath'),
+          ),
+        ),
+      )
+      .execute();
+    const assets: MovableAsset[] = [];
+    for (let index = 0; index < rows.length; index += 1000) {
+      assets.push(...(await this.getForMove(rows.slice(index, index + 1000).map(({ id }) => id))));
+    }
+    return assets;
+  }
+
   async getFolderAlbums(folder: string): Promise<FolderAlbum[]> {
     const albums = await this.db
       .selectFrom('album')

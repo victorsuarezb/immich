@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   AccessLevel,
   PermissionTableError,
-  addPrivateUnits,
   findUnit,
   getAccessLevel,
   getLibraryLayout,
@@ -62,12 +61,12 @@ const expectProblem = (text: string, problem: string) => {
 describe('parsePermissionTable', () => {
   it('reads units, groups and Spanish level names', () => {
     expect(table.root).toBe('/mnt/nas');
-    expect(table.privatePaths).toEqual(['Personal']);
     expect(table.units.map((item) => item.path)).toEqual([
       'Familia',
       'Familia/Rama paterna',
       'Familia/Viajes [2019]',
       'Vic_and_Girls',
+      'Personal',
     ]);
     expect(unit('Familia/Rama paterna').groups).toEqual({
       'rama-paterna': AccessLevel.View,
@@ -115,12 +114,16 @@ describe('parsePermissionTable', () => {
     expectProblem('units:\n  Familia:\n  /familia/:\n', 'is listed twice');
   });
 
-  it('rejects units inside a private folder', () => {
-    expectProblem('private: [Personal]\nunits:\n  Personal/Fotos:\n', 'is inside the private folder "Personal"');
+  it('reads private folders of older tables as folders without members', () => {
+    const parsed = parsePermissionTable('private: [Personal]\nunits:\n  Personal/Boda:\n');
+    expect(parsed.units).toEqual([
+      { path: 'Personal/Boda', groups: {}, people: {} },
+      { path: 'Personal', groups: {}, people: {} },
+    ]);
   });
 
-  it('rejects a unit that is a private folder', () => {
-    expectProblem('private: [Familia/Diario]\nunits:\n  familia/diario:\n', 'is inside the private folder');
+  it('rejects a unit that is also a private folder', () => {
+    expectProblem('private: [Familia/Diario]\nunits:\n  familia/diario:\n', 'is also listed under units');
   });
 
   it('rejects a relative root', () => {
@@ -139,10 +142,6 @@ describe('findUnit', () => {
 
   it('does not confuse folders that share a prefix', () => {
     expect(findUnit(table, 'Familia/Rama paterna 2/a.jpg')?.path).toBe('Familia');
-  });
-
-  it('never returns a unit for private folders', () => {
-    expect(findUnit(table, 'Personal/a.jpg')).toBeNull();
   });
 
   it('returns null outside every unit', () => {
@@ -213,29 +212,6 @@ describe('getLibraryLayout', () => {
   it('excludes private folders inside a unit', () => {
     const parsed = parsePermissionTable('private: [Familia/Diario]\nunits:\n  Familia:\n');
     expect(getLibraryLayout(parsed, parsed.units[0]).exclusionPatterns).toEqual(['/Familia/Diario/**']);
-  });
-});
-
-describe('addPrivateUnits', () => {
-  it('turns private folders into folders nobody is given access to', () => {
-    const parsed = parsePermissionTable('private: [Personal/Diario, Personal, Familia/Cartas]\nunits:\n  Familia:\n');
-
-    const { units, privatePaths } = addPrivateUnits(parsed);
-
-    expect(units).toEqual([
-      { path: 'Familia', groups: {}, people: {} },
-      { path: 'Personal', groups: {}, people: {}, isPrivate: true },
-      { path: 'Familia/Cartas', groups: {}, people: {}, isPrivate: true },
-    ]);
-    expect(privatePaths).toEqual([]);
-    expect(parsed.units).toHaveLength(1);
-  });
-
-  it('keeps a private folder out of the library of the folder around it', () => {
-    const parsed = addPrivateUnits(parsePermissionTable('private: [Familia/Cartas]\nunits:\n  Familia:\n'));
-
-    expect(getLibraryLayout(parsed, parsed.units[0]).exclusionPatterns).toEqual(['/Familia/Cartas/**']);
-    expect(findUnit(parsed, 'Familia/Cartas/1980')?.path).toBe('Familia/Cartas');
   });
 });
 

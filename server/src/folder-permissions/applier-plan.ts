@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 import {
   AccessLevel,
   PermissionTable,
   PermissionUnit,
+  findUnit,
   getLibraryLayout,
   getMembers,
 } from 'src/folder-permissions/permission-table.js';
@@ -137,9 +139,17 @@ export const planApply = (table: PermissionTable, state: ApplierState): ApplierP
   const wantedUnitEmails = new Set(table.units.map((unit) => getUnitEmail(unit)));
   const existingUnitAccounts = users.filter((user) => isUnitEmail(user.email));
   for (const account of existingUnitAccounts) {
-    if (!wantedUnitEmails.has(account.email.toLowerCase())) {
-      warnings.push(`${account.email} belongs to a folder that is no longer in the table: it is no longer shared`);
+    if (wantedUnitEmails.has(account.email.toLowerCase())) {
+      continue;
     }
+
+    warnings.push(`${account.email} belongs to a folder that is no longer in the table: it is no longer shared`);
+    const library = state.libraries.find(({ ownerId }) => ownerId === account.id);
+    if (!library?.importPaths.some((path) => findUnit(table, posix.relative(table.root, path)))) {
+      continue;
+    }
+    const { id: libraryId, exclusionPatterns } = library;
+    actions.push({ type: 'update-library', libraryId, importPaths: [], exclusionPatterns });
   }
   const unitAccountIds = new Set(existingUnitAccounts.map((user) => user.id));
   for (const partner of state.partners) {

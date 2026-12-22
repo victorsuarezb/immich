@@ -5,8 +5,10 @@ import PermissionsEditor from './PermissionsEditor.svelte';
 const panel = {
   table: {
     root: '/mnt/nas',
-    privatePaths: ['Personal'],
-    units: [{ path: 'Familia', groups: { cercana: 'view' }, people: {} }],
+    units: [
+      { path: 'Familia', groups: { cercana: 'view' }, people: {} },
+      { path: 'Personal', groups: {}, people: {} },
+    ],
     groups: { cercana: ['padre@x.com'] },
   },
   users: [
@@ -14,7 +16,7 @@ const panel = {
     { id: 'padre', email: 'padre@x.com', name: 'Padre', isAdmin: false },
     { id: 'madre', email: 'madre@x.com', name: 'Madre', isAdmin: false },
   ],
-  folders: ['Familia', 'Familia/Viajes', 'Personal', 'Personal/Secreto'],
+  folders: ['Familia', 'Familia/Viajes', 'Personal', 'Personal/Boda'],
 };
 
 describe('PermissionsEditor', () => {
@@ -35,10 +37,9 @@ describe('PermissionsEditor', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows folders, inheritance and private folders, and saves the edited table', async () => {
+  it('shows folders and inheritance, and saves the edited table', async () => {
     const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
-    await expect.element(screen.getByText('Privada: no la ve nadie más')).toBeVisible();
-    expect(screen.getByText('Secreto').elements()).toHaveLength(0);
+    await expect.element(screen.getByRole('button', { name: 'Desplegar Familia' })).toBeVisible();
     expect(screen.getByText('Viajes').elements()).toHaveLength(0);
 
     await screen.getByRole('button', { name: 'Desplegar Familia' }).click();
@@ -46,8 +47,13 @@ describe('PermissionsEditor', () => {
     await screen.getByRole('button', { name: 'Ver personas de Sin grupo' }).click();
 
     const viajes = screen.getByRole('row').filter({ hasText: 'Viajes' });
-    await viajes.getByRole('checkbox').nth(1).click();
+    await viajes.getByRole('checkbox').click();
     await viajes.getByRole('combobox').nth(1).selectOptions('edit');
+
+    await screen.getByRole('button', { name: 'Desplegar Personal' }).click();
+    const boda = screen.getByRole('row').filter({ hasText: 'Boda' });
+    await boda.getByRole('checkbox').click();
+    await boda.getByRole('combobox').nth(0).selectOptions('view');
 
     await screen.getByRole('button', { name: 'Guardar y aplicar' }).click();
 
@@ -57,10 +63,11 @@ describe('PermissionsEditor', () => {
     const [, init] = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/table'))!;
     expect(JSON.parse(init.body)).toEqual({
       root: '/mnt/nas',
-      private: ['Personal'],
       units: {
         Familia: { groups: { cercana: 'view' }, people: {} },
         'Familia/Viajes': { groups: { cercana: 'view' }, people: { 'madre@x.com': 'edit' } },
+        Personal: { groups: {}, people: {} },
+        'Personal/Boda': { groups: { cercana: 'view' }, people: {} },
       },
       groups: { cercana: ['padre@x.com'] },
     });
