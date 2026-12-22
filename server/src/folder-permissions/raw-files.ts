@@ -9,5 +9,7 @@ export const RAW_EXCLUSION_PATTERN = `**/*.{${RAW_EXTENSIONS.map((extension) => 
 
 export const isRawFile = (path: string) => RAW_EXTENSIONS.includes(posix.extname(path).toLowerCase());
 
-export const hasRawSibling = (path: string, names: string[]) =>
-  names.some((name) => isRawFile(name) && posix.parse(name).name === posix.parse(path).name);
+export const isRawSidecar = (sidecar: string, originalPath: string) => {
+  const { dir, name } = posix.parse(originalPath);
+  return !isRawFile(originalPath) && sidecar === posix.join(dir, `${name}.xmp`);
+};

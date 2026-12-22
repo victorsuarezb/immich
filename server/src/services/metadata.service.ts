@@ -22,6 +22,7 @@ import {
   QueueName,
   SourceType,
 } from 'src/enum.js';
+import { isRawSidecar } from 'src/folder-permissions/raw-files.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { ReverseGeocodeResult } from 'src/repositories/map.repository.js';
 import { ImmichTags } from 'src/repositories/metadata.repository.js';
@@ -557,7 +558,15 @@ export class MetadataService extends BaseService {
     return JobStatus.Success;
   }
 
-  private getSidecarCandidates({ files, originalPath }: { files: AssetFile[]; originalPath: string }) {
+  private getSidecarCandidates({
+    files,
+    originalPath,
+    libraryId,
+  }: {
+    files: AssetFile[];
+    originalPath: string;
+    libraryId?: string | null;
+  }) {
     const candidates: string[] = [];
 
     const { sidecarFile } = getAssetFiles(files);
@@ -573,6 +582,10 @@ export class MetadataService extends BaseService {
       // IMG_123.xmp
       `${join(assetPath.dir, assetPath.name)}.xmp`,
     );
+
+    if (libraryId) {
+      return candidates.filter((candidate) => !isRawSidecar(candidate, originalPath));
+    }
 
     return candidates;
   }

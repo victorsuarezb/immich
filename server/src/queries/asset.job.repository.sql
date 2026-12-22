@@ -89,6 +89,7 @@ limit
 select
   "id",
   "originalPath",
+  "libraryId",
   (
     select
       coalesce(json_agg(agg), '[]')

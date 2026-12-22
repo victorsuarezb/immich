@@ -33,12 +33,14 @@ const forSidecarJob = (
     id?: string;
     originalPath?: string;
     files?: { id: string; type: AssetFileType; path: string; isEdited: boolean }[];
+    libraryId?: string | null;
   } = {},
 ) => {
   return {
     id: factory.uuid(),
     originalPath: '/path/to/IMG_123.jpg',
     files: [],
+    libraryId: null,
     ...asset,
   };
 };
@@ -2043,6 +2045,28 @@ describe(MetadataService.name, () => {
         ['/path/to/IMG_123.jpg.xmp', R_OK],
         ['/path/to/IMG_123.xmp', R_OK],
       ]);
+    });
+
+    it('should leave the sidecar of a RAW file alone in an external library', async () => {
+      const asset = forSidecarJob({ libraryId: 'library' });
+      mocks.assetJob.getForSidecarCheckJob.mockResolvedValue(asset);
+      mocks.storage.checkFileExists.mockImplementation((path) => Promise.resolve(path === '/path/to/IMG_123.xmp'));
+
+      await expect(sut.handleSidecarCheck({ id: asset.id })).resolves.toBe(JobStatus.Skipped);
+
+      expect(mocks.asset.upsertFile).not.toHaveBeenCalled();
+    });
+
+    it('should detach the sidecar of a RAW file from a photo of an external library', async () => {
+      const path = '/path/to/IMG_123.xmp';
+      const files = [{ id: 'sidecar', type: AssetFileType.Sidecar, path, isEdited: false }];
+      const asset = forSidecarJob({ libraryId: 'library', files });
+      mocks.assetJob.getForSidecarCheckJob.mockResolvedValue(asset);
+      mocks.storage.checkFileExists.mockImplementation((candidate) => Promise.resolve(candidate === path));
+
+      await expect(sut.handleSidecarCheck({ id: asset.id })).resolves.toBe(JobStatus.Success);
+
+      expect(mocks.asset.deleteFile).toHaveBeenCalledWith({ assetId: asset.id, type: AssetFileType.Sidecar });
     });
 
     it('should prefer the extended filename when both candidates exist', async () => {

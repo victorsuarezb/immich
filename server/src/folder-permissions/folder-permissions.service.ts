@@ -117,7 +117,7 @@ import {
   findPhoneOriginals,
   planPhoneFiles,
 } from 'src/folder-permissions/phone-copy.js';
-import { hasRawSibling, isRawFile } from 'src/folder-permissions/raw-files.js';
+import { isRawFile, isRawSidecar } from 'src/folder-permissions/raw-files.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import type { ImmichReadStream } from 'src/repositories/storage.repository.js';
 import { Resource } from 'src/resource-paths.js';
@@ -1983,19 +1983,14 @@ export class FolderPermissionsService extends BaseService {
 
   private async moveOne(asset: MovableAsset, target: string, library: { id: string; ownerId: string }, root: string) {
     const sidecar = asset.sidecarPath ?? `${asset.originalPath}.xmp`;
-    const isOwnSidecar = sidecar === `${asset.originalPath}.xmp`;
     const hasSidecar = await this.storageRepository.checkFileExists(sidecar);
-    const isRawSidecar =
-      hasSidecar && !isOwnSidecar && hasRawSibling(asset.originalPath, await readdir(posix.dirname(sidecar)));
-    const sidecarTarget =
-      isOwnSidecar || isRawSidecar
-        ? `${target}.xmp`
-        : posix.join(posix.dirname(target), `${posix.parse(target).name}.xmp`);
+    const isShared = hasSidecar && isRawSidecar(sidecar, asset.originalPath);
+    const sidecarTarget = `${target}.xmp`;
 
     await this.moveFile(asset.originalPath, target);
     let isCopied = false;
     try {
-      if (isRawSidecar) {
+      if (isShared) {
         await copyFile(sidecar, sidecarTarget, constants.COPYFILE_EXCL);
         isCopied = true;
       } else if (hasSidecar) {
@@ -2009,7 +2004,7 @@ export class FolderPermissionsService extends BaseService {
       await this.moveFile(target, asset.originalPath).catch(() => {});
       if (isCopied) {
         await unlink(sidecarTarget).catch(() => {});
-      } else if (hasSidecar && !isRawSidecar) {
+      } else if (hasSidecar && !isShared) {
         await this.moveFile(sidecarTarget, sidecar).catch(() => {});
       }
       throw error;

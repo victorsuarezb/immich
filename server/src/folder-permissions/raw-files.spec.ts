@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { RAW_EXCLUSION_PATTERN, hasRawSibling, isRawFile } from 'src/folder-permissions/raw-files.js';
+import { RAW_EXCLUSION_PATTERN, isRawFile, isRawSidecar } from 'src/folder-permissions/raw-files.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
 
 describe('RAW files', () => {
@@ -34,8 +34,9 @@ describe('RAW files', () => {
     expect(isRawFile('/mnt/nas/arw')).toBe(false);
   });
 
-  it('are found next to the photo with the same name', () => {
-    expect(hasRawSibling('/mnt/nas/boda.jpg', ['boda.ARW', 'boda.jpg'])).toBe(true);
-    expect(hasRawSibling('/mnt/nas/boda.jpg', ['boda 2.ARW', 'boda.jpg'])).toBe(false);
+  it('own the sidecar without the extension of the photo', () => {
+    expect(isRawSidecar('/mnt/nas/boda.xmp', '/mnt/nas/boda.jpg')).toBe(true);
+    expect(isRawSidecar('/mnt/nas/boda.jpg.xmp', '/mnt/nas/boda.jpg')).toBe(false);
+    expect(isRawSidecar('/mnt/nas/boda.xmp', '/mnt/nas/boda.ARW')).toBe(false);
   });
 });
