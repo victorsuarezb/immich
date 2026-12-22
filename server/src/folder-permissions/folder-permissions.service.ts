@@ -119,6 +119,7 @@ import type { ArgOf } from 'src/repositories/event.repository.js';
 import type { ImmichReadStream } from 'src/repositories/storage.repository.js';
 import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
+import { JobItem } from 'src/types.js';
 import { updateLockedColumns } from 'src/utils/database.js';
 import { asDateString } from 'src/utils/date.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
@@ -2337,9 +2338,22 @@ export class FolderPermissionsService extends BaseService {
       }
       try {
         await this.shareOwnerPeople(ownerId, members);
+        await this.queueMissingPersonThumbnails(ownerId);
       } catch (error) {
         this.logger.error(`Folder permissions: sharing people of ${unit.path} failed: ${(error as Error).message}`);
       }
+    }
+  }
+
+  private async queueMissingPersonThumbnails(ownerId: string) {
+    const jobs: JobItem[] = [];
+    for await (const person of this.personRepository.getAll({ ownerId, thumbnailPath: '' })) {
+      if (person.faceAssetId) {
+        jobs.push({ name: JobName.PersonGenerateThumbnail, data: { ownerId, personGroupId: person.personGroupId } });
+      }
+    }
+    if (jobs.length > 0) {
+      await this.jobRepository.queueAll(jobs);
     }
   }
 }

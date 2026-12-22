@@ -7,7 +7,7 @@ import { AlbumUserRole, AssetStatus, JobName } from 'src/enum.js';
 import { getUnitEmail } from 'src/folder-permissions/applier-plan.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
-import { ServiceMocks, newTestService } from 'test/utils.js';
+import { ServiceMocks, makeStream, newTestService } from 'test/utils.js';
 
 const table = `
 root: /mnt/nas
@@ -29,6 +29,7 @@ describe(FolderPermissionsService.name, () => {
 
   beforeEach(() => {
     ({ sut, mocks } = newTestService(FolderPermissionsService));
+    mocks.person.getAll.mockImplementation(() => makeStream([]));
   });
 
   it('applies nothing when the table is invalid', async () => {
@@ -139,6 +140,7 @@ describe(FolderPermissionsService.name, () => {
     expect(mocks.personUser.createAllForOwner).toHaveBeenCalledWith(
       expect.objectContaining({ ownerId: 'unit', sharedWithIds: expect.arrayContaining(['padre']), role: 'read' }),
     );
+    expect(mocks.person.getAll).toHaveBeenCalledWith({ ownerId: 'unit', thumbnailPath: '' });
     expect(mocks.album.create).toHaveBeenCalledWith(
       { albumName: 'Familia/Navidad 1980' },
       ['a1', 'a2'],
@@ -186,6 +188,22 @@ describe(FolderPermissionsService.name, () => {
     expect(sharePeople).toHaveBeenCalledWith(table);
     expect(syncAlbums).not.toHaveBeenCalled();
     vi.useRealTimers();
+  });
+
+  it('makes the missing face pictures of the people of a folder', async () => {
+    mocks.person.getAll.mockImplementation(() =>
+      makeStream([
+        { ownerId: 'unit', personGroupId: 'guillem', faceAssetId: 'face-1' },
+        { ownerId: 'unit', personGroupId: 'empty', faceAssetId: null },
+      ] as any),
+    );
+
+    await (sut as any).queueMissingPersonThumbnails('unit');
+
+    expect(mocks.person.getAll).toHaveBeenCalledWith({ ownerId: 'unit', thumbnailPath: '' });
+    expect(mocks.job.queueAll).toHaveBeenCalledWith([
+      { name: JobName.PersonGenerateThumbnail, data: { ownerId: 'unit', personGroupId: 'guillem' } },
+    ]);
   });
 
   it('lets members follow live changes of the folders they can see', async () => {
