@@ -1,11 +1,12 @@
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlbumUserRole, AssetStatus, JobName } from 'src/enum.js';
 import { getUnitEmail } from 'src/folder-permissions/applier-plan.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
+import { RAW_EXCLUSION_PATTERN } from 'src/folder-permissions/raw-files.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { ServiceMocks, makeStream, newTestService } from 'test/utils.js';
 
@@ -116,6 +117,7 @@ describe(FolderPermissionsService.name, () => {
           '**/#snapshot/**',
           '**/.stversions/**',
           '**/.stfolder/**',
+          RAW_EXCLUSION_PATTERN,
         ],
       },
     ] as any);
@@ -984,6 +986,7 @@ describe(FolderPermissionsService.name, () => {
       await expect(sut.contribute(editor, unitId, await upload('notas.txt'))).rejects.toThrow(
         'notas.txt is not a photo or video',
       );
+      await expect(sut.contribute(editor, unitId, await upload('foto.ARW'))).rejects.toThrow('foto.ARW is a RAW file');
       expect(mocks.job.queue).not.toHaveBeenCalled();
     });
 
@@ -1296,6 +1299,24 @@ describe(FolderPermissionsService.name, () => {
 
     afterEach(async () => {
       await rm(root, { recursive: true, force: true });
+    });
+
+    it('leaves the RAW next to a photo and its development settings where they are', async () => {
+      await rename(join(nas, 'Familia', 'boda.jpg.xmp'), join(nas, 'Familia', 'boda.xmp'));
+      await writeFile(join(nas, 'Familia', 'boda.ARW'), 'raw');
+      const [asset] = await assets.getForMove();
+      assets.getForMove.mockResolvedValue([{ ...asset, sidecarPath: join(nas, 'Familia', 'boda.xmp') }]);
+
+      await sut.moveAssets(admin, { assetIds: [photo], folder: 'Familia', newFolder: 'Bodas' });
+
+      const left = await readdir(join(nas, 'Familia'));
+      const moved = await readdir(join(nas, 'Familia', 'Bodas'));
+      expect(left.toSorted()).toEqual(['Bodas', 'boda.ARW', 'boda.xmp']);
+      expect(moved.toSorted()).toEqual(['boda.jpg', 'boda.jpg.xmp']);
+      expect(assets.move).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ sidecarPath: join(nas, 'Familia', 'Bodas', 'boda.jpg.xmp') }),
+      );
     });
 
     it('moves a photo and its sidecar to another folder of the same account', async () => {
@@ -1704,6 +1725,19 @@ describe(FolderPermissionsService.name, () => {
             },
           }),
         );
+      });
+
+      it('keeps RAW photos of the phone where they are', async () => {
+        assets.getPhoneAssets.mockResolvedValue([
+          { id: phone, originalPath: join(upload, 'x.DNG'), originalFileName: 'IMG_1.DNG', livePhotoVideoId: null },
+        ]);
+        assets.getForMove.mockResolvedValue([]);
+
+        await expect(sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' })).resolves.toEqual({
+          moved: 0,
+          skipped: 1,
+        });
+        expect(mocks.asset.updateAll).not.toHaveBeenCalled();
       });
 
       it('copies the video of a live photo with it', async () => {

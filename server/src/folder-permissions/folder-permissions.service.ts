@@ -117,6 +117,7 @@ import {
   findPhoneOriginals,
   planPhoneFiles,
 } from 'src/folder-permissions/phone-copy.js';
+import { hasRawSibling, isRawFile } from 'src/folder-permissions/raw-files.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import type { ImmichReadStream } from 'src/repositories/storage.repository.js';
 import { Resource } from 'src/resource-paths.js';
@@ -1182,6 +1183,9 @@ export class FolderPermissionsService extends BaseService {
       if (!mimeTypes.isAsset(wanted)) {
         throw new BadRequestException(`${wanted} is not a photo or video`);
       }
+      if (isRawFile(wanted)) {
+        throw new BadRequestException(`${wanted} is a RAW file. Add the finished photo instead, for example in JPG`);
+      }
       await mkdir(folder, { recursive: true });
       const fileName = getFreeFileName(wanted, new Set(await readdir(folder)));
       const target = posix.join(folder, fileName);
@@ -1440,8 +1444,9 @@ export class FolderPermissionsService extends BaseService {
       throw new BadRequestException('Choose a folder inside the archive');
     }
     const table = await this.loadTable();
-    const phoneAssets = await this.movableAssetRepository.getPhoneAssets(auth.user.id, assetIds as string[]);
-    const phoneIds = new Set(phoneAssets.map(({ id }) => id));
+    const ownAssets = await this.movableAssetRepository.getPhoneAssets(auth.user.id, assetIds as string[]);
+    const phoneAssets = ownAssets.filter(({ originalPath }) => !isRawFile(originalPath));
+    const phoneIds = new Set(ownAssets.map(({ id }) => id));
     const moves = await this.performMoves(
       table,
       (assetIds as string[]).filter((id) => !phoneIds.has(id)).map((id) => ({ id, folder: relative })),
@@ -1978,15 +1983,22 @@ export class FolderPermissionsService extends BaseService {
 
   private async moveOne(asset: MovableAsset, target: string, library: { id: string; ownerId: string }, root: string) {
     const sidecar = asset.sidecarPath ?? `${asset.originalPath}.xmp`;
+    const isOwnSidecar = sidecar === `${asset.originalPath}.xmp`;
+    const hasSidecar = await this.storageRepository.checkFileExists(sidecar);
+    const isRawSidecar =
+      hasSidecar && !isOwnSidecar && hasRawSibling(asset.originalPath, await readdir(posix.dirname(sidecar)));
     const sidecarTarget =
-      sidecar === `${asset.originalPath}.xmp`
+      isOwnSidecar || isRawSidecar
         ? `${target}.xmp`
         : posix.join(posix.dirname(target), `${posix.parse(target).name}.xmp`);
-    const hasSidecar = await this.storageRepository.checkFileExists(sidecar);
 
     await this.moveFile(asset.originalPath, target);
+    let isCopied = false;
     try {
-      if (hasSidecar) {
+      if (isRawSidecar) {
+        await copyFile(sidecar, sidecarTarget, constants.COPYFILE_EXCL);
+        isCopied = true;
+      } else if (hasSidecar) {
         await this.moveFile(sidecar, sidecarTarget);
       }
       await this.transferAsset(asset, library, root, {
@@ -1995,7 +2007,9 @@ export class FolderPermissionsService extends BaseService {
       });
     } catch (error) {
       await this.moveFile(target, asset.originalPath).catch(() => {});
-      if (hasSidecar) {
+      if (isCopied) {
+        await unlink(sidecarTarget).catch(() => {});
+      } else if (hasSidecar && !isRawSidecar) {
         await this.moveFile(sidecarTarget, sidecar).catch(() => {});
       }
       throw error;

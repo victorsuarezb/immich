@@ -8,6 +8,7 @@ import {
   getLibraryLayout,
   getMembers,
 } from 'src/folder-permissions/permission-table.js';
+import { RAW_EXCLUSION_PATTERN } from 'src/folder-permissions/raw-files.js';
 
 export const UNIT_EMAIL_DOMAIN = 'folder-permissions.invalid';
 
@@ -18,6 +19,7 @@ export const DEFAULT_EXCLUSION_PATTERNS = [
   '**/#snapshot/**',
   '**/.stversions/**',
   '**/.stfolder/**',
+  RAW_EXCLUSION_PATTERN,
 ];
 
 export const getUnitEmail = (unit: Pick<PermissionUnit, 'path'>) =>
