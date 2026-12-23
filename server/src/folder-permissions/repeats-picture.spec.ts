@@ -46,6 +46,7 @@ describe('pictures of repeated photos', () => {
           effort: ImageEffort.Medium,
           size: 250,
           edits: [],
+          decodingTier: 0,
         },
         path,
       );
