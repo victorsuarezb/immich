@@ -21,6 +21,7 @@
   import { mdiChevronDown, mdiChevronRight } from '@mdi/js';
   import { onDestroy } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
+  import CopyPermissions from './CopyPermissions.svelte';
 
   let { text }: { text: FolderPermissionsText } = $props();
 
@@ -341,6 +342,8 @@
         />
         <Button size="small" variant="outline" onclick={addGroup} disabled={!newGroup.trim()}>{text.add_group}</Button>
       </div>
+
+      <CopyPermissions {text} table={plain} {people} {levelText} onCopy={(copied) => (table = copied)} />
     </div>
   </section>
 

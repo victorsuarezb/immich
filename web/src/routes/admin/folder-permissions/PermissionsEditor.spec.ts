@@ -120,11 +120,11 @@ describe('PermissionsEditor', () => {
     await expect.element(screen.getByRole('cell', { name: 'Familia/Viajes' })).toBeVisible();
     expect(screen.getByRole('cell', { name: 'Personal' }).elements()).toHaveLength(0);
 
-    await screen.getByRole('combobox').first().selectOptions('padre@x.com');
+    await screen.getByRole('combobox', { name: 'Comprobar el acceso de' }).selectOptions('padre@x.com');
     const viajes = screen.getByRole('row').filter({ hasText: 'Familia/Viajes' });
     await expect.element(viajes.getByText('Ver', { exact: true })).toBeVisible();
 
-    await screen.getByRole('combobox').first().selectOptions('madre@x.com');
+    await screen.getByRole('combobox', { name: 'Comprobar el acceso de' }).selectOptions('madre@x.com');
     await expect.element(viajes.getByText('Nada', { exact: true })).toBeVisible();
   });
 
@@ -183,7 +183,64 @@ describe('PermissionsEditor', () => {
       .element(roma.getByRole('combobox').nth(1).getByRole('option', { name: 'Ver, igual que Viajes' }))
       .toBeInTheDocument();
 
-    await screen.getByRole('combobox').first().selectOptions('madre@x.com');
+    await screen.getByRole('combobox', { name: 'Comprobar el acceso de' }).selectOptions('madre@x.com');
     await expect.element(roma.getByText('Nada', { exact: true }).first()).toBeVisible();
+  });
+
+  it('copies the groups and own permissions of one person to another', async () => {
+    const data = structuredClone(panel);
+    data.users.push({ id: 'pablo', email: 'Pablo@x.com', name: 'Pablo', isAdmin: false });
+    data.table.groups = { cercana: ['padre@x.com'], amigos: ['pablo@x.com'] } as never;
+    data.table.units = [
+      { path: 'Familia', groups: { cercana: 'view' }, people: {} },
+      { path: 'Personal', groups: { amigos: 'view' }, people: { 'pablo@x.com': 'edit' } },
+      { path: 'Personal/Boda', groups: {}, people: { 'padre@x.com': 'edit' } },
+    ] as never;
+    const save = vi.fn();
+    const answer = (url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        save(JSON.parse(init.body as string));
+        return { running: false };
+      }
+      return url.endsWith('/table/status') ? { running: false } : structuredClone(data);
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => Promise.resolve(Response.json(answer(url, init)))),
+    );
+
+    const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
+    const copy = screen.getByTestId('folder-permissions-copy');
+    await expect.element(copy.getByRole('button', { name: 'Copiar' })).toBeDisabled();
+    await copy.getByRole('combobox', { name: 'De' }).selectOptions('padre@x.com');
+    await copy.getByRole('combobox', { name: 'A', exact: true }).selectOptions('pablo@x.com');
+    await expect.element(copy.getByText('Entra en: cercana')).toBeVisible();
+    await expect.element(copy.getByText('Sale de: amigos')).toBeVisible();
+    expect(
+      copy
+        .getByRole('listitem')
+        .elements()
+        .map((item) => item.textContent),
+    ).toEqual([
+      'Entra en: cercana',
+      'Sale de: amigos',
+      'Familia: Nada → Ver',
+      'Personal: Editar → Nada',
+      'Personal/Boda: Nada → Editar',
+    ]);
+
+    await copy.getByRole('button', { name: 'Copiar' }).click();
+    await expect.element(copy.getByText(/Pablo tiene ahora los mismos permisos que Padre/)).toBeVisible();
+    await screen.getByRole('button', { name: 'Guardar y aplicar' }).click();
+    await vi.waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][0]).toEqual({
+      root: '/mnt/nas',
+      units: {
+        Familia: { groups: { cercana: 'view' }, people: {} },
+        Personal: { groups: { amigos: 'view' }, people: {} },
+        'Personal/Boda': { groups: {}, people: { 'padre@x.com': 'edit', 'pablo@x.com': 'edit' } },
+      },
+      groups: { cercana: ['padre@x.com', 'pablo@x.com'], amigos: [] },
+    });
   });
 });
