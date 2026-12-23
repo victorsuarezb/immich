@@ -31,7 +31,9 @@
         ? (change.body?.moves?.length ?? 0)
         : change.fields.includes('copy')
           ? (change.body?.copies?.length ?? 0)
-          : change.assetIds.length;
+          : change.fields.includes('repeat')
+            ? (change.body?.items ?? []).reduce((total, { removed }) => total + removed.length, 0)
+            : change.assetIds.length;
 
   const isWholeArchive = (change: ChangeSummary) => change.fields.includes('name') || change.fields.includes('merge');
 
@@ -77,6 +79,13 @@
     } finally {
       busy = null;
     }
+  };
+
+  const repeatText = ({ body }: ChangeSummary) => {
+    const names = (body?.items ?? []).flatMap(({ removed }) =>
+      removed.map(({ path }) => path.split('/').slice(-2).join('/')),
+    );
+    return `${text.repeat}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}`;
   };
 </script>
 
@@ -127,11 +136,13 @@
                                 : `${text.moved_to}: ${change.body?.folder ?? ''}`
                               : field === 'contribution'
                                 ? `${text.contribution}: ${change.body?.folder ?? ''}`
-                                : field === 'copy'
-                                  ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
-                                  : field === 'faces'
-                                    ? faceText(change)
-                                    : text[field],
+                                : field === 'repeat'
+                                  ? repeatText(change)
+                                  : field === 'copy'
+                                    ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
+                                    : field === 'faces'
+                                      ? faceText(change)
+                                      : text[field],
                     )
                     .join(', ')}
           </td>
@@ -141,6 +152,8 @@
               <span></span>
             {:else if change.fields.includes('merge')}
               <Text size="small" color="muted">{text.cannot_undo}</Text>
+            {:else if change.undone && change.fields.includes('repeat')}
+              <Text size="small" color="muted">{text.undone}</Text>
             {:else if change.undone}
               <div class="flex items-center justify-end gap-2">
                 <Text size="small" color="muted">{text.undone}</Text>

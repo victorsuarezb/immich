@@ -51,9 +51,11 @@ import {
   FolderPermissionsAdminController,
   FolderPermissionsController,
 } from 'src/folder-permissions/folder-permissions.controller.js';
+import { FolderRepeatsAdminController } from 'src/folder-permissions/repeats.controller.js';
 
 export const controllers = [
   FolderMetadataAdminController,
+  FolderRepeatsAdminController,
   FolderPermissionsAdminController,
   FolderPermissionsController,
   ApiKeyController,

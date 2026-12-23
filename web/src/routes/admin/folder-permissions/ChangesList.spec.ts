@@ -52,6 +52,24 @@ describe('ChangesList', () => {
     );
   });
 
+  it('names the repeated copies that were removed and does not offer to redo it', async () => {
+    const body = { items: [{ keepId: 'a', removed: [{ path: '/mnt/nas/Navidades/20161229-WA0002.jpg' }] }] };
+    const repeat = { fields: ['repeat'], assetIds: ['a'], body };
+    fetchMock.mockResolvedValue(
+      Response.json([
+        change('2026-12-10T10:00:00.000Z', repeat),
+        change('2026-12-10T09:00:00.000Z', { ...repeat, undone: true }),
+      ]),
+    );
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+
+    await expect
+      .element(screen.getByText('copias repetidas quitadas: Navidades/20161229-WA0002.jpg').first())
+      .toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Deshacer' })).toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Rehacer' })).not.toBeInTheDocument();
+  });
+
   it('redoes an undone change', async () => {
     const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
 

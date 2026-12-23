@@ -185,6 +185,7 @@ export class FolderPermissionsService extends BaseService {
   private saving?: SaveStatus;
   private albumSyncTimer?: NodeJS.Timeout;
   private peopleSyncTimer?: NodeJS.Timeout;
+  undoRepeats?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
 
   @Inject(FolderPermissionsFaceRepository)
   faceRepository!: FolderPermissionsFaceRepository;
@@ -278,6 +279,21 @@ export class FolderPermissionsService extends BaseService {
   async getVisibleOwnerIds(userId: string): Promise<Set<string>> {
     await this.getEditableOwnerIds(userId);
     return this.snapshot?.visible.get(userId) ?? new Set();
+  }
+
+  /** Who can see the photos of each folder account */
+  async getViewers(): Promise<Map<string, Set<string>>> {
+    await this.getEditableOwnerIds('');
+    if (!this.snapshot?.active) {
+      throw new BadRequestException('The permission table could not be read');
+    }
+    const viewers = new Map<string, Set<string>>();
+    for (const [userId, ownerIds] of this.snapshot.visible) {
+      for (const ownerId of ownerIds) {
+        viewers.set(ownerId, (viewers.get(ownerId) ?? new Set()).add(userId));
+      }
+    }
+    return viewers;
   }
 
   async getEditableOwnerIds(userId: string): Promise<Set<string>> {
@@ -397,7 +413,7 @@ export class FolderPermissionsService extends BaseService {
     }
   }
 
-  private async shareUnitPeople(ownerId: string) {
+  async shareUnitPeople(ownerId: string) {
     await this.getEditableOwnerIds(ownerId);
     const members = new Map<string, AccessLevel>();
     for (const [userId, owners] of this.snapshot?.visible ?? []) {
@@ -593,7 +609,7 @@ export class FolderPermissionsService extends BaseService {
     }
   }
 
-  private async snapshotAssets(ownerId: string, assetIds: string[], options: SnapshotOptions = {}) {
+  async snapshotAssets(ownerId: string, assetIds: string[], options: SnapshotOptions = {}) {
     const owned = await this.snapshotOwnedAssets(new Set([ownerId]), assetIds, options);
     return owned.map(({ snapshot }) => snapshot);
   }
@@ -628,7 +644,7 @@ export class FolderPermissionsService extends BaseService {
     return owned;
   }
 
-  private async getTagValues(assetId: string) {
+  async getTagValues(assetId: string) {
     const { tags } = await this.assetRepository.getForUpdateTags(assetId);
     return tags.map(({ value }) => value).sort((a, b) => a.localeCompare(b));
   }
@@ -863,7 +879,7 @@ export class FolderPermissionsService extends BaseService {
     }
   }
 
-  private async applyTagValues(ownerId: string, assetIds: string[], add: string[], remove: string[]) {
+  async applyTagValues(ownerId: string, assetIds: string[], add: string[], remove: string[]) {
     const tagged = new Set<string>();
     const untagged = new Set<string>();
 
@@ -936,7 +952,7 @@ export class FolderPermissionsService extends BaseService {
     }
   }
 
-  private async appendChange(entry: ChangeEntry) {
+  async appendChange(entry: ChangeEntry) {
     await mkdir(dirname(FOLDER_PERMISSIONS_LOG), { recursive: true });
     await appendFile(FOLDER_PERMISSIONS_LOG, `${JSON.stringify(entry)}\n`);
   }
@@ -979,6 +995,9 @@ export class FolderPermissionsService extends BaseService {
     if (change.fields.includes('copy')) {
       return this.undoPhoneCopy(auth, change);
     }
+    if (change.fields.includes('repeat') && this.undoRepeats) {
+      return this.undoRepeats(auth, change);
+    }
     const wanted = change.body as { name?: string; birthDate?: string | null };
     return this.restoreChange(auth, change, {
       method: UNDO_METHOD,
@@ -1004,6 +1023,9 @@ export class FolderPermissionsService extends BaseService {
     }
     if (change.fields.includes('copy')) {
       return this.redoPhoneCopy(auth, change, undo);
+    }
+    if (change.fields.includes('repeat')) {
+      throw new BadRequestException('Look for repeated photos again to remove them');
     }
     const faceIds = (undo.body as { faceIds?: string[] }).faceIds;
     return this.restoreChange(auth, change, {
@@ -1327,7 +1349,7 @@ export class FolderPermissionsService extends BaseService {
     return libraries.find((item) => item.ownerId === ownerId);
   }
 
-  private async moveFile(source: string, target: string) {
+  async moveFile(source: string, target: string) {
     await mkdir(dirname(target), { recursive: true });
     try {
       await rename(source, target);
@@ -2047,7 +2069,7 @@ export class FolderPermissionsService extends BaseService {
     }
   }
 
-  private async ensureFacePeople(fromOwnerId: string, ownerId: string, faces: { id: string; personGroupId: string }[]) {
+  async ensureFacePeople(fromOwnerId: string, ownerId: string, faces: { id: string; personGroupId: string }[]) {
     for (const { id: faceAssetId, personGroupId } of faces) {
       const person = await this.personRepository.getByGroupId({ ownerId, personGroupId });
       if (person?.faceAssetId) {

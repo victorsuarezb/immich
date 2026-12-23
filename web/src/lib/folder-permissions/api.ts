@@ -43,6 +43,7 @@ export type ChangeSummary = {
     | 'contribution'
     | 'move'
     | 'copy'
+    | 'repeat'
   >;
   body?: {
     add?: string[];
@@ -56,6 +57,7 @@ export type ChangeSummary = {
     moves?: { id: string; from: string; to: string }[];
     copies?: { id: string; files: string[] }[];
     source?: string;
+    items?: { keepId: string; removed: { path: string }[] }[];
   };
   personIds?: string[];
   undoOf?: string;
@@ -64,7 +66,7 @@ export type ChangeSummary = {
   supersededBy: string[];
 };
 
-const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
+export const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
   const response = await fetch(`${getBaseUrl()}/admin/folder-permissions/${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },

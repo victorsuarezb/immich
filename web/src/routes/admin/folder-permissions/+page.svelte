@@ -7,15 +7,16 @@
   import DuplicatePeople from './DuplicatePeople.svelte';
   import MetadataWriter from './MetadataWriter.svelte';
   import PermissionsEditor from './PermissionsEditor.svelte';
+  import RepeatedPhotos from './RepeatedPhotos.svelte';
 
   const text = $derived(getFolderPermissionsText($locale));
-  let tab = $state<'permissions' | 'changes' | 'duplicates' | 'metadata'>('permissions');
+  let tab = $state<'permissions' | 'changes' | 'duplicates' | 'repeats' | 'metadata'>('permissions');
 </script>
 
 <AdminPageLayout breadcrumbs={[{ title: text.title }]}>
   <Container size="full">
     <div class="mb-6 flex gap-2" role="tablist">
-      {#each [['permissions', text.tab_permissions], ['changes', text.tab_changes], ['duplicates', text.tab_duplicates], ['metadata', text.tab_metadata]] as const as [id, label] (id)}
+      {#each [['permissions', text.tab_permissions], ['changes', text.tab_changes], ['duplicates', text.tab_duplicates], ['repeats', text.tab_repeats], ['metadata', text.tab_metadata]] as const as [id, label] (id)}
         <button
           type="button"
           role="tab"
@@ -38,6 +39,8 @@
           <ChangesList {text} />
         {:else if tab === 'duplicates'}
           <DuplicatePeople {text} />
+        {:else if tab === 'repeats'}
+          <RepeatedPhotos {text} />
         {:else}
           <MetadataWriter {text} />
         {/if}
