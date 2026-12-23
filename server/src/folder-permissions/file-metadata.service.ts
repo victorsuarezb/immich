@@ -28,6 +28,7 @@ import {
   FOLDER_PERMISSIONS_TRASH,
 } from 'src/folder-permissions/folder-permissions.service.js';
 import { BaseService } from 'src/services/base.service.js';
+import { firstDateTime } from 'src/services/metadata.service.js';
 import { updateLockedColumns } from 'src/utils/database.js';
 import { handlePromiseError } from 'src/utils/misc.js';
 
@@ -304,10 +305,6 @@ export class FolderMetadataService extends BaseService {
     );
     const tags = allTags.filter(({ value }) => !personTags.includes(value));
     const immichSidecar = isEmbedded(target) ? getImmichSidecar(asset) : null;
-    const values = getFieldValues(
-      { ...asset, tags: tags.map(({ value }) => value), faces },
-      { manageDate: immichSidecar !== null },
-    );
     const previous = (stored?.target ?? legacyTarget(target)) === target ? stored : undefined;
     const path = getWritePath(asset, target);
     const sample = (fields: MetadataField[]): MetadataSample | null =>
@@ -316,6 +313,10 @@ export class FolderMetadataService extends BaseService {
         : null;
 
     try {
+      const values = getFieldValues(
+        { ...asset, tags: tags.map(({ value }) => value), faces },
+        { manageDate: immichSidecar !== null && (await this.hasDate(asset.originalPath, immichSidecar)) },
+      );
       if (dryRun) {
         const isEdited = asset.sidecarPath !== null || !!asset.lockedProperties?.length;
         const baseline =
@@ -354,6 +355,22 @@ export class FolderMetadataService extends BaseService {
       this.logger.warn(`Folder metadata: could not write ${path}: ${(error as Error).message}`);
       return { sample: null, failed: `${asset.originalPath}: ${(error as Error).message}` };
     }
+  }
+
+  private async hasDate(...paths: string[]) {
+    for (const path of paths) {
+      if (!(await this.storageRepository.checkFileExists(path))) {
+        continue;
+      }
+      const tags = await this.metadataRepository.readTags(path);
+      if (!('SourceFile' in tags)) {
+        throw new Error('Could not read the date already in the file');
+      }
+      if (firstDateTime(tags)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private async readBaseline(asset: MetadataAssetRow, path: string, values: FieldValues): Promise<FileBaseline> {

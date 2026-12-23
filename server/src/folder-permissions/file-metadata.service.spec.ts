@@ -128,6 +128,12 @@ describe(FolderMetadataService.name, () => {
         timeZone: 'Europe/Madrid',
       }),
     ]);
+    mocks.metadata.readTags.mockImplementation((path) =>
+      Promise.resolve({
+        SourceFile: path,
+        ...(path.endsWith('.xmp') && { DateTimeOriginal: '2001:02:03 11:00:00' }),
+      } as any),
+    );
 
     const status = await sut.run('manual');
 
@@ -139,6 +145,23 @@ describe(FolderMetadataService.name, () => {
     expect(existsSync(`${original}.xmp`)).toBe(false);
     expect(existsSync(join(sut.trashFolder, 'metadata-sidecars', `${original}.xmp`))).toBe(true);
     expect(mocks.asset.deleteFile).toHaveBeenCalledWith({ assetId: 'a1', type: AssetFileType.Sidecar, edited: false });
+  });
+
+  it('does not write the date of the file when neither the photo nor its sidecar has one', async () => {
+    serve([
+      row({
+        sidecarPath: '/mnt/nas/Familia/IMG_1.jpg.xmp',
+        dateTimeOriginal: '2024-05-06T10:00:00.000Z',
+        lockedProperties: ['description'],
+      }),
+    ]);
+
+    const preview = await sut.preview();
+    const status = await sut.run('manual');
+
+    expect(preview.samples[0].fields).toEqual(['description']);
+    expect(status).toMatchObject({ written: 1, failed: 0 });
+    expect(Object.keys(exif.write.mock.calls[0][1]).filter((tag) => tag.includes('Date'))).toEqual([]);
   });
 
   it('keeps the sidecar when writing into the photo fails', async () => {
