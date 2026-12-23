@@ -4,6 +4,7 @@
     getAncestors,
     getEffectiveLevel,
     getGroupLevel,
+    getInheritedAccess,
     getPanel,
     getSaveStatus,
     parentOf,
@@ -13,15 +14,18 @@
     type ApplyResult,
     type LevelSetting,
     type Panel,
+    type PanelUser,
     type PermissionTable,
     type SaveStatus,
   } from '#lib/folder-permissions/api.ts';
+  import { getSubgroups, isSubgroup } from '#lib/folder-permissions/groups.ts';
   import type { FolderPermissionsText } from '#lib/folder-permissions/text.ts';
   import { Button, Heading, Icon, LoadingSpinner, Text, toastManager } from '@immich/ui';
   import { mdiChevronDown, mdiChevronRight } from '@mdi/js';
   import { onDestroy } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import CopyPermissions from './CopyPermissions.svelte';
+  import GroupCard from './GroupCard.svelte';
 
   let { text }: { text: FolderPermissionsText } = $props();
 
@@ -112,21 +116,31 @@
     group === NO_GROUP
       ? people.filter((user) => groupNames.every((name) => !table?.groups[name].includes(user.email.toLowerCase())))
       : people.filter((user) => table?.groups[group]?.includes(user.email.toLowerCase()));
-  const columnGroups = $derived([...groupNames, ...(membersOf(NO_GROUP).length > 0 ? [NO_GROUP] : [])]);
+  const subgroupsOf = (group: string) => (plain ? getSubgroups(plain, group) : []);
+  const topGroups = $derived(groupNames.filter((group) => plain && !isSubgroup(plain, group)));
+  const groupTree = $derived(topGroups.flatMap((group) => [group, ...subgroupsOf(group)]));
+  type TableColumn = { group: string; user?: PanelUser };
+  const getColumns = (group: string): TableColumn[] => [
+    { group },
+    ...(openGroups.has(group)
+      ? [
+          ...subgroupsOf(group).flatMap((name) => getColumns(name)),
+          ...membersOf(group).map((user) => ({ group, user })),
+        ]
+      : []),
+  ];
   const columns = $derived(
-    columnGroups.flatMap((group) => [
-      { group, user: undefined },
-      ...(openGroups.has(group) ? membersOf(group).map((user) => ({ group, user })) : []),
-    ]),
+    [...topGroups, ...(membersOf(NO_GROUP).length > 0 ? [NO_GROUP] : [])].flatMap((group) => getColumns(group)),
   );
-  const getExceptions = (path: string, group: string) => {
+  const getExceptions = (path: string, group: string): string[] => {
     const own = getOwnUnit(path);
     const current = plain;
     if (!current || !own) {
       return [];
     }
     const groupLevel = getGroupLevel(current, path, group);
-    return membersOf(group).filter((user) => {
+    const subgroups = subgroupsOf(group).filter((name) => getGroupLevel(current, path, name) !== groupLevel);
+    const members = membersOf(group).filter((user) => {
       const email = user.email.toLowerCase();
       const setting = own.people[email];
       if (setting === 'inherit') {
@@ -134,6 +148,8 @@
       }
       return !!setting || getGroupLevel(current, path, group, email) !== groupLevel;
     });
+    const nested = subgroupsOf(group).flatMap((name): string[] => getExceptions(path, name));
+    return [...subgroups, ...nested, ...members.map((user) => user.name || user.email)];
   };
   const toggleGroup = (group: string) => {
     if (openGroups.has(group)) {
@@ -142,6 +158,9 @@
       openGroups.add(group);
     }
   };
+
+  const countPeople = (group: string): number =>
+    new Set([group, ...subgroupsOf(group)].flatMap((name) => membersOf(name).map(({ id }) => id))).size;
 
   const flat = $derived(query.trim().length > 0 || onlyShared);
   const rows = $derived.by(() => {
@@ -186,14 +205,6 @@
     return name.length > 22 ? `${name.slice(0, 21).trimEnd()}…` : name;
   };
 
-  const toggleMember = (group: string, email: string) => {
-    if (!table) {
-      return;
-    }
-    const members = table.groups[group];
-    table.groups[group] = members.includes(email) ? members.filter((value) => value !== email) : [...members, email];
-  };
-
   const addGroup = () => {
     const name = newGroup.trim();
     if (!table || !name || Object.hasOwn(table.groups, name)) {
@@ -201,16 +212,6 @@
     }
     table.groups[name] = [];
     newGroup = '';
-  };
-
-  const deleteGroup = (group: string) => {
-    if (!table) {
-      return;
-    }
-    delete table.groups[group];
-    for (const unit of table.units) {
-      delete unit.groups[group];
-    }
   };
 
   const toggleOwn = (path: string) => {
@@ -223,7 +224,13 @@
     }
     const above = findUnit(table, parentOf(path));
     if (!above) {
-      table.units.push({ path, groups: {}, people: {} });
+      const current = table;
+      const subgroups = groupNames.filter((group) => isSubgroup(current, group));
+      table.units.push({
+        path,
+        groups: Object.fromEntries(subgroups.map((group) => [group, 'inherit'])),
+        people: {},
+      });
       return;
     }
     const emails = [...Object.keys(above.people), ...membersOf(NO_GROUP).map((user) => user.email.toLowerCase())];
@@ -273,20 +280,27 @@
 )}
   {const setting = $derived(value ?? (kind === 'people' ? BY_GROUP : 'none'))}
   {const above = $derived(findUnit(table, parentOf(path)))}
-  {const levelAt = (folder: string) =>
-    kind === 'people' ? getEffectiveLevel(table, folder, key) : getGroupLevel(table, folder, key)}
-  {const level = $derived(levelAt(path))}
+  {const inherited = $derived(
+    kind === 'people'
+      ? { level: getEffectiveLevel(table, parentOf(path), key), group: key }
+      : getInheritedAccess(table, path, key),
+  )}
+  {const level = $derived(kind === 'people' ? getEffectiveLevel(table, path, key) : getGroupLevel(table, path, key))}
+  {const source = $derived(
+    inherited.group === key
+      ? { short: `${text.same_as} ${above ? shortName(above.path) : text.folder_above}`, full: above?.path }
+      : { short: `${text.follows} ${inherited.group}`, full: undefined },
+  )}
   <select
     class="w-36 rounded-lg border px-2 py-1 text-sm text-ellipsis {levelColors[level]}"
     class:border-dashed={setting === 'inherit' || setting === BY_GROUP}
-    title={setting === 'inherit' ? `${text.same_as} ${above?.path ?? text.folder_above}` : undefined}
+    title={setting === 'inherit' ? (source.full ? `${text.same_as} ${source.full}` : source.short) : undefined}
     value={setting}
     onchange={(event) => setLevel(path, kind, key, event.currentTarget.value as LevelSetting | typeof BY_GROUP)}
   >
-    {#if above || setting === 'inherit'}
+    {#if above || setting === 'inherit' || (kind === 'groups' && isSubgroup(table, key))}
       <option class="bg-light text-dark" value="inherit">
-        {levelText(levelAt(parentOf(path)))}, {text.same_as.toLowerCase()}
-        {above ? shortName(above.path) : text.folder_above}
+        {levelText(inherited.level)}, {source.short.charAt(0).toLowerCase() + source.short.slice(1)}
       </option>
     {/if}
     {#if kind === 'people'}
@@ -310,27 +324,8 @@
     <Text size="small" color="muted" class="mb-4">{text.groups_help}</Text>
 
     <div class="flex flex-col gap-4">
-      {#each groupNames as group (group)}
-        <div class="rounded-xl border border-gray-200 p-4 dark:border-gray-700">
-          <div class="mb-2 flex items-center justify-between">
-            <Text fontWeight="bold">{group}</Text>
-            <Button size="small" variant="ghost" color="danger" onclick={() => deleteGroup(group)}>
-              {text.delete_group}
-            </Button>
-          </div>
-          <div class="flex flex-wrap gap-x-6 gap-y-2">
-            {#each people as user (user.id)}
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={table.groups[group].includes(user.email.toLowerCase())}
-                  onchange={() => toggleMember(group, user.email.toLowerCase())}
-                />
-                {user.name || user.email}
-              </label>
-            {/each}
-          </div>
-        </div>
+      {#each groupTree as group (group)}
+        <GroupCard {text} table={plain} {people} {group} onChange={(changed) => (table = changed)} />
       {/each}
 
       <div class="flex items-center gap-2">
@@ -400,7 +395,7 @@
                   <th class="bg-subtle p-2 font-normal whitespace-nowrap">{column.user.name || column.user.email}</th>
                 {:else}
                   {const open = $derived(openGroups.has(column.group))}
-                  <th class="p-2 whitespace-nowrap">
+                  <th class="p-2 whitespace-nowrap {isSubgroup(plain, column.group) ? 'bg-subtle' : ''}">
                     <button
                       type="button"
                       class="inline-flex items-center gap-1"
@@ -410,7 +405,7 @@
                     >
                       <Icon icon={open ? mdiChevronDown : mdiChevronRight} size="18" />
                       {column.group || text.no_group}
-                      <span class="font-normal opacity-60">({membersOf(column.group).length})</span>
+                      <span class="font-normal opacity-60">({countPeople(column.group)})</span>
                     </button>
                   </th>
                 {/if}
@@ -473,7 +468,9 @@
                       {const exceptions = $derived(
                         openGroups.has(column.group) ? [] : getExceptions(path, column.group),
                       )}
-                      <td class="p-2 text-center whitespace-nowrap">
+                      <td
+                        class="p-2 text-center whitespace-nowrap {isSubgroup(plain, column.group) ? 'bg-subtle' : ''}"
+                      >
                         {#if column.group !== NO_GROUP}
                           {@render levelSelect(plain, path, 'groups', column.group, own.groups[column.group])}
                         {/if}
@@ -481,7 +478,7 @@
                           <button
                             type="button"
                             class="ms-1 text-xs text-primary underline"
-                            title={exceptions.map((user) => user.name || user.email).join(', ')}
+                            title={exceptions.join(', ')}
                             onclick={() => toggleGroup(column.group)}
                           >
                             {exceptions.length}

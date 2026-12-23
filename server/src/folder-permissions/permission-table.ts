@@ -60,6 +60,7 @@ const TableSchema = z
       UnitSchema.nullable().transform((unit) => unit ?? { groups: {}, people: {} }),
     ),
     groups: z.record(z.string(), z.array(EmailSchema)).default({}),
+    parents: z.record(z.string(), z.string()).default({}),
   })
   .strict();
 
@@ -73,6 +74,7 @@ export type PermissionTable = {
   root: string;
   units: PermissionUnit[];
   groups: Record<string, string[]>;
+  parents?: Record<string, string>;
 };
 
 export class PermissionTableError extends Error {
@@ -119,10 +121,18 @@ export const parsePermissionTable = (text: string): PermissionTable => {
   }
 
   const problems: string[] = [];
-  const { root, groups } = result.data;
+  const { root, groups, parents } = result.data;
 
   if (!posix.isAbsolute(root)) {
     problems.push(`root: "${root}" must be an absolute path`);
+  }
+
+  for (const [group, parent] of Object.entries(parents)) {
+    if (!groups[group] || !groups[parent]) {
+      problems.push(`parents > ${group}: both "${group}" and "${parent}" must be defined under groups`);
+    } else if (group === parent || parents[parent]) {
+      problems.push(`parents > ${group}: "${parent}" cannot contain other groups`);
+    }
   }
 
   const units: PermissionUnit[] = [];
@@ -166,7 +176,7 @@ export const parsePermissionTable = (text: string): PermissionTable => {
     throw new PermissionTableError(problems);
   }
 
-  return { root: posix.normalize(root), units, groups };
+  return { root: posix.normalize(root), units, groups, ...(Object.keys(parents).length > 0 && { parents }) };
 };
 
 export const findUnit = (table: PermissionTable, relativePath: string): PermissionUnit | null => {
@@ -188,15 +198,22 @@ export const getParentUnit = (table: PermissionTable, unit: PermissionUnit) =>
   findUnit(table, posix.dirname(unit.path));
 
 const getGroupLevel = (table: PermissionTable, unit: PermissionUnit, group: string, email: string): AccessLevel => {
-  const setting = unit.groups[group] ?? AccessLevel.None;
-  if (setting !== INHERIT) {
-    return setting;
+  for (let current = unit; ;) {
+    const setting = current.groups[group] ?? AccessLevel.None;
+    if (setting !== INHERIT) {
+      return setting;
+    }
+    const above = getParentUnit(table, current);
+    if (!above) {
+      break;
+    }
+    if (above.people[email]) {
+      return getAccessLevel(table, above, email);
+    }
+    current = above;
   }
-  const parent = getParentUnit(table, unit);
-  if (!parent) {
-    return AccessLevel.None;
-  }
-  return parent.people[email] ? getAccessLevel(table, parent, email) : getGroupLevel(table, parent, group, email);
+  const parent = table.parents?.[group];
+  return parent ? getGroupLevel(table, unit, parent, email) : AccessLevel.None;
 };
 
 export const getAccessLevel = (table: PermissionTable, unit: PermissionUnit, email: string): AccessLevel => {
@@ -272,5 +289,9 @@ export const serializePermissionTable = (table: PermissionTable): string => {
     units[unit.path] = entry;
   }
 
-  return dumpYaml({ root: table.root, units, groups: table.groups }, { lineWidth: -1, noRefs: true, sortKeys: false });
+  const { root, groups, parents } = table;
+  return dumpYaml(
+    { root, units, groups, ...(parents && { parents }) },
+    { lineWidth: -1, noRefs: true, sortKeys: false },
+  );
 };

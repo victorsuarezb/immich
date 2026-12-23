@@ -243,4 +243,30 @@ describe('PermissionsEditor', () => {
       groups: { cercana: ['padre@x.com', 'pablo@x.com'], amigos: [] },
     });
   });
+
+  it('puts a group inside another and says where each permission comes from', async () => {
+    const data = structuredClone(panel);
+    data.table.groups = { cercana: ['padre@x.com'], primos: ['madre@x.com'] } as never;
+    const answer = (url: string) => (url.endsWith('/table/status') ? { running: false } : structuredClone(data));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => Promise.resolve(Response.json(answer(url)))),
+    );
+
+    const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
+    const card = screen.getByTestId('folder-permissions-group').filter({ hasText: 'primos' }).last();
+    await card.getByRole('combobox').selectOptions('cercana');
+    const table = screen.getByRole('table');
+    await expect.element(table.getByRole('button', { name: /cercana/ })).toHaveTextContent('cercana (2)');
+    expect(table.getByRole('button', { name: /primos/ }).elements()).toHaveLength(0);
+
+    await table.getByRole('button', { name: /cercana/ }).click();
+    await expect.element(table.getByRole('button', { name: /primos/ })).toBeVisible();
+    const familia = screen.getByRole('row').filter({ hasText: 'Familia' }).first();
+    await expect.element(familia.getByRole('option', { name: 'Ver, según cercana' })).toBeInTheDocument();
+    await expect.element(familia.getByRole('combobox').nth(1)).toHaveClass('bg-yellow-100', 'border-dashed');
+    await familia.getByRole('combobox').nth(1).selectOptions('edit');
+    await table.getByRole('button', { name: /Ocultar personas de cercana/ }).click();
+    await expect.element(familia.getByRole('button', { name: '1 excepción' })).toHaveAttribute('title', 'primos');
+  });
 });

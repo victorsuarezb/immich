@@ -13,6 +13,7 @@ export type PermissionTable = {
   root: string;
   units: PermissionUnit[];
   groups: Record<string, string[]>;
+  parents?: Record<string, string>;
 };
 
 export type PanelUser = { id: string; email: string; name: string; isAdmin: boolean };
@@ -84,6 +85,7 @@ export const saveTable = (table: PermissionTable) =>
       root: table.root,
       units: Object.fromEntries(table.units.map((unit) => [unit.path, { groups: unit.groups, people: unit.people }])),
       groups: table.groups,
+      ...(table.parents && { parents: table.parents }),
     }),
   });
 
@@ -179,17 +181,35 @@ export const findUnit = (table: PermissionTable, path: string) => {
 
 const LEVEL_ORDER: AccessLevel[] = ['none', 'view', 'edit'];
 
+export type GroupAccess = { level: AccessLevel; group: string };
+
+export const getInheritedAccess = (
+  table: PermissionTable,
+  path: string,
+  group: string,
+  email?: string,
+): GroupAccess => {
+  let above = findUnit(table, parentOf(path));
+  while (above) {
+    if (email && Object.hasOwn(above.people, email)) {
+      return { level: getEffectiveLevel(table, above.path, email), group };
+    }
+    const setting = above.groups[group] ?? 'none';
+    if (setting !== 'inherit') {
+      return { level: setting, group };
+    }
+    above = findUnit(table, parentOf(above.path));
+  }
+  const parent = table.parents?.[group];
+  return parent ? { level: getGroupLevel(table, path, parent, email), group: parent } : { level: 'none', group };
+};
+
 export const getGroupLevel = (table: PermissionTable, path: string, group: string, email?: string): AccessLevel => {
   const unit = findUnit(table, path);
   const setting = unit?.groups[group] ?? 'none';
-  if (!unit || setting !== 'inherit') {
-    return setting === 'inherit' ? 'none' : setting;
-  }
-  const above = parentOf(unit.path);
-  const exceptions = findUnit(table, above)?.people ?? {};
-  return email && Object.hasOwn(exceptions, email)
-    ? getEffectiveLevel(table, above, email)
-    : getGroupLevel(table, above, group, email);
+  return unit && setting === 'inherit'
+    ? getInheritedAccess(table, unit.path, group, email).level
+    : (setting as AccessLevel);
 };
 
 export const getEffectiveLevel = (table: PermissionTable, path: string, email: string): AccessLevel => {

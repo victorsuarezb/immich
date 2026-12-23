@@ -3,8 +3,14 @@ const es = {
   tab_permissions: 'Permisos',
   tab_changes: 'Cambios',
   groups: 'Grupos',
-  groups_help: 'Marca quién pertenece a cada grupo.',
+  groups_help:
+    'Marca quién pertenece a cada grupo. Un grupo puede ir dentro de otro: sigue los permisos de ese grupo, salvo en las carpetas donde le pongas uno distinto.',
   add_group: 'Añadir grupo',
+  inside_of: 'Dentro de',
+  no_parent: 'Ningún grupo',
+  follows: 'Según',
+  gather_help: 'Carpetas donde todos los de este grupo tienen puesto el mismo permiso, persona por persona:',
+  gather: 'Pasar esos permisos al grupo',
   copy_title: 'Copiar permisos',
   copy_help:
     'La segunda persona queda con los mismos grupos y los mismos permisos propios que la primera, y pierde los que tuviera. Es una copia: si luego cambias a una, la otra no cambia.',
@@ -183,8 +189,14 @@ const en: typeof es = {
   tab_permissions: 'Permissions',
   tab_changes: 'Changes',
   groups: 'Groups',
-  groups_help: 'Tick who belongs to each group.',
+  groups_help:
+    'Tick who belongs to each group. A group can be inside another: it follows the permissions of that group, except on the folders where you give it a different one.',
   add_group: 'Add group',
+  inside_of: 'Inside',
+  no_parent: 'No group',
+  follows: 'From',
+  gather_help: 'Folders where everyone in this group has the same permission, set person by person:',
+  gather: 'Move those permissions to the group',
   copy_title: 'Copy permissions',
   copy_help:
     'The second person gets the same groups and the same own permissions as the first, and loses any they had. It is a copy: changing one later does not change the other.',

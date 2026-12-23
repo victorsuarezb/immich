@@ -261,6 +261,62 @@ describe('inherit', () => {
   });
 });
 
+const parseTree = (units: string, parents = '{ adan: ballesteros, sanchez: ballesteros }') =>
+  parsePermissionTable(
+    `units:\n${units}\ngroups:\n  ballesteros: [tio@x.com]\n  adan: [pablo@x.com]\n  sanchez: [ana@x.com]\nparents: ${parents}\n`,
+  );
+
+describe('groups inside groups', () => {
+  it('keeps the level of the subgroup from the folder above and follows its group otherwise', () => {
+    const parsed = parseTree(`
+  Familia: { groups: { ballesteros: none, adan: inherit, sanchez: edit } }
+  Familia/Privada: { groups: { ballesteros: none, adan: inherit, sanchez: inherit } }
+  Familia/Viajes: { groups: { ballesteros: view, adan: inherit, sanchez: inherit } }
+  Familia/Viajes/Roma: { groups: { ballesteros: inherit, adan: inherit, sanchez: view } }`);
+    expect(levelIn(parsed, 'Familia/Privada', 'ana@x.com')).toBe(AccessLevel.Edit);
+    expect(levelIn(parsed, 'Familia/Privada', 'pablo@x.com')).toBe(AccessLevel.None);
+    expect(levelIn(parsed, 'Familia/Viajes', 'ana@x.com')).toBe(AccessLevel.Edit);
+    expect(levelIn(parsed, 'Familia/Viajes', 'pablo@x.com')).toBe(AccessLevel.View);
+    expect(levelIn(parsed, 'Familia/Viajes/Roma', 'pablo@x.com')).toBe(AccessLevel.View);
+    expect(levelIn(parsed, 'Familia/Viajes/Roma', 'ana@x.com')).toBe(AccessLevel.View);
+    expect(levelIn(parsed, 'Familia/Viajes/Roma', 'tio@x.com')).toBe(AccessLevel.View);
+  });
+
+  it('gives the same access after putting a group with saved levels inside another', () => {
+    const units = `
+  A: { groups: { ballesteros: view, sanchez: edit } }
+  A/B: { groups: { ballesteros: view } }
+  A/C: { groups: { ballesteros: edit, sanchez: inherit } }
+  A/D: { groups: { ballesteros: inherit, sanchez: none } }`;
+    const before = parseTree(units, '{}');
+    const after = parseTree(units);
+    for (const [index, unit] of before.units.entries()) {
+      expect(getMembers(after, after.units[index]), unit.path).toEqual(getMembers(before, unit));
+    }
+  });
+
+  it('applies the personal exceptions of the folder above to subgroups', () => {
+    const parsed = parseTree(`
+  A: { groups: { ballesteros: edit, adan: inherit }, people: { pablo@x.com: none } }
+  A/B: { groups: { ballesteros: edit, adan: inherit } }`);
+    expect(levelIn(parsed, 'A/B', 'pablo@x.com')).toBe(AccessLevel.None);
+  });
+
+  it('rejects unknown groups and more than one level', () => {
+    expect(() => parseTree('  A: {}', '{ adan: nadie }')).toThrow('must be defined under groups');
+    expect(() => parseTree('  A: {}', '{ adan: adan }')).toThrow('cannot contain other groups');
+    expect(() => parseTree('  A: {}', '{ adan: sanchez, sanchez: ballesteros }')).toThrow(
+      'cannot contain other groups',
+    );
+  });
+
+  it('is written back, and left out when there are no subgroups', () => {
+    const parsed = parseTree('  A: { groups: { adan: inherit } }');
+    expect(parsePermissionTable(serializePermissionTable(parsed))).toEqual(parsed);
+    expect(serializePermissionTable(parseTree('  A: {}', '{}'))).not.toContain('parents');
+  });
+});
+
 describe('getMembers', () => {
   it('lists everyone with access and their level', () => {
     expect(Object.fromEntries(getMembers(table, unit('Familia/Rama paterna')))).toEqual({
