@@ -114,6 +114,12 @@
   };
 
   const levelText = (level: AccessLevel) => (level === 'edit' ? text.edit : level === 'view' ? text.view : text.none);
+  const levelColors: Record<AccessLevel | 'inherit', string> = {
+    none: 'border-red-300 bg-red-100 text-red-800 dark:border-red-700 dark:bg-red-950 dark:text-red-200',
+    view: 'border-yellow-400 bg-yellow-100 text-yellow-900 dark:border-yellow-600 dark:bg-yellow-950 dark:text-yellow-200',
+    edit: 'border-green-400 bg-green-100 text-green-900 dark:border-green-700 dark:bg-green-950 dark:text-green-200',
+    inherit: 'border-gray-300 bg-transparent dark:border-gray-600',
+  };
 
   const getOwnUnit = (path: string) => table?.units.find((unit) => unit.path.toLowerCase() === path.toLowerCase());
   const depth = (path: string) => path.split('/').length - 1;
@@ -198,17 +204,18 @@
 </script>
 
 {#snippet levelSelect(path: string, kind: 'groups' | 'people', key: string, value: AccessLevel | undefined)}
+  {const level = $derived(value ?? (kind === 'people' ? 'inherit' : 'none'))}
   <select
-    class="rounded-lg border border-gray-300 bg-transparent px-2 py-1 text-sm dark:border-gray-600"
-    value={value ?? (kind === 'people' ? 'inherit' : 'none')}
+    class="rounded-lg border px-2 py-1 text-sm {levelColors[level]}"
+    value={level}
     onchange={(event) => setLevel(path, kind, key, event.currentTarget.value as AccessLevel | 'inherit')}
   >
     {#if kind === 'people'}
-      <option value="inherit">{text.by_group}</option>
+      <option class="bg-light text-dark" value="inherit">{text.by_group}</option>
     {/if}
-    <option value="none">{text.none}</option>
-    <option value="view">{text.view}</option>
-    <option value="edit">{text.edit}</option>
+    <option class="bg-light text-dark" value="none">{text.none}</option>
+    <option class="bg-light text-dark" value="view">{text.view}</option>
+    <option class="bg-light text-dark" value="edit">{text.edit}</option>
   </select>
 {/snippet}
 
@@ -361,7 +368,11 @@
                 </td>
                 {#if checkEmail}
                   {const level = $derived(getEffectiveLevel(table, path, checkEmail))}
-                  <td class="p-2 text-center font-semibold" class:opacity-60={level === 'none'}>{levelText(level)}</td>
+                  <td class="p-2 text-center">
+                    <span class="rounded-lg border px-2 py-1 font-semibold {levelColors[level]}">
+                      {levelText(level)}
+                    </span>
+                  </td>
                 {/if}
                 {#if own}
                   {#each columns as column (`${column.group}:${column.user?.id ?? ''}`)}
