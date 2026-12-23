@@ -327,6 +327,21 @@ export class PersonRepository {
       .selectAll('person')
       .$if(!!options.ownerId, (qb) => qb.where('person.ownerId', '=', options.ownerId!))
       .$if(options.thumbnailPath !== undefined, (qb) => qb.where('person.thumbnailPath', '=', options.thumbnailPath!))
+      .$if(options.thumbnailPath === '', (qb) =>
+        qb.where((eb) =>
+          eb.or([
+            eb('person.faceAssetId', 'is not', null),
+            eb.exists(
+              eb
+                .selectFrom('asset_face')
+                .innerJoin('asset', 'asset.id', 'asset_face.assetId')
+                .whereRef('asset_face.personGroupId', '=', 'person.personGroupId')
+                .whereRef('asset.ownerId', '=', 'person.ownerId')
+                .where('asset_face.deletedAt', 'is', null),
+            ),
+          ]),
+        ),
+      )
       .$if(options.faceAssetId === null, (qb) => qb.where('person.faceAssetId', 'is', null))
       .$if(!!options.faceAssetId, (qb) => qb.where('person.faceAssetId', '=', options.faceAssetId!))
       .$if(options.isHidden !== undefined, (qb) => qb.where('person.isHidden', '=', options.isHidden!))

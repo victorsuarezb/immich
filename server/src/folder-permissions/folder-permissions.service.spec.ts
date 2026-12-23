@@ -387,6 +387,21 @@ describe(FolderPermissionsService.name, () => {
     });
   });
 
+  it('removes the face pictures taken from folders their viewer cannot see', async () => {
+    sut.faceRepository = {
+      dropUnseenPictures: vi.fn().mockResolvedValue(['/data/thumbs/padre/ana.webp', '/data/thumbs/padre/luis.webp']),
+    } as any;
+    mocks.storage.unlink.mockRejectedValueOnce(new Error('missing'));
+    mocks.storage.unlink.mockResolvedValue();
+
+    await (sut as any).dropUnseenPictures();
+
+    expect(mocks.storage.unlink.mock.calls).toEqual([
+      ['/data/thumbs/padre/ana.webp'],
+      ['/data/thumbs/padre/luis.webp'],
+    ]);
+  });
+
   it('lets members follow live changes of the folders they can see', async () => {
     (sut as any).snapshot = {
       loadedAt: Date.now(),

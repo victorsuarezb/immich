@@ -33,6 +33,7 @@ import {
 import {
   ApplierAction,
   ApplierPlan,
+  UNIT_EMAIL_DOMAIN,
   getUnitEmail,
   isUnitEmail,
   planApply,
@@ -2202,6 +2203,7 @@ export class FolderPermissionsService extends BaseService {
 
     await this.sharePeople(table);
     const revokeErrors = await this.revokeAccess(table);
+    await this.dropUnseenPictures();
     const albumErrors = await this.syncAlbums(table);
     errors.push(...revokeErrors, ...albumErrors);
 
@@ -2505,6 +2507,20 @@ export class FolderPermissionsService extends BaseService {
       }
     }
     return errors;
+  }
+
+  private async dropUnseenPictures() {
+    try {
+      const paths = await this.faceRepository.dropUnseenPictures(UNIT_EMAIL_DOMAIN);
+      for (const path of paths) {
+        await this.storageRepository.unlink(path).catch(() => {});
+      }
+      if (paths.length > 0) {
+        this.logger.log(`Folder permissions: ${paths.length} face pictures came from folders their viewer cannot see`);
+      }
+    } catch (error) {
+      this.logger.error(`Folder permissions: checking face pictures failed: ${(error as Error).message}`);
+    }
   }
 
   private async revokePeople(ownerId: string, members: Set<string>) {

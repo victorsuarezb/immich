@@ -45,6 +45,38 @@ export class FolderPermissionsFaceRepository {
       .execute();
   }
 
+  async dropUnseenPictures(unitEmailDomain: string): Promise<string[]> {
+    const unseen = this.db
+      .selectFrom('person as unseen')
+      .innerJoin('user as viewer', 'viewer.id', 'unseen.ownerId')
+      .innerJoin('asset_face', 'asset_face.id', 'unseen.faceAssetId')
+      .innerJoin('asset', 'asset.id', 'asset_face.assetId')
+      .innerJoin('user as unit', 'unit.id', 'asset.ownerId')
+      .select(['unseen.ownerId', 'unseen.personGroupId', 'unseen.thumbnailPath'])
+      .where('unit.email', 'like', `%@${unitEmailDomain}`)
+      .where('viewer.email', 'not like', `%@${unitEmailDomain}`)
+      .where(({ not, exists, selectFrom }) =>
+        not(
+          exists(
+            selectFrom('person_user')
+              .whereRef('person_user.personGroupId', '=', 'unseen.personGroupId')
+              .whereRef('person_user.sharedById', '=', 'unit.id')
+              .whereRef('person_user.sharedWithId', '=', 'viewer.id'),
+          ),
+        ),
+      )
+      .as('unseen');
+    const dropped = await this.db
+      .updateTable('person')
+      .from(unseen)
+      .set({ faceAssetId: null, thumbnailPath: '' })
+      .whereRef('person.ownerId', '=', 'unseen.ownerId')
+      .whereRef('person.personGroupId', '=', 'unseen.personGroupId')
+      .returning('unseen.thumbnailPath')
+      .execute();
+    return dropped.map(({ thumbnailPath }) => thumbnailPath).filter(Boolean);
+  }
+
   async remove(faceId: string) {
     await this.db.updateTable('asset_face').set({ deletedAt: new Date() }).where('id', '=', faceId).execute();
   }
