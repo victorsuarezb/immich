@@ -1,11 +1,12 @@
 import { getBaseUrl } from '@immich/sdk';
 
 export type AccessLevel = 'none' | 'view' | 'edit';
+export type LevelSetting = AccessLevel | 'inherit';
 
 export type PermissionUnit = {
   path: string;
-  groups: Record<string, AccessLevel>;
-  people: Record<string, AccessLevel>;
+  groups: Record<string, LevelSetting>;
+  people: Record<string, LevelSetting>;
 };
 
 export type PermissionTable = {
@@ -169,6 +170,19 @@ export const findUnit = (table: PermissionTable, path: string) => {
 
 const LEVEL_ORDER: AccessLevel[] = ['none', 'view', 'edit'];
 
+export const getGroupLevel = (table: PermissionTable, path: string, group: string, email?: string): AccessLevel => {
+  const unit = findUnit(table, path);
+  const setting = unit?.groups[group] ?? 'none';
+  if (!unit || setting !== 'inherit') {
+    return setting === 'inherit' ? 'none' : setting;
+  }
+  const above = parentOf(unit.path);
+  const exceptions = findUnit(table, above)?.people ?? {};
+  return email && Object.hasOwn(exceptions, email)
+    ? getEffectiveLevel(table, above, email)
+    : getGroupLevel(table, above, group, email);
+};
+
 export const getEffectiveLevel = (table: PermissionTable, path: string, email: string): AccessLevel => {
   const unit = findUnit(table, path);
   if (!unit) {
@@ -176,12 +190,15 @@ export const getEffectiveLevel = (table: PermissionTable, path: string, email: s
   }
   const own = unit.people[email];
   if (own) {
-    return own;
+    return own === 'inherit' ? getEffectiveLevel(table, parentOf(unit.path), email) : own;
   }
   let best: AccessLevel = 'none';
   for (const [group, members] of Object.entries(table.groups)) {
-    const level = unit.groups[group];
-    if (level && members.includes(email) && LEVEL_ORDER.indexOf(level) > LEVEL_ORDER.indexOf(best)) {
+    if (!members.includes(email)) {
+      continue;
+    }
+    const level = getGroupLevel(table, unit.path, group, email);
+    if (LEVEL_ORDER.indexOf(level) > LEVEL_ORDER.indexOf(best)) {
       best = level;
     }
   }

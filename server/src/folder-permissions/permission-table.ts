@@ -8,25 +8,30 @@ export enum AccessLevel {
   Edit = 'edit',
 }
 
+export const INHERIT = 'inherit';
+export type LevelSetting = AccessLevel | typeof INHERIT;
+
 const levelRank: Record<AccessLevel, number> = {
   [AccessLevel.None]: 0,
   [AccessLevel.View]: 1,
   [AccessLevel.Edit]: 2,
 };
 
-const levelAliases: Record<string, AccessLevel> = {
+const levelAliases: Record<string, LevelSetting> = {
   none: AccessLevel.None,
   nada: AccessLevel.None,
   view: AccessLevel.View,
   ver: AccessLevel.View,
   edit: AccessLevel.Edit,
   editar: AccessLevel.Edit,
+  inherit: INHERIT,
+  igual: INHERIT,
 };
 
 const LevelSchema = z.string().transform((value, context) => {
   const level = levelAliases[value.trim().toLowerCase()];
   if (!level) {
-    context.addIssue({ code: 'custom', message: `Unknown access level "${value}" (use none, view or edit)` });
+    context.addIssue({ code: 'custom', message: `Unknown access level "${value}" (use none, view, edit or inherit)` });
     return z.NEVER;
   }
   return level;
@@ -60,8 +65,8 @@ const TableSchema = z
 
 export type PermissionUnit = {
   path: string;
-  groups: Record<string, AccessLevel>;
-  people: Record<string, AccessLevel>;
+  groups: Record<string, LevelSetting>;
+  people: Record<string, LevelSetting>;
 };
 
 export type PermissionTable = {
@@ -179,17 +184,40 @@ export const findUnit = (table: PermissionTable, relativePath: string): Permissi
   return best;
 };
 
+export const getParentUnit = (table: PermissionTable, unit: PermissionUnit) =>
+  findUnit(table, posix.dirname(unit.path));
+
+const getGroupLevel = (table: PermissionTable, unit: PermissionUnit, group: string, email: string): AccessLevel => {
+  const setting = unit.groups[group] ?? AccessLevel.None;
+  if (setting !== INHERIT) {
+    return setting;
+  }
+  const parent = getParentUnit(table, unit);
+  if (!parent) {
+    return AccessLevel.None;
+  }
+  return parent.people[email] ? getAccessLevel(table, parent, email) : getGroupLevel(table, parent, group, email);
+};
+
 export const getAccessLevel = (table: PermissionTable, unit: PermissionUnit, email: string): AccessLevel => {
   const normalizedEmail = email.trim().toLowerCase();
 
   const exception = unit.people[normalizedEmail];
+  if (exception === INHERIT) {
+    const parent = getParentUnit(table, unit);
+    return parent ? getAccessLevel(table, parent, normalizedEmail) : AccessLevel.None;
+  }
   if (exception) {
     return exception;
   }
 
   let level = AccessLevel.None;
-  for (const [group, groupLevel] of Object.entries(unit.groups)) {
-    if (table.groups[group]?.includes(normalizedEmail) && levelRank[groupLevel] > levelRank[level]) {
+  for (const group of Object.keys(unit.groups)) {
+    if (!table.groups[group]?.includes(normalizedEmail)) {
+      continue;
+    }
+    const groupLevel = getGroupLevel(table, unit, group, normalizedEmail);
+    if (levelRank[groupLevel] > levelRank[level]) {
       level = groupLevel;
     }
   }
@@ -232,9 +260,9 @@ export const getMembers = (table: PermissionTable, unit: PermissionUnit) => {
 };
 
 export const serializePermissionTable = (table: PermissionTable): string => {
-  const units: Record<string, { groups?: Record<string, AccessLevel>; people?: Record<string, AccessLevel> }> = {};
+  const units: Record<string, { groups?: PermissionUnit['groups']; people?: PermissionUnit['people'] }> = {};
   for (const unit of table.units) {
-    const entry: { groups?: Record<string, AccessLevel>; people?: Record<string, AccessLevel> } = {};
+    const entry: { groups?: PermissionUnit['groups']; people?: PermissionUnit['people'] } = {};
     if (Object.keys(unit.groups).length > 0) {
       entry.groups = unit.groups;
     }

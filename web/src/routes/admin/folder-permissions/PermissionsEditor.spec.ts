@@ -49,6 +49,9 @@ describe('PermissionsEditor', () => {
     const viajes = screen.getByRole('row').filter({ hasText: 'Viajes' });
     await viajes.getByRole('checkbox').click();
     await viajes.getByRole('combobox').nth(1).selectOptions('edit');
+    await expect
+      .element(viajes.getByRole('combobox').nth(0).getByRole('option', { name: 'Igual que Familia (Ver)' }))
+      .toBeInTheDocument();
 
     await screen.getByRole('button', { name: 'Desplegar Personal' }).click();
     const boda = screen.getByRole('row').filter({ hasText: 'Boda' });
@@ -65,9 +68,9 @@ describe('PermissionsEditor', () => {
       root: '/mnt/nas',
       units: {
         Familia: { groups: { cercana: 'view' }, people: {} },
-        'Familia/Viajes': { groups: { cercana: 'view' }, people: { 'madre@x.com': 'edit' } },
+        'Familia/Viajes': { groups: { cercana: 'inherit' }, people: { 'madre@x.com': 'edit' } },
         Personal: { groups: {}, people: {} },
-        'Personal/Boda': { groups: { cercana: 'view' }, people: {} },
+        'Personal/Boda': { groups: { cercana: 'view' }, people: { 'madre@x.com': 'inherit' } },
       },
       groups: { cercana: ['padre@x.com'] },
     });
@@ -105,5 +108,47 @@ describe('PermissionsEditor', () => {
     await expect.element(screen.getByRole('table').getByText('Padre', { exact: true })).toBeVisible();
     await expect.element(familia.getByRole('combobox').nth(1)).toHaveValue('edit');
     expect(familia.getByRole('button', { name: '1 excepción' }).elements()).toHaveLength(0);
+  });
+
+  it('keeps saved folders on none and shows what an inheriting group gets', async () => {
+    const data = structuredClone(panel);
+    data.folders.push('Familia/Papelera', 'Familia/Viajes/Roma');
+    data.table.groups = { cercana: ['padre@x.com', 'madre@x.com'], suarez: ['tio@x.com'] } as never;
+    data.users.push({ id: 'tio', email: 'tio@x.com', name: 'Tío', isAdmin: false });
+    data.table.units = [
+      { path: 'Familia', groups: { cercana: 'edit' }, people: { 'madre@x.com': 'none' } },
+      { path: 'Familia/Papelera', groups: {}, people: {} },
+      { path: 'Familia/Viajes', groups: { cercana: 'inherit', suarez: 'view' }, people: {} },
+    ] as never;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(Response.json(structuredClone(data)))),
+    );
+
+    const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
+    const papelera = screen.getByRole('row').filter({ hasText: 'Papelera' });
+    await expect.element(papelera.getByRole('combobox').nth(0)).toHaveValue('none');
+
+    const viajes = screen.getByRole('row').filter({ hasText: 'Viajes' });
+    await expect.element(viajes.getByRole('combobox').nth(0)).toHaveValue('inherit');
+    await expect.element(viajes.getByRole('combobox').nth(0)).toHaveClass('bg-green-100', 'border-dashed');
+    await expect.element(viajes.getByRole('button', { name: '1 excepción' })).toBeVisible();
+
+    const familia = screen.getByRole('row').filter({ hasText: 'Familia' }).first();
+    await familia.getByRole('combobox').nth(0).selectOptions('view');
+    await expect.element(viajes.getByRole('combobox').nth(0)).toHaveClass('bg-yellow-100');
+    await expect.element(papelera.getByRole('combobox').nth(0)).toHaveClass('bg-red-100');
+
+    await screen.getByRole('button', { name: 'Desplegar Familia/Viajes' }).click();
+    const roma = screen.getByRole('row').filter({ hasText: 'Roma' });
+    await roma.getByRole('checkbox').click();
+    await expect.element(roma.getByRole('combobox').nth(0)).toHaveClass('bg-yellow-100');
+    await expect.element(roma.getByRole('combobox').nth(1)).toHaveClass('bg-yellow-100', 'border-dashed');
+    await expect
+      .element(roma.getByRole('combobox').nth(1).getByRole('option', { name: 'Igual que Viajes (Ver)' }))
+      .toBeInTheDocument();
+
+    await screen.getByRole('combobox').first().selectOptions('madre@x.com');
+    await expect.element(roma.getByText('Nada', { exact: true }).first()).toBeVisible();
   });
 });

@@ -3,12 +3,14 @@
     findUnit,
     getAncestors,
     getEffectiveLevel,
+    getGroupLevel,
     getPanel,
     parentOf,
     saveTable,
     sortFolders,
     type AccessLevel,
     type ApplyResult,
+    type LevelSetting,
     type Panel,
     type PermissionTable,
   } from '#lib/folder-permissions/api.ts';
@@ -75,7 +77,19 @@
   );
   const getExceptions = (path: string, group: string) => {
     const own = getOwnUnit(path);
-    return own ? membersOf(group).filter((user) => Object.hasOwn(own.people, user.email.toLowerCase())) : [];
+    if (!table || !own) {
+      return [];
+    }
+    const current = table;
+    const groupLevel = getGroupLevel(current, path, group);
+    return membersOf(group).filter((user) => {
+      const email = user.email.toLowerCase();
+      const setting = own.people[email];
+      if (setting === 'inherit') {
+        return getEffectiveLevel(current, path, email) !== groupLevel;
+      }
+      return !!setting || getGroupLevel(current, path, group, email) !== groupLevel;
+    });
   };
   const toggleGroup = (group: string) => {
     if (openGroups.has(group)) {
@@ -114,16 +128,19 @@
   };
 
   const levelText = (level: AccessLevel) => (level === 'edit' ? text.edit : level === 'view' ? text.view : text.none);
-  const levelColors: Record<AccessLevel | 'inherit', string> = {
+  const levelColors: Record<AccessLevel, string> = {
     none: 'border-red-300 bg-red-100 text-red-800 dark:border-red-700 dark:bg-red-950 dark:text-red-200',
     view: 'border-yellow-400 bg-yellow-100 text-yellow-900 dark:border-yellow-600 dark:bg-yellow-950 dark:text-yellow-200',
     edit: 'border-green-400 bg-green-100 text-green-900 dark:border-green-700 dark:bg-green-950 dark:text-green-200',
-    inherit: 'border-gray-300 bg-transparent dark:border-gray-600',
   };
 
   const getOwnUnit = (path: string) => table?.units.find((unit) => unit.path.toLowerCase() === path.toLowerCase());
   const depth = (path: string) => path.split('/').length - 1;
-  const leaf = (path: string) => path.split('/').at(-1);
+  const leaf = (path: string) => path.split('/').at(-1) ?? path;
+  const shortName = (path: string) => {
+    const name = leaf(path);
+    return name.length > 22 ? `${name.slice(0, 21).trimEnd()}…` : name;
+  };
 
   const toggleMember = (group: string, email: string) => {
     if (!table) {
@@ -160,20 +177,26 @@
       table.units = table.units.filter((unit) => unit.path.toLowerCase() !== path.toLowerCase());
       return;
     }
-    const inherited = findUnit(table, parentOf(path));
+    const above = findUnit(table, parentOf(path));
+    if (!above) {
+      table.units.push({ path, groups: {}, people: {} });
+      return;
+    }
+    const emails = [...Object.keys(above.people), ...membersOf(NO_GROUP).map((user) => user.email.toLowerCase())];
     table.units.push({
       path,
-      groups: { ...inherited?.groups },
-      people: { ...inherited?.people },
+      groups: Object.fromEntries(groupNames.map((group) => [group, 'inherit'])),
+      people: Object.fromEntries(emails.map((email) => [email, 'inherit'])),
     });
   };
 
-  const setLevel = (path: string, kind: 'groups' | 'people', key: string, level: AccessLevel | 'inherit') => {
+  const BY_GROUP = 'by_group';
+  const setLevel = (path: string, kind: 'groups' | 'people', key: string, level: LevelSetting | typeof BY_GROUP) => {
     const unit = getOwnUnit(path);
     if (!unit) {
       return;
     }
-    if (level === 'inherit' || (kind === 'groups' && level === 'none')) {
+    if (level === BY_GROUP || (kind === 'groups' && level === 'none')) {
       delete unit[kind][key];
     } else {
       unit[kind][key] = level;
@@ -203,15 +226,35 @@
   };
 </script>
 
-{#snippet levelSelect(path: string, kind: 'groups' | 'people', key: string, value: AccessLevel | undefined)}
-  {const level = $derived(value ?? (kind === 'people' ? 'inherit' : 'none'))}
+{#snippet levelSelect(
+  table: PermissionTable,
+  path: string,
+  kind: 'groups' | 'people',
+  key: string,
+  value: LevelSetting | undefined,
+)}
+  {const setting = $derived(value ?? (kind === 'people' ? BY_GROUP : 'none'))}
+  {const above = $derived(findUnit(table, parentOf(path)))}
+  {const levelAt = (folder: string) =>
+    kind === 'people' ? getEffectiveLevel(table, folder, key) : getGroupLevel(table, folder, key)}
+  {const level = $derived(levelAt(path))}
   <select
     class="rounded-lg border px-2 py-1 text-sm {levelColors[level]}"
-    value={level}
-    onchange={(event) => setLevel(path, kind, key, event.currentTarget.value as AccessLevel | 'inherit')}
+    class:border-dashed={setting === 'inherit' || setting === BY_GROUP}
+    title={setting === 'inherit' ? `${text.same_as} ${above?.path ?? text.folder_above}` : undefined}
+    value={setting}
+    onchange={(event) => setLevel(path, kind, key, event.currentTarget.value as LevelSetting | typeof BY_GROUP)}
   >
+    {#if above || setting === 'inherit'}
+      <option class="bg-light text-dark" value="inherit">
+        {text.same_as}
+        {above ? shortName(above.path) : text.folder_above} ({levelText(levelAt(parentOf(path)))})
+      </option>
+    {/if}
     {#if kind === 'people'}
-      <option class="bg-light text-dark" value="inherit">{text.by_group}</option>
+      <option class="bg-light text-dark" value={BY_GROUP}>
+        {text.by_group}{setting === BY_GROUP ? ` (${levelText(level)})` : ''}
+      </option>
     {/if}
     <option class="bg-light text-dark" value="none">{text.none}</option>
     <option class="bg-light text-dark" value="view">{text.view}</option>
@@ -379,6 +422,7 @@
                     {#if column.user}
                       <td class="bg-subtle p-2 text-center">
                         {@render levelSelect(
+                          table,
                           path,
                           'people',
                           column.user.email.toLowerCase(),
@@ -391,7 +435,7 @@
                       )}
                       <td class="p-2 text-center whitespace-nowrap">
                         {#if column.group !== NO_GROUP}
-                          {@render levelSelect(path, 'groups', column.group, own.groups[column.group])}
+                          {@render levelSelect(table, path, 'groups', column.group, own.groups[column.group])}
                         {/if}
                         {#if exceptions.length > 0}
                           <button

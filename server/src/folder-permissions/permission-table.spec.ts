@@ -184,6 +184,79 @@ describe('getAccessLevel', () => {
   });
 });
 
+const parseUnits = (units: string) =>
+  parsePermissionTable(
+    `units:\n${units}\ngroups:\n  cercana: [padre@x.com, madre@x.com]\n  suarez: [tio@x.com, madre@x.com]\n`,
+  );
+
+const levelIn = (parsed: ReturnType<typeof parseUnits>, path: string, email: string) =>
+  getAccessLevel(parsed, parsed.units.find((item) => item.path === path)!, email);
+
+describe('inherit', () => {
+  it('follows the folder above for one group while another has its own level', () => {
+    const parsed = parseUnits(`
+  Familia: { groups: { cercana: editar } }
+  Familia/Viajes: { groups: { cercana: igual, suarez: ver } }`);
+    expect(levelIn(parsed, 'Familia/Viajes', 'padre@x.com')).toBe(AccessLevel.Edit);
+    expect(levelIn(parsed, 'Familia/Viajes', 'tio@x.com')).toBe(AccessLevel.View);
+    expect(levelIn(parsed, 'Familia', 'tio@x.com')).toBe(AccessLevel.None);
+    expect(Object.fromEntries(getMembers(parsed, parsed.units[1]))).toEqual({
+      'padre@x.com': AccessLevel.Edit,
+      'madre@x.com': AccessLevel.Edit,
+      'tio@x.com': AccessLevel.View,
+    });
+  });
+
+  it('keeps a group that is missing or set to none without access', () => {
+    const parsed = parseUnits(`
+  Familia: { groups: { cercana: edit, suarez: edit } }
+  Familia/Papelera: {}
+  Familia/Ordenar: { groups: { cercana: none } }`);
+    expect(getMembers(parsed, parsed.units[1]).size).toBe(0);
+    expect(getMembers(parsed, parsed.units[2]).size).toBe(0);
+  });
+
+  it('goes up through several folders and stops at the first own level', () => {
+    const parsed = parseUnits(`
+  A: { groups: { cercana: edit } }
+  A/B: { groups: { cercana: inherit } }
+  A/B/C/D: { groups: { cercana: inherit } }
+  A/E: { groups: { cercana: view } }
+  A/E/F: { groups: { cercana: inherit } }`);
+    expect(levelIn(parsed, 'A/B/C/D', 'padre@x.com')).toBe(AccessLevel.Edit);
+    expect(levelIn(parsed, 'A/E/F', 'padre@x.com')).toBe(AccessLevel.View);
+  });
+
+  it('applies the personal exceptions of the folder above', () => {
+    const parsed = parseUnits(`
+  A: { groups: { cercana: edit }, people: { madre@x.com: none, vecina@x.com: view } }
+  A/B: { groups: { cercana: inherit } }
+  A/B/C: { groups: { cercana: inherit } }
+  A/D: { groups: { cercana: edit }, people: { madre@x.com: inherit, vecina@x.com: inherit } }`);
+    expect(levelIn(parsed, 'A/B', 'madre@x.com')).toBe(AccessLevel.None);
+    expect(levelIn(parsed, 'A/B/C', 'madre@x.com')).toBe(AccessLevel.None);
+    expect(levelIn(parsed, 'A/B', 'padre@x.com')).toBe(AccessLevel.Edit);
+    expect(levelIn(parsed, 'A/B', 'vecina@x.com')).toBe(AccessLevel.None);
+    expect(levelIn(parsed, 'A/D', 'madre@x.com')).toBe(AccessLevel.None);
+    expect(levelIn(parsed, 'A/D', 'vecina@x.com')).toBe(AccessLevel.View);
+    expect(getMembers(parsed, parsed.units[3]).has('madre@x.com')).toBe(false);
+  });
+
+  it('gives nothing when there is no shared folder above', () => {
+    const parsed = parseUnits(`
+  A/B: { groups: { cercana: inherit }, people: { vecina@x.com: inherit } }`);
+    expect(getMembers(parsed, parsed.units[0]).size).toBe(0);
+  });
+
+  it('is written back as inherit', () => {
+    const parsed = parseUnits(`
+  A: { groups: { cercana: edit } }
+  A/B: { groups: { cercana: igual } }`);
+    expect(parsePermissionTable(serializePermissionTable(parsed))).toEqual(parsed);
+    expect(serializePermissionTable(parsed)).toContain('cercana: inherit');
+  });
+});
+
 describe('getMembers', () => {
   it('lists everyone with access and their level', () => {
     expect(Object.fromEntries(getMembers(table, unit('Familia/Rama paterna')))).toEqual({
