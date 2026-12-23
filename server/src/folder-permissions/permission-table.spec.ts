@@ -190,7 +190,11 @@ const parseUnits = (units: string) =>
   );
 
 const levelIn = (parsed: ReturnType<typeof parseUnits>, path: string, email: string) =>
-  getAccessLevel(parsed, parsed.units.find((item) => item.path === path)!, email);
+  getAccessLevel(
+    parsed,
+    parsed.units.find((item) => item.path === path)!,
+    email,
+  );
 
 describe('inherit', () => {
   it('follows the folder above for one group while another has its own level', () => {

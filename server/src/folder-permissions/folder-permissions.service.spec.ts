@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlbumUserRole, AssetStatus, JobName } from 'src/enum.js';
 import { getUnitEmail } from 'src/folder-permissions/applier-plan.js';
-import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
+import { FolderPermissionsService, SAVE_WAIT_MS } from 'src/folder-permissions/folder-permissions.service.js';
 import { RAW_EXCLUSION_PATTERN } from 'src/folder-permissions/raw-files.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { ServiceMocks, makeStream, newTestService } from 'test/utils.js';
@@ -43,6 +43,52 @@ describe(FolderPermissionsService.name, () => {
     expect(result.applied).toBe(false);
     expect(result.errors).toEqual(['units: "../x" is not a valid folder path']);
     expect(mocks.user.getList).not.toHaveBeenCalled();
+  });
+
+  describe('saveTable', () => {
+    const input = { root: '/mnt/nas', units: { Familia: {} }, groups: {} };
+    const result = { applied: true, actions: [], warnings: [], errors: [] };
+    let work: PromiseWithResolvers<typeof result>;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      work = Promise.withResolvers();
+      vi.spyOn(sut as any, 'writeAndApply').mockReturnValue(work.promise);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('answers with the result when it is quick', async () => {
+      const saved = sut.saveTable(input);
+      work.resolve(result);
+      await expect(saved).resolves.toEqual({ running: false, ...result });
+    });
+
+    it('answers before a long save ends, refuses another one meanwhile and keeps the result', async () => {
+      expect(sut.getSaveStatus()).toEqual({ running: false });
+      const saved = sut.saveTable(input);
+      await vi.advanceTimersByTimeAsync(SAVE_WAIT_MS);
+      await expect(saved).resolves.toEqual({ running: true });
+      await expect(sut.saveTable(input)).rejects.toThrow('still being applied');
+
+      work.resolve(result);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sut.getSaveStatus()).toEqual({ running: false, ...result });
+      await expect(sut.saveTable(input)).resolves.toEqual({ running: false, ...result });
+    });
+
+    it('reports an unexpected failure', async () => {
+      const saved = sut.saveTable(input);
+      work.reject(new Error('disk full'));
+      await expect(saved).resolves.toEqual(expect.objectContaining({ running: false, errors: ['disk full'] }));
+    });
+
+    it('rejects an invalid table without starting', async () => {
+      await expect(sut.saveTable({ units: { '../x': {} } })).rejects.toThrow('is not a valid folder path');
+      expect(sut.getSaveStatus()).toEqual({ running: false });
+    });
   });
 
   it('is off without a permission table', async () => {

@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { dump as dumpYaml } from 'js-yaml';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -152,6 +152,7 @@ export const FOLDER_PERMISSIONS_INCOMING =
   process.env.FOLDER_PERMISSIONS_INCOMING ?? '/data/folder-permissions/incoming';
 export const FOLDER_PERMISSIONS_CRON = process.env.FOLDER_PERMISSIONS_CRON ?? '30 3 * * *';
 
+export const SAVE_WAIT_MS = 15_000;
 const DOWNLOAD_KEY_LIFETIME = 24 * 60 * 60 * 1000;
 
 type PreparedDownload = { userId: string; assetIds: string[]; expiresAt: number };
@@ -164,6 +165,8 @@ export type ApplyResult = {
   warnings: string[];
   errors: string[];
 };
+
+export type SaveStatus = { running: boolean } & Partial<ApplyResult>;
 
 @Injectable()
 export class FolderPermissionsService extends BaseService {
@@ -178,6 +181,7 @@ export class FolderPermissionsService extends BaseService {
   } | null = null;
   trashFolder = FOLDER_PERMISSIONS_TRASH;
   private downloads = new Map<string, PreparedDownload>();
+  private saving?: SaveStatus;
   private albumSyncTimer?: NodeJS.Timeout;
   private peopleSyncTimer?: NodeJS.Timeout;
 
@@ -2097,7 +2101,14 @@ export class FolderPermissionsService extends BaseService {
     return folders.sort((a, b) => a.localeCompare(b));
   }
 
-  async saveTable(input: unknown): Promise<ApplyResult> {
+  getSaveStatus(): SaveStatus {
+    return this.saving ?? { running: false };
+  }
+
+  async saveTable(input: unknown): Promise<SaveStatus> {
+    if (this.saving?.running) {
+      throw new ConflictException('The last changes are still being applied. Wait for them to finish');
+    }
     let table: PermissionTable;
     try {
       table = parsePermissionTable(dumpYaml(input ?? {}));
@@ -2108,6 +2119,22 @@ export class FolderPermissionsService extends BaseService {
       throw error;
     }
 
+    const saving: SaveStatus = { running: true };
+    this.saving = saving;
+    const work = this.writeAndApply(table)
+      .catch((error: Error) => ({ applied: false, actions: [], warnings: [], errors: [error.message] }))
+      .then((result) => {
+        this.saving = { running: false, ...result };
+        return this.saving;
+      });
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<SaveStatus>((resolve) => {
+      timer = setTimeout(() => resolve(saving), SAVE_WAIT_MS);
+    });
+    return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+  }
+
+  private async writeAndApply(table: PermissionTable) {
     await mkdir(FOLDER_PERMISSIONS_BACKUPS, { recursive: true });
     const stamp = new Date().toISOString().replaceAll(':', '-');
     await copyFile(FOLDER_PERMISSIONS_FILE, posix.join(FOLDER_PERMISSIONS_BACKUPS, `permissions-${stamp}.yaml`)).catch(

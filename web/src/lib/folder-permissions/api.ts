@@ -21,6 +21,8 @@ export type Panel = { table: PermissionTable; users: PanelUser[]; folders: strin
 
 export type ApplyResult = { applied: boolean; actions: unknown[]; warnings: string[]; errors: string[] };
 
+export type SaveStatus = { running: boolean } & Partial<ApplyResult>;
+
 export type ChangeSummary = {
   at: string;
   email: string;
@@ -76,7 +78,7 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
 export const getPanel = () => request<Panel>('panel');
 
 export const saveTable = (table: PermissionTable) =>
-  request<ApplyResult>('table', {
+  request<SaveStatus>('table', {
     method: 'PUT',
     body: JSON.stringify({
       root: table.root,
@@ -84,6 +86,8 @@ export const saveTable = (table: PermissionTable) =>
       groups: table.groups,
     }),
   });
+
+export const getSaveStatus = () => request<SaveStatus>('table/status');
 
 export const getChanges = () => request<ChangeSummary[]>('changes');
 
@@ -159,9 +163,14 @@ export const isSameOrBelow = (child: string, parent: string) =>
   child.toLowerCase() === parent.toLowerCase() || child.toLowerCase().startsWith(`${parent.toLowerCase()}/`);
 
 export const findUnit = (table: PermissionTable, path: string) => {
+  const wanted = path.toLowerCase();
   let best: PermissionUnit | undefined;
   for (const unit of table.units) {
-    if (isSameOrBelow(path, unit.path) && (!best || unit.path.length > best.path.length)) {
+    const { length } = unit.path;
+    if (length > wanted.length || (best && length <= best.path.length)) {
+      continue;
+    }
+    if ((length === wanted.length || wanted[length] === '/') && wanted.startsWith(unit.path.toLowerCase())) {
       best = unit;
     }
   }

@@ -206,11 +206,23 @@ export class FolderPermissionsAdminController {
   @Authenticated({ admin: true })
   @Endpoint({
     summary: 'Save the permission table',
-    description: 'Validate and save the permission table, then apply it.',
+    description:
+      'Validate and save the permission table, then apply it. Large changes continue in the background after the response.',
     history: new HistoryBuilder().added('v4'),
   })
   saveFolderPermissionsTable(@Body() body: unknown) {
     return this.service.saveTable(body);
+  }
+
+  @Get('table/status')
+  @Authenticated({ admin: true })
+  @Endpoint({
+    summary: 'Get the state of the last save',
+    description: 'Tell whether the permission table is still being applied, and the result once it has finished.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getFolderPermissionsTableStatus() {
+    return this.service.getSaveStatus();
   }
 
   @Get('changes')

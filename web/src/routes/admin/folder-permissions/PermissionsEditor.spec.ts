@@ -26,7 +26,11 @@ describe('PermissionsEditor', () => {
     fetchMock = vi.fn((url: string, init?: RequestInit) =>
       Promise.resolve(
         Response.json(
-          init?.method === 'PUT' ? { applied: true, actions: [], warnings: [], errors: [] } : structuredClone(panel),
+          init?.method === 'PUT'
+            ? { running: false, applied: true, actions: [], warnings: [], errors: [] }
+            : url.endsWith('/table/status')
+              ? { running: false }
+              : structuredClone(panel),
         ),
       ),
     );
@@ -50,7 +54,7 @@ describe('PermissionsEditor', () => {
     await viajes.getByRole('checkbox').click();
     await viajes.getByRole('combobox').nth(1).selectOptions('edit');
     await expect
-      .element(viajes.getByRole('combobox').nth(0).getByRole('option', { name: 'Igual que Familia (Ver)' }))
+      .element(viajes.getByRole('combobox').nth(0).getByRole('option', { name: 'Ver, igual que Familia' }))
       .toBeInTheDocument();
 
     await screen.getByRole('button', { name: 'Desplegar Personal' }).click();
@@ -74,6 +78,37 @@ describe('PermissionsEditor', () => {
       },
       groups: { cercana: ['padre@x.com'] },
     });
+  });
+
+  it('waits for a long save and then shows its result', async () => {
+    let status: object = { running: false };
+    const answer = (url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        status = { running: true };
+        return status;
+      }
+      return url.endsWith('/table/status') ? status : structuredClone(panel);
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => Promise.resolve(Response.json(answer(url, init)))),
+    );
+    const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
+    await screen.getByRole('button', { name: 'Guardar y aplicar' }).click();
+
+    await expect.element(screen.getByText(/se están aplicando/)).toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Aplicando…' })).toBeDisabled();
+    status = {
+      running: false,
+      applied: true,
+      actions: [],
+      warnings: ['tia@x.com has no Immich account yet'],
+      errors: [],
+    };
+    await expect
+      .element(screen.getByText('tia@x.com has no Immich account yet'), { timeout: 10_000 })
+      .toBeInTheDocument();
+    await expect.element(screen.getByRole('button', { name: 'Guardar y aplicar' })).toBeEnabled();
   });
 
   it('filters folders, hides people without own settings and shows the access of a person', async () => {
@@ -145,7 +180,7 @@ describe('PermissionsEditor', () => {
     await expect.element(roma.getByRole('combobox').nth(0)).toHaveClass('bg-yellow-100');
     await expect.element(roma.getByRole('combobox').nth(1)).toHaveClass('bg-yellow-100', 'border-dashed');
     await expect
-      .element(roma.getByRole('combobox').nth(1).getByRole('option', { name: 'Igual que Viajes (Ver)' }))
+      .element(roma.getByRole('combobox').nth(1).getByRole('option', { name: 'Ver, igual que Viajes' }))
       .toBeInTheDocument();
 
     await screen.getByRole('combobox').first().selectOptions('madre@x.com');

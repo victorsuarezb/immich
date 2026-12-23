@@ -9,7 +9,7 @@ const es = {
   delete_group: 'Borrar grupo',
   folders: 'Carpetas',
   folders_help:
-    'Marca "Permisos propios" en las carpetas que se comparten por separado. Las demás siguen a la carpeta de arriba. Al marcarla, cada grupo empieza en "Igual que" la carpeta de arriba (borde discontinuo) y cambia con ella; cambia solo los grupos que quieras distintos. Si en una carpeta dejas todo en "Nada", solo la ven los administradores. Pulsa la flecha de un grupo para ver a sus personas y dar a alguien un permiso distinto en una carpeta. Lo que pongas a una persona manda sobre todos sus grupos. Los administradores siempre pueden ver y editar todo.',
+    'Marca "Permisos propios" en las carpetas que se comparten por separado. Las demás siguen a la carpeta de arriba. Al marcarla, cada grupo empieza "igual que" la carpeta de arriba (borde discontinuo) y cambia con ella; cambia solo los grupos que quieras distintos. Si en una carpeta dejas todo en "Nada", solo la ven los administradores. Pulsa la flecha de un grupo para ver a sus personas y dar a alguien un permiso distinto en una carpeta. Lo que pongas a una persona manda sobre todos sus grupos. Los administradores siempre pueden ver y editar todo.',
   folder: 'Carpeta',
   search: 'Buscar carpeta',
   only_shared: 'Solo carpetas con permisos propios',
@@ -36,6 +36,8 @@ const es = {
   group: 'grupo',
   save: 'Guardar y aplicar',
   saving: 'Aplicando…',
+  still_applying:
+    'Los permisos ya están guardados y se están aplicando. Con muchas carpetas puede tardar varios minutos. Puedes cerrar esta página: sigue solo.',
   saved: 'Guardado y aplicado',
   save_errors: 'No se ha guardado. Corrige esto:',
   warnings: 'Avisos',
@@ -176,7 +178,7 @@ const en: typeof es = {
   delete_group: 'Delete group',
   folders: 'Folders',
   folders_help:
-    'Tick "Own permissions" on folders that are shared on their own. Other folders follow the folder above. When you tick it, each group starts as "Same as" the folder above (dashed border) and changes with it; change only the groups you want to be different. If you leave everyone on "None", only admins see the folder. Click the arrow of a group to see its people and give someone a different permission on a folder. A setting for a person overrides all their groups. Admins can always view and edit everything.',
+    'Tick "Own permissions" on folders that are shared on their own. Other folders follow the folder above. When you tick it, each group starts "same as" the folder above (dashed border) and changes with it; change only the groups you want to be different. If you leave everyone on "None", only admins see the folder. Click the arrow of a group to see its people and give someone a different permission on a folder. A setting for a person overrides all their groups. Admins can always view and edit everything.',
   folder: 'Folder',
   search: 'Search folders',
   only_shared: 'Only folders with own permissions',
@@ -203,6 +205,8 @@ const en: typeof es = {
   group: 'group',
   save: 'Save and apply',
   saving: 'Applying…',
+  still_applying:
+    'The permissions are saved and are being applied. With many folders this can take several minutes. You can close this page: it continues on its own.',
   saved: 'Saved and applied',
   save_errors: 'Not saved. Please fix:',
   warnings: 'Warnings',

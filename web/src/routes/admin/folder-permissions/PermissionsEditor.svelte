@@ -5,6 +5,7 @@
     getEffectiveLevel,
     getGroupLevel,
     getPanel,
+    getSaveStatus,
     parentOf,
     saveTable,
     sortFolders,
@@ -13,10 +14,12 @@
     type LevelSetting,
     type Panel,
     type PermissionTable,
+    type SaveStatus,
   } from '#lib/folder-permissions/api.ts';
   import type { FolderPermissionsText } from '#lib/folder-permissions/text.ts';
   import { Button, Heading, Icon, LoadingSpinner, Text, toastManager } from '@immich/ui';
   import { mdiChevronDown, mdiChevronRight } from '@mdi/js';
+  import { onDestroy } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
 
   let { text }: { text: FolderPermissionsText } = $props();
@@ -25,6 +28,8 @@
   let table = $state<PermissionTable | null>(null);
   let loadError = $state<string | null>(null);
   let saving = $state(false);
+  let stillApplying = $state(false);
+  let closed = false;
   let problems = $state<string[]>([]);
   let result = $state<ApplyResult | null>(null);
   let newGroup = $state('');
@@ -50,8 +55,46 @@
     }
   };
 
-  void load();
+  const STATUS_INTERVAL_MS = 3000;
+  const waitUntilApplied = async (status: SaveStatus) => {
+    while (status.running && !closed) {
+      stillApplying = true;
+      await new Promise((resolve) => setTimeout(resolve, STATUS_INTERVAL_MS));
+      status = await getSaveStatus().catch(() => status);
+    }
+    stillApplying = false;
+    return status;
+  };
 
+  const showResult = async (status: SaveStatus) => {
+    const { applied = true, actions = [], warnings = [], errors = [] } = await waitUntilApplied(status);
+    if (closed) {
+      return;
+    }
+    result = { applied, actions, warnings, errors };
+    if (errors.length > 0) {
+      problems = errors;
+    } else {
+      toastManager.success(text.saved);
+    }
+    await load();
+  };
+
+  const resume = async () => {
+    const status = await getSaveStatus().catch(() => ({ running: false }));
+    if (!status.running) {
+      return;
+    }
+    saving = true;
+    await showResult(status);
+    saving = false;
+  };
+
+  onDestroy(() => (closed = true));
+  void load();
+  void resume();
+
+  const plain = $derived($state.snapshot(table) as PermissionTable | null);
   const people = $derived(panel?.users.filter((user) => !user.isAdmin) ?? []);
   const groupNames = $derived(table ? Object.keys(table.groups).sort((a, b) => a.localeCompare(b)) : []);
   const folders = $derived.by(() => {
@@ -77,10 +120,10 @@
   );
   const getExceptions = (path: string, group: string) => {
     const own = getOwnUnit(path);
-    if (!table || !own) {
+    const current = plain;
+    if (!current || !own) {
       return [];
     }
-    const current = table;
     const groupLevel = getGroupLevel(current, path, group);
     return membersOf(group).filter((user) => {
       const email = user.email.toLowerCase();
@@ -211,13 +254,7 @@
     problems = [];
     result = null;
     try {
-      result = await saveTable(table);
-      if (result.errors.length > 0) {
-        problems = result.errors;
-      } else {
-        toastManager.success(text.saved);
-      }
-      await load();
+      await showResult(await saveTable(table));
     } catch (error) {
       problems = (error as Error).message.split('\n');
     } finally {
@@ -239,7 +276,7 @@
     kind === 'people' ? getEffectiveLevel(table, folder, key) : getGroupLevel(table, folder, key)}
   {const level = $derived(levelAt(path))}
   <select
-    class="rounded-lg border px-2 py-1 text-sm {levelColors[level]}"
+    class="w-36 rounded-lg border px-2 py-1 text-sm text-ellipsis {levelColors[level]}"
     class:border-dashed={setting === 'inherit' || setting === BY_GROUP}
     title={setting === 'inherit' ? `${text.same_as} ${above?.path ?? text.folder_above}` : undefined}
     value={setting}
@@ -247,13 +284,13 @@
   >
     {#if above || setting === 'inherit'}
       <option class="bg-light text-dark" value="inherit">
-        {text.same_as}
-        {above ? shortName(above.path) : text.folder_above} ({levelText(levelAt(parentOf(path)))})
+        {levelText(levelAt(parentOf(path)))}, {text.same_as.toLowerCase()}
+        {above ? shortName(above.path) : text.folder_above}
       </option>
     {/if}
     {#if kind === 'people'}
       <option class="bg-light text-dark" value={BY_GROUP}>
-        {text.by_group}{setting === BY_GROUP ? ` (${levelText(level)})` : ''}
+        {setting === BY_GROUP ? `${levelText(level)}, ${text.by_group.toLowerCase()}` : text.by_group}
       </option>
     {/if}
     <option class="bg-light text-dark" value="none">{text.none}</option>
@@ -264,10 +301,10 @@
 
 {#if loadError}
   <Text color="danger">{text.load_error}: {loadError}</Text>
-{:else if !panel || !table}
+{:else if !panel || !table || !plain}
   <LoadingSpinner />
 {:else}
-  <section class="mb-10">
+  <section class="mb-10" inert={saving}>
     <Heading size="small" class="mb-1">{text.groups}</Heading>
     <Text size="small" color="muted" class="mb-4">{text.groups_help}</Text>
 
@@ -307,7 +344,7 @@
     </div>
   </section>
 
-  <section class="mb-4">
+  <section class="mb-4" inert={saving}>
     <Heading size="small" class="mb-1">{text.folders}</Heading>
     <Text size="small" color="muted" class="mb-4">{text.folders_help}</Text>
 
@@ -380,7 +417,7 @@
           <tbody>
             {#each rows as path (path)}
               {const own = $derived(getOwnUnit(path))}
-              {const inherited = $derived(own ? undefined : findUnit(table, path))}
+              {const inherited = $derived(own ? undefined : findUnit(plain, path))}
               <tr class="border-b border-gray-200 dark:border-gray-700">
                 <td
                   class="sticky inset-s-0 z-10 border-e border-gray-200 bg-light p-2 whitespace-nowrap dark:border-gray-700"
@@ -410,7 +447,7 @@
                   <input type="checkbox" checked={!!own} onchange={() => toggleOwn(path)} />
                 </td>
                 {#if checkEmail}
-                  {const level = $derived(getEffectiveLevel(table, path, checkEmail))}
+                  {const level = $derived(getEffectiveLevel(plain, path, checkEmail))}
                   <td class="p-2 text-center">
                     <span class="rounded-lg border px-2 py-1 font-semibold {levelColors[level]}">
                       {levelText(level)}
@@ -422,7 +459,7 @@
                     {#if column.user}
                       <td class="bg-subtle p-2 text-center">
                         {@render levelSelect(
-                          table,
+                          plain,
                           path,
                           'people',
                           column.user.email.toLowerCase(),
@@ -435,7 +472,7 @@
                       )}
                       <td class="p-2 text-center whitespace-nowrap">
                         {#if column.group !== NO_GROUP}
-                          {@render levelSelect(table, path, 'groups', column.group, own.groups[column.group])}
+                          {@render levelSelect(plain, path, 'groups', column.group, own.groups[column.group])}
                         {/if}
                         {#if exceptions.length > 0}
                           <button
@@ -487,6 +524,12 @@
           <li>{warning}</li>
         {/each}
       </ul>
+    </div>
+  {/if}
+
+  {#if stillApplying}
+    <div class="mb-4 rounded-xl border border-yellow-400 p-4" role="status">
+      <Text>{text.still_applying}</Text>
     </div>
   {/if}
 
