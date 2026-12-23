@@ -2,6 +2,7 @@
   import {
     getLostPeople,
     getLostViewers,
+    getOnlyNameDate,
     hasOtherPeople,
     type RepeatChoice,
     type RepeatCopy,
@@ -47,6 +48,7 @@
   const folderOf = $derived(chosenFolderOf ?? defaultPlace.id);
   const finalPlace = $derived(group.copies.find(({ id }) => id === folderOf)!);
   const lostViewers = $derived(getLostViewers(group.copies, finalPlace.ownerId, viewers));
+  const nameDate = $derived(getOnlyNameDate(group.copies, keep)?.nameDate);
   const lostPeople = $derived(getLostPeople(others, keep));
 
   const formatDate = ({ dateTimeOriginal, timeZone }: RepeatCopy) =>
@@ -55,6 +57,9 @@
           DateTime.DATETIME_MED,
         )
       : '—';
+
+  const formatDay = (date: string) =>
+    DateTime.fromISO(date, { zone: 'UTC', locale: $locale ?? undefined }).toLocaleString(DateTime.DATE_MED);
 
   const valueOf = (copy: RepeatCopy, field: RepeatField) => {
     switch (field) {
@@ -146,7 +151,13 @@
           <div>
             <dt class="inline text-gray-500">{text.repeats_date}:</dt>
             <dd class="inline">
-              {copy.hasFileDate ? formatDate(copy) : text.repeats_no_date.replace('{date}', () => formatDate(copy))}
+              {#if copy.hasFileDate}
+                {formatDate(copy)}
+              {:else if copy.nameDate}
+                {text.repeats_name_date.replace('{date}', () => formatDay(copy.nameDate!))}
+              {:else}
+                {text.repeats_no_date.replace('{date}', () => formatDate(copy))}
+              {/if}
             </dd>
           </div>
           {#if copy.camera}
@@ -215,6 +226,9 @@
           {/each}
         </select>
       </label>
+    {/if}
+    {#if isChosen && nameDate}
+      <Text size="small">{text.repeats_passes_name_date} {formatDay(nameDate)}</Text>
     {/if}
     {#if isChosen && lostViewers.length > 0}
       <Text size="small" color="danger" data-testid="repeat-lost-viewers">

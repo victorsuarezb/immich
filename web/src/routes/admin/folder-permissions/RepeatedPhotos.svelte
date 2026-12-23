@@ -135,7 +135,7 @@
       page.viewers,
     );
     const prompt = text.repeats_bulk_confirm
-      .replace('{keep}', () => keep)
+      .replaceAll('{keep}', () => keep)
       .replace('{remove}', () => from)
       .replace('{count}', () => String(total));
     const confirmed = await modalManager.showDialog({

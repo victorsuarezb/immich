@@ -32,6 +32,7 @@ const copy = (id: string, extra: Partial<RepeatCopy> = {}): RepeatCopy => ({
   hasMotion: false,
   isForwarded: false,
   isTemporary: false,
+  nameDate: null,
   ...extra,
 });
 
@@ -232,6 +233,29 @@ describe('RepeatedPhotos', () => {
     await userEvent.click(screen.getByRole('button', { name: DINNER }));
 
     expect(sent).toEqual([]);
+  });
+
+  it('keeps the name with the date in the chosen folder when nothing else has it', async () => {
+    const undated = { hasFileDate: false };
+    const named = forwarded('named', { ...undated, nameDate: '2012-08-12T12:00:00.000Z' });
+    const copies = [copy('other', undated), named];
+    expect(planFolderChoices([group({ copies })], DINNER, CHRISTMAS)).toEqual([
+      { keepId: 'named', removeIds: ['other'], folderOf: 'other' },
+    ]);
+    expect(planFolderChoices([group({ copies })], CHRISTMAS, DINNER)).toEqual([
+      { keepId: 'named', removeIds: ['other'] },
+    ]);
+    const dated = [copy('other'), named];
+    expect(planFolderChoices([group({ copies: dated })], DINNER, CHRISTMAS)).toEqual([
+      { keepId: 'other', removeIds: ['named'] },
+    ]);
+
+    groups = [group({ copies, suggestion: { id: 'named', reasons: ['name'] } })];
+    const screen = await show();
+    await expect.element(screen.getByText('tiene la fecha en el nombre')).toBeVisible();
+    await expect.element(screen.getByText(/Solo en el nombre: Aug 12, 2012/)).toBeVisible();
+    await userEvent.click(screen.getByRole('radio').first());
+    await expect.element(screen.getByText(/Se le pondrá la fecha.*Aug 12, 2012/)).toBeVisible();
   });
 
   it('leaves for review the photos with their RAW next to the removed copy', () => {

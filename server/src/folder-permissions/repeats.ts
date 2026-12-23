@@ -9,7 +9,7 @@ export type RepeatField = 'dateTimeOriginal' | 'location' | 'description' | 'rat
 export const REPEAT_FIELDS: RepeatField[] = ['dateTimeOriginal', 'location', 'description', 'rating'];
 
 export type RepeatReason =
-  'resolution' | 'original' | 'folder' | 'date' | 'raw' | 'motion' | 'data' | 'viewers' | 'size';
+  'resolution' | 'original' | 'folder' | 'name' | 'date' | 'raw' | 'motion' | 'data' | 'viewers' | 'size';
 
 export type RepeatCopy = {
   id: string;
@@ -53,6 +53,29 @@ const FORWARDED_NAMES = [
 ];
 
 export const isForwardedName = (path: string) => FORWARDED_NAMES.some((name) => name.test(posix.basename(path)));
+
+const NAME_DATE = /(?<!\d)((?:19|20)\d{2})([-_. ]?)(\d{2})\2(\d{2})(?:(?=\d{6}(?:\d{3})?(?!\d))|(?!\d))/;
+const NAME_TIME = /^(?:[-_. T]| at )?(\d{2})([-_.:]?)(\d{2})\2(\d{2})(?:\d{3})?(?!\d)/;
+
+/** The date written in the name of a file, such as IMG-20120812-WA0004 or 2012-08-12 15.30.00. Without a time, noon */
+export const getNameDate = (path: string, now = new Date()): string | null => {
+  const { name } = posix.parse(path);
+  const match = NAME_DATE.exec(name);
+  if (!match) {
+    return null;
+  }
+  const day = `${match[1]}-${match[3]}-${match[4]}`;
+  const time = NAME_TIME.exec(name.slice(match.index + match[0].length));
+  const candidates = [time && `${day}T${time[1]}:${time[3]}:${time[4]}.000Z`, `${day}T12:00:00.000Z`];
+  for (const candidate of candidates) {
+    const date = new Date(candidate ?? NaN);
+    // A day that does not exist, such as 31 February, would move to another one
+    if (!Number.isNaN(date.getTime()) && date.toISOString() === candidate) {
+      return date.getTime() < now.getTime() + 24 * 60 * 60 * 1000 ? candidate : null;
+    }
+  }
+  return null;
+};
 
 type Sized = { width: number | null; height: number | null };
 
@@ -218,6 +241,8 @@ export const isTemporaryFolder = (path: string) =>
     .split('/')
     .some((segment) => TEMPORARY_FOLDER.test(segment));
 
+const hasNameDate = (copy: RepeatCopy) => (getNameDate(copy.path) ? 1 : 0);
+
 /** From the most to the least important. A copy with more pixels always wins, whatever its folder */
 const CRITERIA: [RepeatReason, (copy: RepeatCopy) => number][] = [
   ['resolution', (copy) => pixels(copy)],
@@ -227,13 +252,27 @@ const CRITERIA: [RepeatReason, (copy: RepeatCopy) => number][] = [
   ['raw', (copy) => (copy.hasRaw ? 1 : 0)],
   ['motion', (copy) => (copy.hasMotion ? 1 : 0)],
   ['data', (copy) => dataCount(copy)],
+  ['name', hasNameDate],
   ['viewers', (copy) => copy.viewers],
   ['size', (copy) => copy.size],
 ];
 
-export const suggestCopy = (copies: RepeatCopy[]): { id: string; reasons: RepeatReason[] } => {
+const getCriteria = (copies: RepeatCopy[], kind: RepeatKind) => {
+  // Being forwarded only matters when it spoiled the picture
+  const criteria = CRITERIA.filter(([reason]) => kind !== 'identical' || reason !== 'original');
+  if (copies.some(({ hasFileDate }) => hasFileDate)) {
+    return criteria;
+  }
+  // The name is the only place with the date: it goes before the folder, because the photo can be moved
+  const others = criteria.filter(([reason]) => reason !== 'name');
+  const index = others.findIndex(([reason]) => reason === 'folder');
+  return others.toSpliced(index, 0, ['name', hasNameDate]);
+};
+
+export const suggestCopy = (copies: RepeatCopy[], kind: RepeatKind): { id: string; reasons: RepeatReason[] } => {
+  const criteria = getCriteria(copies, kind);
   const [best] = copies.toSorted((a, b) => {
-    for (const [, score] of CRITERIA) {
+    for (const [, score] of criteria) {
       const difference = score(b) - score(a);
       if (difference !== 0) {
         return difference;
@@ -242,10 +281,12 @@ export const suggestCopy = (copies: RepeatCopy[]): { id: string; reasons: Repeat
     return a.path.localeCompare(b.path);
   });
   const others = copies.filter(({ id }) => id !== best.id);
-  const reasons = CRITERIA.filter(
-    ([, score]) =>
-      others.some((copy) => score(copy) < score(best)) && others.every((copy) => score(copy) <= score(best)),
-  ).map(([reason]) => reason);
+  const reasons = criteria
+    .filter(
+      ([, score]) =>
+        others.some((copy) => score(copy) < score(best)) && others.every((copy) => score(copy) <= score(best)),
+    )
+    .map(([reason]) => reason);
   return { id: best.id, reasons };
 };
 
@@ -289,6 +330,22 @@ export const planFields = (
     }
   }
   return plan;
+};
+
+type DatedCopy = Pick<RepeatCopy, 'path' | 'hasFileDate' | 'dateTimeOriginal'>;
+
+/** The date in the name of a removed copy, when it would be lost. The real date of any copy goes first */
+export const planNameDate = (keep: DatedCopy, removed: DatedCopy[]): string | null => {
+  if (getNameDate(keep.path) || [keep, ...removed].some(({ hasFileDate }) => hasFileDate)) {
+    return null;
+  }
+  const date = removed.map(({ path }) => getNameDate(path)).find((value) => value !== null);
+  if (!date) {
+    return null;
+  }
+  // The date of the file already says the same day, with its time
+  const difference = keep.dateTimeOriginal ? Date.parse(keep.dateTimeOriginal) - Date.parse(date) : Infinity;
+  return Math.abs(difference) < 14 * 60 * 60 * 1000 ? null : date;
 };
 
 export type RepeatFace = {

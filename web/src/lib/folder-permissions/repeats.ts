@@ -3,7 +3,7 @@ import { request } from '#lib/folder-permissions/api.ts';
 export type RepeatKind = 'identical' | 'smaller' | 'similar';
 export type RepeatField = 'dateTimeOriginal' | 'location' | 'description' | 'rating';
 export type RepeatReason =
-  'resolution' | 'original' | 'folder' | 'date' | 'raw' | 'motion' | 'data' | 'viewers' | 'size';
+  'resolution' | 'original' | 'folder' | 'name' | 'date' | 'raw' | 'motion' | 'data' | 'viewers' | 'size';
 
 export type RepeatCopy = {
   id: string;
@@ -30,6 +30,8 @@ export type RepeatCopy = {
   isForwarded: boolean;
   /** In a folder of photos that are not sorted yet */
   isTemporary: boolean;
+  /** The date written in the name of the file */
+  nameDate: string | null;
 };
 
 export type RepeatGroup = {
@@ -114,22 +116,33 @@ export const getLostPeople = (copies: RepeatCopy[], keep: RepeatCopy) => {
 export const hasOtherPeople = (copies: RepeatCopy[], keep: RepeatCopy) =>
   keep.people.length > 0 && copies.some(({ people }) => people.some((name) => !keep.people.includes(name)));
 
-/** Choices to keep every identical photo of one folder and remove its copy from another, leaving out the doubtful ones */
+/** The date in the name of a copy, when nothing else in the group has a date */
+export const getOnlyNameDate = (copies: RepeatCopy[], keep: RepeatCopy) =>
+  keep.nameDate || copies.some(({ hasFileDate }) => hasFileDate)
+    ? undefined
+    : copies.find(({ nameDate }) => nameDate !== null);
+
+/** Choices to keep every identical photo in one folder and remove its copy from another, leaving out the doubtful ones */
 export const planFolderChoices = (groups: RepeatGroup[], keep: string, remove: string): RepeatChoice[] => {
   const choices: RepeatChoice[] = [];
   for (const { copies, conflicts } of groups) {
-    const kept = copies.filter(({ folder }) => folder === keep);
-    const removed = copies.filter(({ folder }) => folder === remove);
+    const own = copies.filter(({ folder }) => folder === keep);
+    const pair = copies.filter(({ folder }) => folder === keep || folder === remove);
+    if (conflicts.length > 0 || own.length !== 1 || pair.length < 2) {
+      continue;
+    }
+    // They are the same photo: the one with the date in its name stays, in the chosen folder
+    const named = getOnlyNameDate(pair, own[0]);
+    const kept = named ?? own[0];
+    const removed = pair.filter(({ id }) => id !== kept.id);
     if (
-      conflicts.length > 0 ||
-      kept.length !== 1 ||
-      removed.length === 0 ||
-      hasOtherPeople(removed, kept[0]) ||
-      removed.some(({ hasRaw, hasMotion }) => (hasRaw && !kept[0].hasRaw) || (hasMotion && !kept[0].hasMotion))
+      hasOtherPeople(removed, kept) ||
+      (named && pair.some(({ hasRaw }) => hasRaw)) ||
+      removed.some(({ hasRaw, hasMotion }) => (hasRaw && !kept.hasRaw) || (hasMotion && !kept.hasMotion))
     ) {
       continue;
     }
-    choices.push({ keepId: kept[0].id, removeIds: removed.map(({ id }) => id) });
+    choices.push({ keepId: kept.id, removeIds: removed.map(({ id }) => id), ...(named && { folderOf: own[0].id }) });
   }
   return choices;
 };

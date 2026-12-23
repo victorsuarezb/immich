@@ -9,6 +9,7 @@ import {
   canBeSamePhoto,
   findContentCandidates,
   getConflicts,
+  getNameDate,
   getRepeatKind,
   groupRepeats,
   isDismissed,
@@ -19,6 +20,7 @@ import {
   parseChoices,
   planFaces,
   planFields,
+  planNameDate,
   suggestCopy,
   toPicture,
   toTrashName,
@@ -216,14 +218,14 @@ describe('repeated photos', () => {
         isForwarded: true,
         viewers: 9,
       });
-      expect(suggestCopy([forwarded, original])).toEqual({
+      expect(suggestCopy([forwarded, original], 'smaller')).toEqual({
         id: 'IMG_1',
         reasons: ['resolution', 'original', 'date', 'size'],
       });
     });
 
     it('prefers the identical copy with more data', () => {
-      expect(suggestCopy([copy('a', { viewers: 5 }), copy('b', { people: ['Ana'] })])).toEqual({
+      expect(suggestCopy([copy('a', { viewers: 5 }), copy('b', { people: ['Ana'] })], 'identical')).toEqual({
         id: 'b',
         reasons: ['data'],
       });
@@ -232,12 +234,53 @@ describe('repeated photos', () => {
     it('prefers the definitive folder to the unsorted one, even if fewer people see it', () => {
       const unsorted = copy('a', { path: '/mnt/nas/0 Volcados DVD/a.jpg', people: ['Ana'], viewers: 9 });
       const definitive = copy('b', { path: '/mnt/nas/2004 11 10 Boda/a.jpg' });
-      expect(suggestCopy([unsorted, definitive])).toEqual({ id: 'b', reasons: ['folder'] });
+      expect(suggestCopy([unsorted, definitive], 'identical')).toEqual({ id: 'b', reasons: ['folder'] });
+    });
+
+    it('prefers the name with the date when no copy has another one, even if it looks forwarded', () => {
+      const undated = { hasFileDate: false };
+      const named = copy('a', { ...undated, path: '/mnt/nas/0_A_ORGANIZAR/20120812-WA0004.jpg', isForwarded: true });
+      const other = copy('b', { ...undated, path: '/mnt/nas/00 Noa/[468337].jpg' });
+      expect(suggestCopy([named, other], 'identical')).toEqual({ id: 'a', reasons: ['name'] });
+      const dated = [
+        { ...named, hasFileDate: true },
+        { ...other, hasFileDate: true },
+      ];
+      expect(suggestCopy(dated, 'identical')).toEqual({ id: 'b', reasons: ['folder'] });
     });
 
     it('gives no reason when nothing tells the copies apart', () => {
-      expect(suggestCopy([copy('b'), copy('a')])).toEqual({ id: 'a', reasons: [] });
+      expect(suggestCopy([copy('b'), copy('a')], 'identical')).toEqual({ id: 'a', reasons: [] });
     });
+  });
+
+  it.each([
+    ['20120812-WA0004.jpg', '2012-08-12T12:00:00.000Z'],
+    ['IMG-20120812-WA0004.jpg', '2012-08-12T12:00:00.000Z'],
+    ['20120812_153000.jpg', '2012-08-12T15:30:00.000Z'],
+    ['PXL_20120812_153000123.jpg', '2012-08-12T15:30:00.000Z'],
+    ['20120812153000.jpg', '2012-08-12T15:30:00.000Z'],
+    ['2012-08-12.jpg', '2012-08-12T12:00:00.000Z'],
+    ['2012-08-12 15.30.00.jpg', '2012-08-12T15:30:00.000Z'],
+    ['WhatsApp Image 2012-08-12 at 15.30.00.jpeg', '2012-08-12T15:30:00.000Z'],
+    ['20120812_993000.jpg', '2012-08-12T12:00:00.000Z'],
+    ['[468337].jpg', null],
+    ['IMG_0002.jpg', null],
+    ['20120231.jpg', null],
+    ['20991231.jpg', null],
+    ['120120812.jpg', null],
+  ])('reads the date in the name %s', (name, expected) => {
+    expect(getNameDate(`/mnt/nas/2016 12 29 Navidades/${name}`, new Date('2026-12-23'))).toBe(expected);
+  });
+
+  it('keeps the date of a removed name only when no copy has a real one', () => {
+    const keep = copy('[468337]', { hasFileDate: false, dateTimeOriginal: '2020-04-05T10:00:00.000Z' });
+    const named = { ...keep, path: '/mnt/nas/20120812-WA0004.jpg' };
+    expect(planNameDate(keep, [named])).toBe('2012-08-12T12:00:00.000Z');
+    expect(planNameDate({ ...keep, hasFileDate: true }, [named])).toBeNull();
+    expect(planNameDate(keep, [{ ...named, hasFileDate: true }])).toBeNull();
+    expect(planNameDate({ ...keep, path: '/mnt/nas/20120810.jpg' }, [named])).toBeNull();
+    expect(planNameDate({ ...keep, dateTimeOriginal: '2012-08-12T18:20:00.000Z' }, [named])).toBeNull();
   });
 
   describe('data of the copies', () => {

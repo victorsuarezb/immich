@@ -326,6 +326,31 @@ describe(RepeatsService.name, () => {
     expect(existsSync(forwarded.path)).toBe(false);
   });
 
+  it('does not lose the date that only the name of a copy has', async () => {
+    const { sut, folders, auth, newPhoto, getAsset } = await setup();
+    const named = await newPhoto('Cena/20120812-WA0004.jpg', jpg('same'));
+    const other = await newPhoto('Navidades/[468337].jpg', jpg('same'));
+    await sut.runScan();
+    const { groups } = await sut.getGroups({ kind: 'identical' });
+    expect(groups[0].suggestion).toMatchObject({ id: named.id, reasons: expect.arrayContaining(['name']) });
+
+    const getDate = async () => {
+      const [{ dateTimeOriginal }] = await folders.snapshotAssets(other.ownerId, [other.id], { withTags: true });
+      return new Date(dateTimeOriginal!);
+    };
+    await sut.resolve(auth, { choices: [{ keepId: other.id, removeIds: [named.id] }] });
+    await expect(getDate()).resolves.toEqual(new Date('2012-08-12T12:00:00Z'));
+    const [change] = await folders.getChanges();
+    await folders.undoChange(auth, change.at);
+    await expect(getDate()).resolves.toEqual(new Date('2020-01-01'));
+
+    await sut.resolve(auth, { choices: [{ keepId: named.id, removeIds: [other.id], folderOf: other.id }] });
+    await expect(getAsset(named.id)).resolves.toMatchObject({
+      originalPath: join(root, 'Navidades/20120812-WA0004.jpg'),
+      ownerId: other.ownerId,
+    });
+  });
+
   it('stops showing the groups to keep', async () => {
     const { sut, newPhoto } = await setup();
     const first = await newPhoto('Cena/a.jpg', jpg('same'));

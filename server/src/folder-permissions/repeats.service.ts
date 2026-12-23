@@ -27,6 +27,7 @@ import {
   canBeSamePhoto,
   findContentCandidates,
   getConflicts,
+  getNameDate,
   getRepeatKind,
   groupRepeats,
   hasSameShape,
@@ -38,6 +39,7 @@ import {
   parseChoices,
   planFaces,
   planFields,
+  planNameDate,
   suggestCopy,
   toPicture,
   toTrashName,
@@ -318,8 +320,9 @@ export class RepeatsService extends BaseService {
           folder: getFolder(copy.path),
           name: posix.basename(copy.path),
           isTemporary: isTemporaryFolder(copy.path),
+          nameDate: getNameDate(copy.path),
         })),
-        suggestion: suggestCopy(group),
+        suggestion: suggestCopy(group, kind),
         conflicts: getConflicts(group),
       }));
 
@@ -423,7 +426,7 @@ export class RepeatsService extends BaseService {
     const before: AssetSnapshot[] = [];
     const items: RepeatItem[] = [];
     const skipped: RepeatSkip[] = [];
-    const moves: { id: string; folder: string }[] = [];
+    const moves = new Map<string, string[]>();
     const owners = new Set<string>();
     let folder = '';
     let ownerId = '';
@@ -473,9 +476,11 @@ export class RepeatsService extends BaseService {
           continue;
         }
         const target = removed.find(({ id }) => id === choice.folderOf);
-        if (target && posix.dirname(target.path) !== posix.dirname(keep.path)) {
-          moves.push({ id: keepId, folder: posix.relative(root, posix.dirname(target.path)) });
+        if (!target || posix.dirname(target.path) === posix.dirname(keep.path)) {
+          continue;
         }
+        const destination = posix.relative(root, posix.dirname(target.path));
+        moves.set(destination, [...(moves.get(destination) ?? []), keepId]);
       }
     } finally {
       if (items.length > 0) {
@@ -497,8 +502,8 @@ export class RepeatsService extends BaseService {
     if (removedIds.length > 0) {
       await this.eventRepository.emit('AssetTrashAll', { assetIds: removedIds, userId: auth.user.id });
     }
-    for (const { id, folder } of moves) {
-      await this.folders.moveAssets(auth, { assetIds: [id], folder });
+    for (const [folder, assetIds] of moves) {
+      await this.folders.moveAssets(auth, { assetIds, folder });
     }
     await this.notify(auth, owners);
     return { removed: items.reduce((total, item) => total + item.removed.length, 0), skipped };
@@ -558,6 +563,12 @@ export class RepeatsService extends BaseService {
       const source = values.find(({ id }) => id === sourceId)!;
       Object.assign(exif, getUndoExif(source, [field]));
       item.fields.push(field);
+    }
+    const [keepDate, ...removedDates] = [keep, ...removed].map(({ path }, index) => ({ ...values[index], path }));
+    const nameDate = planNameDate(keepDate, removedDates);
+    if (nameDate) {
+      Object.assign(exif, { dateTimeOriginal: new Date(nameDate), timeZone: 'UTC' });
+      item.fields.push('dateTimeOriginal');
     }
     if (item.fields.length > 0) {
       await this.assetRepository.upsertExif({
