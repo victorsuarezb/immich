@@ -17,6 +17,7 @@ import {
   isForwardedName,
   isSamePicture,
   isTemporaryFolder,
+  parseBatch,
   parseChoices,
   planFaces,
   planFields,
@@ -343,6 +344,12 @@ describe('repeated photos', () => {
     ],
   ])('rejects %j', (body) => {
     expect(() => parseChoices(body)).toThrow(TypeError);
+  });
+
+  it('reads the name of the batch', () => {
+    expect(parseBatch({ batch: 'mj2k-81' })).toBe('mj2k-81');
+    expect(parseBatch({})).toBeUndefined();
+    expect(() => parseBatch({ batch: '../x' })).toThrow(TypeError);
   });
 
   it('empties the trash after 30 days and ignores other folders', () => {

@@ -430,13 +430,15 @@ export type RepeatItem = {
   keepId: string;
   removed: RemovedCopy[];
   fields: RepeatField[];
+  /** The date was not set by hand before, so undoing must not leave it as if it was */
+  isDateFree?: boolean;
   tags: string[];
   assigned: FacePlan['assign'];
   copiedFaces: string[];
   albums: string[];
 };
 
-export type RepeatBody = { folder: string; trash: string; items: RepeatItem[] };
+export type RepeatBody = { folder: string; trash: string; items: RepeatItem[]; batch?: string };
 
 export type RepeatChoice = {
   keepId: string;
@@ -480,6 +482,15 @@ export const parseChoices = (body: unknown): RepeatChoice[] => {
     }
     return { keepId, removeIds: removeIds as string[], values: chosen, folderOf };
   });
+};
+
+/** Name that several requests share, so that all of them can be undone at once */
+export const parseBatch = (body: unknown): string | undefined => {
+  const { batch } = (body ?? {}) as { batch?: unknown };
+  if (batch !== undefined && (typeof batch !== 'string' || !/^[\w-]{1,64}$/.test(batch))) {
+    throw new TypeError('The name of the batch is not valid');
+  }
+  return batch;
 };
 
 export const TRASH_DAYS = 30;

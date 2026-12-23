@@ -70,6 +70,32 @@ describe('ChangesList', () => {
     await expect.element(screen.getByRole('button', { name: 'Rehacer' })).not.toBeInTheDocument();
   });
 
+  it('undoes at once all the changes of a batch, from the newest', async () => {
+    const at = (minute: number) => `2026-12-10T10:0${minute}:00.000Z`;
+    const repeat = (minute: number, name: string) =>
+      change(at(minute), {
+        fields: ['repeat'],
+        body: { batch: 'b1', items: [{ keepId: 'a', removed: [{ path: `/mnt/nas/Navidades/${name}` }] }] },
+      });
+    const move = change(at(3), { fields: ['move'], body: { batch: 'b1', folder: 'Cena', moves: [{ id: 'a' }] } });
+    const list = [move, repeat(2, 'b.jpg'), repeat(1, 'a.jpg')];
+    fetchMock = vi.fn((url: string) => Promise.resolve(Response.json(url.endsWith('/undo') ? { restored: 1 } : list)));
+    vi.stubGlobal('fetch', fetchMock);
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+
+    await expect.element(screen.getByText('copias repetidas quitadas: Navidades/b.jpg, Navidades/a.jpg')).toBeVisible();
+    await screen.getByRole('button', { name: 'Deshacer' }).click();
+
+    await vi.waitFor(() => {
+      const undone = fetchMock.mock.calls.filter(([url]) => (url as string).endsWith('/undo'));
+      expect(undone.map(([, init]) => JSON.parse((init as RequestInit).body as string))).toEqual([
+        { at: at(3) },
+        { at: at(2) },
+        { at: at(1) },
+      ]);
+    });
+  });
+
   it('redoes an undone change', async () => {
     const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
 

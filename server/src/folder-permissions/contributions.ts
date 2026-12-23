@@ -14,6 +14,8 @@ export type MoveBody = {
   source?: string;
   files?: string[];
   albums?: AlbumRename[];
+  /** Shared by the changes that are undone together */
+  batch?: string;
 };
 
 export type ContributionBody = { folder: string; files: string[] };

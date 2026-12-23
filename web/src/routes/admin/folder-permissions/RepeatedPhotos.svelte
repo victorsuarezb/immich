@@ -4,6 +4,7 @@
     getLostViewers,
     getRepeatScan,
     getRepeats,
+    newBatch,
     planFolderChoices,
     resolveRepeats,
     startRepeatScan,
@@ -17,6 +18,7 @@
   import { Button, LoadingSpinner, Text, modalManager, toastManager } from '@immich/ui';
   import { onDestroy } from 'svelte';
   import { locale } from 'svelte-i18n';
+  import RepeatFolderReview from './RepeatFolderReview.svelte';
   import RepeatGroupCard from './RepeatGroupCard.svelte';
 
   let { text, pollMs = 3000 }: { text: FolderPermissionsText; pollMs?: number } = $props();
@@ -32,6 +34,7 @@
   let offset = $state(0);
   let error = $state<string | null>(null);
   let busy = $state(false);
+  let isOneByOne = $state(false);
   let bulkDone = $state<number | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -146,6 +149,7 @@
       return;
     }
     await run(async () => {
+      const batch = newBatch();
       const skipped: RepeatResult['skipped'] = [];
       let removed = 0;
       let start = 0;
@@ -157,7 +161,7 @@
             break;
           }
           const choices = planFolderChoices(next.groups, keep, from);
-          const result = choices.length > 0 ? await resolveRepeats(choices) : { removed: 0, skipped: [] };
+          const result = choices.length > 0 ? await resolveRepeats(choices, batch) : { removed: 0, skipped: [] };
           removed += result.removed;
           skipped.push(...result.skipped);
           bulkDone = removed;
@@ -260,7 +264,17 @@
     </div>
   {/if}
 
-  {#if page.groups.length === 0}
+  {#if kind !== 'identical' && folders}
+    <Button class="mb-4" size="small" variant="outline" disabled={busy} onclick={() => (isOneByOne = !isOneByOne)}>
+      {isOneByOne ? text.repeats_review_together : text.repeats_review_one_by_one}
+    </Button>
+  {/if}
+
+  {#if kind !== 'identical' && folders && !isOneByOne}
+    {#key `${kind}\n${pairKey}`}
+      <RepeatFolderReview {kind} {folders} {text} onSkipped={showSkipped} onChanged={load} />
+    {/key}
+  {:else if page.groups.length === 0}
     <Text>{text.repeats_none}</Text>
   {:else}
     <ul class="flex flex-col gap-4">

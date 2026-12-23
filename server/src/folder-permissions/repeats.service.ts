@@ -36,6 +36,7 @@ import {
   isForwardedName,
   isSamePicture,
   isTemporaryFolder,
+  parseBatch,
   parseChoices,
   planFaces,
   planFields,
@@ -402,8 +403,10 @@ export class RepeatsService extends BaseService {
 
   async resolve(auth: AuthDto, body: unknown) {
     let choices: RepeatChoice[];
+    let batch: string | undefined;
     try {
       choices = parseChoices(body);
+      batch = parseBatch(body);
     } catch (error) {
       throw new BadRequestException((error as Error).message);
     }
@@ -412,16 +415,17 @@ export class RepeatsService extends BaseService {
     }
     this.isResolving = true;
     try {
-      return await this.resolveChoices(auth, choices);
+      return await this.resolveChoices(auth, choices, batch);
     } finally {
       this.isResolving = false;
     }
   }
 
-  private async resolveChoices(auth: AuthDto, choices: RepeatChoice[]) {
+  private async resolveChoices(auth: AuthDto, choices: RepeatChoice[], requested?: string) {
     const { root } = await this.folders.readTable();
     const state = await this.loadState();
     const at = new Date().toISOString();
+    const batch = requested ?? toTrashName(at);
     const trash = posix.join(this.trashFolder, toTrashName(at));
     const before: AssetSnapshot[] = [];
     const items: RepeatItem[] = [];
@@ -484,7 +488,7 @@ export class RepeatsService extends BaseService {
       }
     } finally {
       if (items.length > 0) {
-        const change: RepeatBody = { folder, trash, items };
+        const change: RepeatBody = { folder, trash, items, batch };
         await this.folders.appendChange({
           at,
           userId: auth.user.id,
@@ -503,7 +507,7 @@ export class RepeatsService extends BaseService {
       await this.eventRepository.emit('AssetTrashAll', { assetIds: removedIds, userId: auth.user.id });
     }
     for (const [folder, assetIds] of moves) {
-      await this.folders.moveAssets(auth, { assetIds, folder });
+      await this.folders.moveAssets(auth, { assetIds, folder }, batch);
     }
     await this.notify(auth, owners);
     return { removed: items.reduce((total, item) => total + item.removed.length, 0), skipped };
@@ -570,6 +574,7 @@ export class RepeatsService extends BaseService {
       Object.assign(exif, { dateTimeOriginal: new Date(nameDate), timeZone: 'UTC' });
       item.fields.push('dateTimeOriginal');
     }
+    item.isDateFree = item.fields.includes('dateTimeOriginal') && !keep.lockedProperties?.includes('dateTimeOriginal');
     if (item.fields.length > 0) {
       await this.assetRepository.upsertExif({
         exif: updateLockedColumns({ assetId: keep.id, ...exif }),
@@ -773,6 +778,9 @@ export class RepeatsService extends BaseService {
       }
       owners.add(keep.ownerId);
       await this.takeDataBack(keep.ownerId, item, snapshot);
+      if (item.isDateFree && !(await this.isDateWritten(keep.originalPath))) {
+        await this.assetRepository.unlockProperties(keep.id, ['dateTimeOriginal', 'timeZone']);
+      }
     }
 
     await this.folders.appendChange({
@@ -791,6 +799,12 @@ export class RepeatsService extends BaseService {
     }
     await this.notify(auth, owners);
     return { restored: restored.length };
+  }
+
+  private async isDateWritten(path: string) {
+    return (
+      (await this.storageRepository.checkFileExists(`${path}.xmp`)) || (await this.readHasDate(path).catch(() => true))
+    );
   }
 
   private async restoreFiles({ path, sidecarPath, files }: RemovedCopy) {

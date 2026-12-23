@@ -57,6 +57,7 @@ export type ChangeSummary = {
     moves?: { id: string; from: string; to: string }[];
     copies?: { id: string; files: string[] }[];
     source?: string;
+    batch?: string;
     items?: { keepId: string; removed: { path: string }[] }[];
   };
   personIds?: string[];

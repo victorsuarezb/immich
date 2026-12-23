@@ -154,6 +154,76 @@ describe('RepeatedPhotos', () => {
     );
   });
 
+  describe('review of two folders', () => {
+    const review = async (kind: RegExp) => {
+      const screen = await show();
+      await userEvent.click(screen.getByRole('button', { name: kind }));
+      await userEvent.selectOptions(screen.getByLabelText('Carpetas'), `${DINNER}  ↔  ${CHRISTMAS} (${groups.length})`);
+      await expect.element(screen.getByTestId('repeat-review').first()).toBeVisible();
+      return screen;
+    };
+
+    it('removes together the clear forwarded ones and leaves the doubtful ones unchecked', async () => {
+      groups = [
+        group({
+          copies: [copy('d1', { isTemporary: true, rating: 5 }), forwarded('d2', { rating: 3 })],
+          suggestion: { id: 'd1', reasons: [] },
+          conflicts: ['rating'],
+        }),
+        ...Array.from({ length: 59 }, (_, index) =>
+          group({
+            copies: [copy(`a${index}`, { isTemporary: true }), forwarded(`b${index}`)],
+            suggestion: { id: `a${index}`, reasons: [] },
+          }),
+        ),
+      ];
+      const confirm = vi.spyOn(modalManager, 'showDialog').mockResolvedValue(true as never);
+      const screen = await review(/^Reenviadas/);
+
+      await expect.element(screen.getByTestId('repeat-review').nth(59)).toBeInTheDocument();
+      await expect.element(screen.getByRole('checkbox').first()).not.toBeChecked();
+      await expect.element(screen.getByLabelText('Dejar las que se quedan en')).toHaveValue(CHRISTMAS);
+      await expect.element(screen.getByTestId('repeat-review-lost')).toHaveTextContent('Dejarán de verla: Luis');
+      await userEvent.click(screen.getByRole('button', { name: 'Quitar 59 copias' }));
+
+      await vi.waitFor(() => expect(groups).toHaveLength(1));
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(sent).toHaveLength(6);
+      expect(new Set(sent.map(({ body }) => body.batch)).size).toBe(1);
+      expect(sent[0].body).toMatchObject({
+        batch: expect.any(String),
+        choices: expect.arrayContaining([{ keepId: 'a0', removeIds: ['b0'], folderOf: 'b0' }]),
+      });
+    });
+
+    it('starts with nothing checked for the similar ones and lets change which stays', async () => {
+      vi.spyOn(modalManager, 'showDialog').mockResolvedValue(true as never);
+      const screen = await review(/^Parecidas/);
+      await expect.element(screen.getByRole('button', { name: 'Quitar 0 copias' })).toBeDisabled();
+
+      await userEvent.click(
+        screen.getByRole('button', { name: `Quedarse con esta: ${CHRISTMAS}/20161229-WA0002.jpg` }),
+      );
+      await expect.element(screen.getByText('La que se queda tiene menos resolución')).toBeVisible();
+      await userEvent.click(screen.getByRole('button', { name: /^Marcar todas/ }));
+      await expect.element(screen.getByRole('checkbox')).not.toBeChecked();
+      await userEvent.click(screen.getByRole('checkbox'));
+      await userEvent.click(screen.getByRole('button', { name: 'Quitar 1 copias' }));
+
+      await vi.waitFor(() =>
+        expect(sent[0]?.body).toMatchObject({ choices: [{ keepId: 'whatsapp', removeIds: ['original'] }] }),
+      );
+    });
+
+    it('lets say that two photos are different', async () => {
+      const screen = await review(/^Parecidas/);
+      await userEvent.click(screen.getByRole('button', { name: 'Son distintas' }));
+      await vi.waitFor(() =>
+        expect(sent).toEqual([{ path: 'repeats/dismiss', body: { ids: ['original', 'whatsapp'] } }]),
+      );
+    });
+  });
+
   it('suggests to leave the best copy in the definitive folder', async () => {
     groups = [group({ copies: [copy('original', { isTemporary: true }), forwarded('whatsapp')] })];
     const screen = await show();

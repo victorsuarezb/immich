@@ -1447,7 +1447,7 @@ export class FolderPermissionsService extends BaseService {
     return { folders: await this.listFolders(table, 8) };
   }
 
-  async moveAssets(auth: AuthDto, body: unknown) {
+  async moveAssets(auth: AuthDto, body: unknown, batch?: string) {
     const { assetIds, folder, newFolder } = (body ?? {}) as Record<string, unknown>;
     if (
       !Array.isArray(assetIds) ||
@@ -1481,7 +1481,7 @@ export class FolderPermissionsService extends BaseService {
     const copies = await this.copyPhoneAssets(auth, table, relative, phoneAssets);
     const moved = moves.filter(({ id }) => assetIds.includes(id)).length + copies.length;
     if (moves.length > 0) {
-      const move: MoveBody = { folder: relative, moves };
+      const move: MoveBody = { folder: relative, moves, ...(batch && { batch }) };
       await this.appendChange({
         at: new Date().toISOString(),
         userId: auth.user.id,

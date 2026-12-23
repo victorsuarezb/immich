@@ -343,12 +343,26 @@ describe(RepeatsService.name, () => {
     const [change] = await folders.getChanges();
     await folders.undoChange(auth, change.at);
     await expect(getDate()).resolves.toEqual(new Date('2020-01-01'));
+    const [row] = await sut.repeatsRepository.getCopies([other.id]);
+    expect(row.lockedProperties ?? []).not.toContain('dateTimeOriginal');
 
-    await sut.resolve(auth, { choices: [{ keepId: named.id, removeIds: [other.id], folderOf: other.id }] });
+    await sut.resolve(auth, {
+      choices: [{ keepId: named.id, removeIds: [other.id], folderOf: other.id }],
+      batch: 'all-at-once',
+    });
     await expect(getAsset(named.id)).resolves.toMatchObject({
       originalPath: join(root, 'Navidades/20120812-WA0004.jpg'),
       ownerId: other.ownerId,
     });
+
+    const changes = await folders.getChanges();
+    const batch = changes.filter(({ body }) => (body as { batch?: string }).batch === 'all-at-once');
+    expect(batch.map(({ fields }) => fields[0])).toEqual(['move', 'repeat']);
+    for (const { at } of batch) {
+      await folders.undoChange(auth, at);
+    }
+    await expect(getAsset(named.id)).resolves.toMatchObject({ originalPath: named.path, ownerId: named.ownerId });
+    await expect(getAsset(other.id)).resolves.toMatchObject({ originalPath: other.path, deletedAt: null });
   });
 
   it('stops showing the groups to keep', async () => {

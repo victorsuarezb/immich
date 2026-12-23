@@ -92,8 +92,9 @@ export const getRepeats = (query: {
 export const dismissRepeat = (ids: string[]) =>
   request<{ dismissed: number }>('repeats/dismiss', { method: 'POST', body: JSON.stringify({ ids }) });
 
-export const resolveRepeats = (choices: RepeatChoice[]) =>
-  request<RepeatResult>('repeats/resolve', { method: 'POST', body: JSON.stringify({ choices }) });
+/** The requests with the same batch are undone together */
+export const resolveRepeats = (choices: RepeatChoice[], batch?: string) =>
+  request<RepeatResult>('repeats/resolve', { method: 'POST', body: JSON.stringify({ choices, batch }) });
 
 /** People who see some copy now and will not see the one that stays, in the folder where it ends up */
 export const getLostViewers = (copies: RepeatCopy[], finalOwnerId: string, viewers: Record<string, string[]>) => {
@@ -145,4 +146,61 @@ export const planFolderChoices = (groups: RepeatGroup[], keep: string, remove: s
     choices.push({ keepId: kept.id, removeIds: removed.map(({ id }) => id), ...(named && { folderOf: own[0].id }) });
   }
   return choices;
+};
+
+// crypto.randomUUID is missing when Immich is opened without https
+export const newBatch = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+export type RepeatDoubt = 'data' | 'people' | 'extras' | 'smaller' | 'elsewhere';
+
+/** The copies of one photo in the two folders under review, with the one that stays and why to look at it closely */
+export type RepeatReview = { key: string; copies: RepeatCopy[]; keep: RepeatCopy; doubts: RepeatDoubt[] };
+
+const getPixels = ({ width, height }: RepeatCopy) => (width ?? 0) * (height ?? 0);
+
+export const getReview = (
+  group: RepeatGroup,
+  folders: [string, string],
+  chosen: Record<string, string>,
+): RepeatReview => {
+  const copies = group.copies.filter(({ folder }) => folders.includes(folder));
+  const key = copies.map(({ id }) => id).join(',');
+  const isBetter = (a: RepeatCopy, b: RepeatCopy) => (getPixels(a) - getPixels(b) || a.size - b.size) > 0;
+  let largest = copies[0];
+  for (const copy of copies) {
+    largest = isBetter(copy, largest) ? copy : largest;
+  }
+  const suggested = copies.find(({ id }) => id === group.suggestion.id);
+  const keep = copies.find(({ id }) => id === chosen[key]) ?? suggested ?? largest;
+  const removed = copies.filter(({ id }) => id !== keep.id);
+  const checks: [RepeatDoubt, boolean][] = [
+    ['data', group.conflicts.length > 0],
+    ['people', hasOtherPeople(removed, keep) || getLostPeople(removed, keep).length > 0],
+    ['extras', removed.some(({ hasRaw, hasMotion }) => (hasRaw && !keep.hasRaw) || (hasMotion && !keep.hasMotion))],
+    ['smaller', removed.some((copy) => getPixels(copy) > getPixels(keep))],
+    ['elsewhere', !suggested],
+  ];
+  return { key, copies, keep, doubts: checks.filter(([, applies]) => applies).map(([doubt]) => doubt) };
+};
+
+/** The folder where every photo stays: the sorted one if only one is. Otherwise each photo stays where it is */
+export const getDefaultTarget = (groups: RepeatGroup[], folders: [string, string]) => {
+  const temporary = new Set(
+    groups.flatMap(({ copies }) => copies.filter(({ isTemporary }) => isTemporary).map(({ folder }) => folder)),
+  );
+  const sorted = folders.filter((folder) => !temporary.has(folder));
+  return sorted.length === 1 ? sorted[0] : '';
+};
+
+export const getReviewPlace = ({ copies, keep }: RepeatReview, target: string) =>
+  (target && keep.folder !== target && copies.find(({ folder }) => folder === target)) || keep;
+
+export const toReviewChoice = (review: RepeatReview, target: string): RepeatChoice => {
+  const { copies, keep } = review;
+  const place = getReviewPlace(review, target);
+  return {
+    keepId: keep.id,
+    removeIds: copies.filter(({ id }) => id !== keep.id).map(({ id }) => id),
+    ...(place.id !== keep.id && { folderOf: place.id }),
+  };
 };

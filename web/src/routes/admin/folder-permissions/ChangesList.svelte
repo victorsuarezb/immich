@@ -61,7 +61,7 @@
     }
   };
 
-  const handleUndo = async (change: ChangeSummary) => {
+  const handleUndo = async (change: ChangeRow) => {
     if (change.supersededBy.length > 0) {
       const confirmed = await modalManager.showDialog({ prompt: text.undo_confirm, confirmText: text.undo });
       if (!confirmed) {
@@ -71,15 +71,53 @@
 
     busy = change.at;
     try {
-      await undoChange(change.at);
+      // From the newest to the oldest, as they are listed
+      for (const { at, undone } of change.parts) {
+        if (!undone) {
+          await undoChange(at);
+        }
+      }
       toastManager.success(text.undo_done);
-      await load();
     } catch (undoError) {
       toastManager.danger((undoError as Error).message);
     } finally {
+      await load();
       busy = null;
     }
   };
+
+  type ChangeRow = ChangeSummary & { parts: ChangeSummary[] };
+
+  /** The changes of one batch are shown and undone as a single one */
+  const toRows = (list: ChangeSummary[]): ChangeRow[] => {
+    const rows: ChangeRow[] = [];
+    for (const change of list) {
+      const batch = change.body?.batch;
+      if (!batch) {
+        rows.push({ ...change, parts: [change] });
+        continue;
+      }
+      if (rows.some(({ body }) => body?.batch === batch)) {
+        continue;
+      }
+      const parts = list.filter(({ body }) => body?.batch === batch);
+      const ats = new Set(parts.map(({ at }) => at));
+      const repeats = parts.filter(({ fields }) => fields.includes('repeat'));
+      const main = repeats[0] ?? change;
+      rows.push({
+        ...main,
+        at: change.at,
+        fields: [...new Set((repeats.length > 0 ? repeats : [main]).flatMap(({ fields }) => fields))],
+        body: { ...main.body, items: repeats.flatMap(({ body }) => body?.items ?? []) },
+        undone: parts.every(({ undone }) => undone),
+        supersededBy: parts.flatMap(({ supersededBy }) => supersededBy).filter((at) => !ats.has(at)),
+        parts,
+      });
+    }
+    return rows;
+  };
+
+  const rows = $derived(toRows(changes ?? []));
 
   const repeatText = ({ body }: ChangeSummary) => {
     const names = (body?.items ?? []).flatMap(({ removed }) =>
@@ -108,7 +146,7 @@
       </tr>
     </thead>
     <tbody>
-      {#each changes as change (change.at)}
+      {#each rows as change (change.at)}
         <tr class="border-b border-gray-200 dark:border-gray-700">
           <td class="p-2 whitespace-nowrap">{formatDate(change.at)}</td>
           <td class="p-2">{change.email}</td>
