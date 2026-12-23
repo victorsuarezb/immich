@@ -274,7 +274,9 @@ export class JobRepository {
         return { jobId: item.data.id };
       }
       case JobName.PersonGenerateThumbnail: {
-        return { priority: 1 };
+        return {
+          deduplication: { id: `${item.data.ownerId}/${item.data.personGroupId}`, keepLastIfActive: true },
+        };
       }
       case JobName.FacialRecognitionQueueAll: {
         return { deduplication: { id: JobName.FacialRecognitionQueueAll } };

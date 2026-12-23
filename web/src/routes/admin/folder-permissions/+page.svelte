@@ -13,7 +13,7 @@
 </script>
 
 <AdminPageLayout breadcrumbs={[{ title: text.title }]}>
-  <Container size="giant" center>
+  <Container size="full">
     <div class="mb-6 flex gap-2" role="tablist">
       {#each [['permissions', text.tab_permissions], ['changes', text.tab_changes], ['duplicates', text.tab_duplicates], ['metadata', text.tab_metadata]] as const as [id, label] (id)}
         <button
@@ -32,12 +32,16 @@
 
     {#if tab === 'permissions'}
       <PermissionsEditor {text} />
-    {:else if tab === 'changes'}
-      <ChangesList {text} />
-    {:else if tab === 'duplicates'}
-      <DuplicatePeople {text} />
     {:else}
-      <MetadataWriter {text} />
+      <div class="max-w-(--breakpoint-xl)">
+        {#if tab === 'changes'}
+          <ChangesList {text} />
+        {:else if tab === 'duplicates'}
+          <DuplicatePeople {text} />
+        {:else}
+          <MetadataWriter {text} />
+        {/if}
+      </div>
     {/if}
   </Container>
 </AdminPageLayout>

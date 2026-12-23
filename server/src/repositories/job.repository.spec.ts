@@ -1,6 +1,6 @@
 import { ModuleRef } from '@nestjs/core';
 import { Queue } from 'bullmq';
-import { QueueCleanType, QueueName } from 'src/enum.js';
+import { JobName, QueueCleanType, QueueName } from 'src/enum.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
 import { JobRepository } from 'src/repositories/job.repository.js';
@@ -17,7 +17,7 @@ const newFailedQueue = (count: number) => {
   return { failed, clean };
 };
 
-const newJobRepository = (queue: Pick<Queue, 'clean'>) => {
+const newJobRepository = (queue: Partial<Pick<Queue, 'clean' | 'add'>>) => {
   const moduleRef = { get: () => queue } as unknown as ModuleRef;
   const { config, event, logger } = getMocks();
   return new JobRepository(
@@ -37,6 +37,23 @@ describe(JobRepository.name, () => {
       await expect(sut.clear(QueueName.ThumbnailGeneration, QueueCleanType.Failed)).resolves.toBe(2500);
 
       expect(queue.failed).toHaveLength(0);
+    });
+  });
+
+  describe('queueAll', () => {
+    it('should queue the face picture of a person only once', async () => {
+      const add = vi.fn().mockResolvedValue({});
+      const sut = newJobRepository({ add });
+      Object.assign(sut, {
+        handlers: { [JobName.PersonGenerateThumbnail]: { queueName: QueueName.ThumbnailGeneration } },
+      });
+      const data = { ownerId: 'unit', personGroupId: 'ana' };
+
+      await sut.queueAll([{ name: JobName.PersonGenerateThumbnail, data }]);
+
+      expect(add).toHaveBeenCalledExactlyOnceWith(JobName.PersonGenerateThumbnail, data, {
+        deduplication: { id: 'unit/ana', keepLastIfActive: true },
+      });
     });
   });
 });

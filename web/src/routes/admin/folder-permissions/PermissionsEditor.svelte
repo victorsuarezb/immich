@@ -292,7 +292,7 @@
       : { short: `${text.follows} ${inherited.group}`, full: undefined },
   )}
   <select
-    class="w-36 rounded-lg border px-2 py-1 text-sm text-ellipsis {levelColors[level]}"
+    class="w-full max-w-72 min-w-24 rounded-lg border px-2 py-1 text-sm text-ellipsis {levelColors[level]}"
     class:border-dashed={setting === 'inherit' || setting === BY_GROUP}
     title={setting === 'inherit' ? (source.full ? `${text.same_as} ${source.full}` : source.short) : undefined}
     value={setting}
@@ -321,7 +321,7 @@
 {:else}
   <section class="mb-10" inert={saving}>
     <Heading size="small" class="mb-1">{text.groups}</Heading>
-    <Text size="small" color="muted" class="mb-4">{text.groups_help}</Text>
+    <Text size="small" color="muted" class="mb-4 max-w-5xl">{text.groups_help}</Text>
 
     <div class="flex flex-col gap-4">
       {#each groupTree as group (group)}
@@ -344,7 +344,7 @@
 
   <section class="mb-4" inert={saving}>
     <Heading size="small" class="mb-1">{text.folders}</Heading>
-    <Text size="small" color="muted" class="mb-4">{text.folders_help}</Text>
+    <Text size="small" color="muted" class="mb-4 max-w-5xl">{text.folders_help}</Text>
 
     <div class="flex max-h-[max(calc(100dvh-17.5rem),22rem)] flex-col" data-testid="folder-permissions-panel">
       <div class="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
@@ -392,10 +392,10 @@
               {/if}
               {#each columns as column (`${column.group}:${column.user?.id ?? ''}`)}
                 {#if column.user}
-                  <th class="bg-subtle p-2 font-normal whitespace-nowrap">{column.user.name || column.user.email}</th>
+                  <th class="bg-subtle p-2 font-normal">{column.user.name || column.user.email}</th>
                 {:else}
                   {const open = $derived(openGroups.has(column.group))}
-                  <th class="p-2 whitespace-nowrap {isSubgroup(plain, column.group) ? 'bg-subtle' : ''}">
+                  <th class="p-2 {isSubgroup(plain, column.group) ? 'bg-subtle' : ''}">
                     <button
                       type="button"
                       class="inline-flex items-center gap-1"
@@ -418,7 +418,7 @@
               {const inherited = $derived(own ? undefined : findUnit(plain, path))}
               <tr class="border-b border-gray-200 dark:border-gray-700">
                 <td
-                  class="sticky inset-s-0 z-10 border-e border-gray-200 bg-light p-2 whitespace-nowrap dark:border-gray-700"
+                  class="sticky inset-s-0 z-10 min-w-52 border-e border-gray-200 bg-light p-2 dark:border-gray-700"
                   style:padding-inline-start={flat ? undefined : `${0.5 + depth(path) * 1.25}rem`}
                   title={path}
                 >
@@ -435,7 +435,7 @@
                           <Icon icon={expanded.has(path) ? mdiChevronDown : mdiChevronRight} size="18" />
                         </button>
                       {:else}
-                        <span class="inline-block w-[18px]"></span>
+                        <span class="inline-block w-[18px] shrink-0"></span>
                       {/if}
                       {leaf(path)}
                     </span>
@@ -468,23 +468,23 @@
                       {const exceptions = $derived(
                         openGroups.has(column.group) ? [] : getExceptions(path, column.group),
                       )}
-                      <td
-                        class="p-2 text-center whitespace-nowrap {isSubgroup(plain, column.group) ? 'bg-subtle' : ''}"
-                      >
-                        {#if column.group !== NO_GROUP}
-                          {@render levelSelect(plain, path, 'groups', column.group, own.groups[column.group])}
-                        {/if}
-                        {#if exceptions.length > 0}
-                          <button
-                            type="button"
-                            class="ms-1 text-xs text-primary underline"
-                            title={exceptions.join(', ')}
-                            onclick={() => toggleGroup(column.group)}
-                          >
-                            {exceptions.length}
-                            {exceptions.length === 1 ? text.exception : text.exceptions}
-                          </button>
-                        {/if}
+                      <td class="p-2 text-center {isSubgroup(plain, column.group) ? 'bg-subtle' : ''}">
+                        <div class="flex flex-wrap items-center justify-center gap-1 2xl:flex-nowrap">
+                          {#if column.group !== NO_GROUP}
+                            {@render levelSelect(plain, path, 'groups', column.group, own.groups[column.group])}
+                          {/if}
+                          {#if exceptions.length > 0}
+                            <button
+                              type="button"
+                              class="shrink-0 text-xs text-primary underline"
+                              title={exceptions.join(', ')}
+                              onclick={() => toggleGroup(column.group)}
+                            >
+                              {exceptions.length}
+                              {exceptions.length === 1 ? text.exception : text.exceptions}
+                            </button>
+                          {/if}
+                        </div>
                       </td>
                     {/if}
                   {/each}
