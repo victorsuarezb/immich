@@ -257,155 +257,159 @@
     </div>
   </section>
 
-  <section class="mb-10">
+  <section class="mb-4">
     <Heading size="small" class="mb-1">{text.folders}</Heading>
     <Text size="small" color="muted" class="mb-4">{text.folders_help}</Text>
 
-    <div class="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
-      <input
-        class="rounded-lg border border-gray-300 bg-transparent px-3 py-2 dark:border-gray-600"
-        placeholder={text.search}
-        type="search"
-        bind:value={query}
-      />
-      <label class="flex items-center gap-2">
-        <input type="checkbox" bind:checked={onlyShared} />
-        {text.only_shared}
-      </label>
-      <label class="flex items-center gap-2">
-        {text.check_access}
-        <select
-          class="rounded-lg border border-gray-300 bg-transparent px-2 py-1 dark:border-gray-600"
-          bind:value={checkEmail}
-        >
-          <option value="">—</option>
-          {#each people as user (user.id)}
-            <option value={user.email.toLowerCase()}>{user.name || user.email}</option>
-          {/each}
-        </select>
-      </label>
-      {#if !flat}
-        <Button size="small" variant="ghost" onclick={expandAll}>{text.expand_all}</Button>
-        <Button size="small" variant="ghost" onclick={() => expanded.clear()}>{text.collapse_all}</Button>
-      {/if}
-    </div>
+    <div class="flex max-h-[max(calc(100dvh-17.5rem),22rem)] flex-col" data-testid="folder-permissions-panel">
+      <div class="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+        <input
+          class="rounded-lg border border-gray-300 bg-transparent px-3 py-2 dark:border-gray-600"
+          placeholder={text.search}
+          type="search"
+          bind:value={query}
+        />
+        <label class="flex items-center gap-2">
+          <input type="checkbox" bind:checked={onlyShared} />
+          {text.only_shared}
+        </label>
+        <label class="flex items-center gap-2">
+          {text.check_access}
+          <select
+            class="rounded-lg border border-gray-300 bg-transparent px-2 py-1 dark:border-gray-600"
+            bind:value={checkEmail}
+          >
+            <option value="">—</option>
+            {#each people as user (user.id)}
+              <option value={user.email.toLowerCase()}>{user.name || user.email}</option>
+            {/each}
+          </select>
+        </label>
+        {#if !flat}
+          <Button size="small" variant="ghost" onclick={expandAll}>{text.expand_all}</Button>
+          <Button size="small" variant="ghost" onclick={() => expanded.clear()}>{text.collapse_all}</Button>
+        {/if}
+      </div>
 
-    <div class="max-h-[70vh] overflow-auto rounded-xl border border-gray-200 dark:border-gray-700">
-      <table class="w-full text-sm" data-testid="folder-permissions-table">
-        <thead class="sticky top-0 z-20 bg-light">
-          <tr class="border-b border-gray-300 dark:border-gray-600">
-            <th class="sticky inset-s-0 z-30 border-e border-gray-200 bg-light p-2 text-start dark:border-gray-700">
-              {text.folder}
-            </th>
-            <th class="p-2">{text.own}</th>
-            {#if checkEmail}
-              <th class="p-2 whitespace-nowrap">
-                {text.access_of}
-                {people.find((user) => user.email.toLowerCase() === checkEmail)?.name || checkEmail}
+      <div class="min-h-0 overflow-auto rounded-xl border border-gray-200 dark:border-gray-700">
+        <table class="w-full text-sm" data-testid="folder-permissions-table">
+          <thead class="sticky top-0 z-20 bg-light">
+            <tr class="border-b border-gray-300 dark:border-gray-600">
+              <th class="sticky inset-s-0 z-30 border-e border-gray-200 bg-light p-2 text-start dark:border-gray-700">
+                {text.folder}
               </th>
-            {/if}
-            {#each columns as column (`${column.group}:${column.user?.id ?? ''}`)}
-              {#if column.user}
-                <th class="bg-subtle p-2 font-normal whitespace-nowrap">{column.user.name || column.user.email}</th>
-              {:else}
-                {const open = $derived(openGroups.has(column.group))}
+              <th class="p-2">{text.own}</th>
+              {#if checkEmail}
                 <th class="p-2 whitespace-nowrap">
-                  <button
-                    type="button"
-                    class="inline-flex items-center gap-1"
-                    aria-label="{open ? text.hide_people : text.show_people} {column.group || text.no_group}"
-                    aria-expanded={open}
-                    onclick={() => toggleGroup(column.group)}
-                  >
-                    <Icon icon={open ? mdiChevronDown : mdiChevronRight} size="18" />
-                    {column.group || text.no_group}
-                    <span class="font-normal opacity-60">({membersOf(column.group).length})</span>
-                  </button>
+                  {text.access_of}
+                  {people.find((user) => user.email.toLowerCase() === checkEmail)?.name || checkEmail}
                 </th>
               {/if}
-            {/each}
-          </tr>
-        </thead>
-        <tbody>
-          {#each rows as path (path)}
-            {const own = $derived(getOwnUnit(path))}
-            {const inherited = $derived(own ? undefined : findUnit(table, path))}
-            <tr class="border-b border-gray-200 dark:border-gray-700">
-              <td
-                class="sticky inset-s-0 z-10 border-e border-gray-200 bg-light p-2 whitespace-nowrap dark:border-gray-700"
-                style:padding-inline-start={flat ? undefined : `${0.5 + depth(path) * 1.25}rem`}
-                title={path}
-              >
-                {#if flat}
-                  {path}
+              {#each columns as column (`${column.group}:${column.user?.id ?? ''}`)}
+                {#if column.user}
+                  <th class="bg-subtle p-2 font-normal whitespace-nowrap">{column.user.name || column.user.email}</th>
                 {:else}
-                  <span class="inline-flex items-center gap-1">
-                    {#if parents.has(path)}
-                      <button
-                        type="button"
-                        aria-label="{expanded.has(path) ? text.collapse : text.expand} {path}"
-                        onclick={() => toggleExpanded(path)}
-                      >
-                        <Icon icon={expanded.has(path) ? mdiChevronDown : mdiChevronRight} size="18" />
-                      </button>
-                    {:else}
-                      <span class="inline-block w-[18px]"></span>
-                    {/if}
-                    {leaf(path)}
-                  </span>
+                  {const open = $derived(openGroups.has(column.group))}
+                  <th class="p-2 whitespace-nowrap">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1"
+                      aria-label="{open ? text.hide_people : text.show_people} {column.group || text.no_group}"
+                      aria-expanded={open}
+                      onclick={() => toggleGroup(column.group)}
+                    >
+                      <Icon icon={open ? mdiChevronDown : mdiChevronRight} size="18" />
+                      {column.group || text.no_group}
+                      <span class="font-normal opacity-60">({membersOf(column.group).length})</span>
+                    </button>
+                  </th>
                 {/if}
-              </td>
-              <td class="p-2 text-center">
-                <input type="checkbox" checked={!!own} onchange={() => toggleOwn(path)} />
-              </td>
-              {#if checkEmail}
-                {const level = $derived(getEffectiveLevel(table, path, checkEmail))}
-                <td class="p-2 text-center font-semibold" class:opacity-60={level === 'none'}>{levelText(level)}</td>
-              {/if}
-              {#if own}
-                {#each columns as column (`${column.group}:${column.user?.id ?? ''}`)}
-                  {#if column.user}
-                    <td class="bg-subtle p-2 text-center">
-                      {@render levelSelect(
-                        path,
-                        'people',
-                        column.user.email.toLowerCase(),
-                        own.people[column.user.email.toLowerCase()],
-                      )}
-                    </td>
+              {/each}
+            </tr>
+          </thead>
+          <tbody>
+            {#each rows as path (path)}
+              {const own = $derived(getOwnUnit(path))}
+              {const inherited = $derived(own ? undefined : findUnit(table, path))}
+              <tr class="border-b border-gray-200 dark:border-gray-700">
+                <td
+                  class="sticky inset-s-0 z-10 border-e border-gray-200 bg-light p-2 whitespace-nowrap dark:border-gray-700"
+                  style:padding-inline-start={flat ? undefined : `${0.5 + depth(path) * 1.25}rem`}
+                  title={path}
+                >
+                  {#if flat}
+                    {path}
                   {:else}
-                    {const exceptions = $derived(openGroups.has(column.group) ? [] : getExceptions(path, column.group))}
-                    <td class="p-2 text-center whitespace-nowrap">
-                      {#if column.group !== NO_GROUP}
-                        {@render levelSelect(path, 'groups', column.group, own.groups[column.group])}
-                      {/if}
-                      {#if exceptions.length > 0}
+                    <span class="inline-flex items-center gap-1">
+                      {#if parents.has(path)}
                         <button
                           type="button"
-                          class="ms-1 text-xs text-primary underline"
-                          title={exceptions.map((user) => user.name || user.email).join(', ')}
-                          onclick={() => toggleGroup(column.group)}
+                          aria-label="{expanded.has(path) ? text.collapse : text.expand} {path}"
+                          onclick={() => toggleExpanded(path)}
                         >
-                          {exceptions.length}
-                          {exceptions.length === 1 ? text.exception : text.exceptions}
+                          <Icon icon={expanded.has(path) ? mdiChevronDown : mdiChevronRight} size="18" />
                         </button>
+                      {:else}
+                        <span class="inline-block w-[18px]"></span>
                       {/if}
-                    </td>
+                      {leaf(path)}
+                    </span>
                   {/if}
-                {/each}
-              {:else}
-                <td class="p-2 opacity-60" colspan={columns.length}>
-                  {inherited ? `${text.same_as} ${inherited.path}` : text.not_shared}
                 </td>
-              {/if}
-            </tr>
-          {:else}
-            <tr>
-              <td class="p-4 opacity-60" colspan={2 + columns.length}>{text.no_folders}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+                <td class="p-2 text-center">
+                  <input type="checkbox" checked={!!own} onchange={() => toggleOwn(path)} />
+                </td>
+                {#if checkEmail}
+                  {const level = $derived(getEffectiveLevel(table, path, checkEmail))}
+                  <td class="p-2 text-center font-semibold" class:opacity-60={level === 'none'}>{levelText(level)}</td>
+                {/if}
+                {#if own}
+                  {#each columns as column (`${column.group}:${column.user?.id ?? ''}`)}
+                    {#if column.user}
+                      <td class="bg-subtle p-2 text-center">
+                        {@render levelSelect(
+                          path,
+                          'people',
+                          column.user.email.toLowerCase(),
+                          own.people[column.user.email.toLowerCase()],
+                        )}
+                      </td>
+                    {:else}
+                      {const exceptions = $derived(
+                        openGroups.has(column.group) ? [] : getExceptions(path, column.group),
+                      )}
+                      <td class="p-2 text-center whitespace-nowrap">
+                        {#if column.group !== NO_GROUP}
+                          {@render levelSelect(path, 'groups', column.group, own.groups[column.group])}
+                        {/if}
+                        {#if exceptions.length > 0}
+                          <button
+                            type="button"
+                            class="ms-1 text-xs text-primary underline"
+                            title={exceptions.map((user) => user.name || user.email).join(', ')}
+                            onclick={() => toggleGroup(column.group)}
+                          >
+                            {exceptions.length}
+                            {exceptions.length === 1 ? text.exception : text.exceptions}
+                          </button>
+                        {/if}
+                      </td>
+                    {/if}
+                  {/each}
+                {:else}
+                  <td class="p-2 opacity-60" colspan={columns.length}>
+                    {inherited ? `${text.same_as} ${inherited.path}` : text.not_shared}
+                  </td>
+                {/if}
+              </tr>
+            {:else}
+              <tr>
+                <td class="p-4 opacity-60" colspan={2 + columns.length}>{text.no_folders}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
     </div>
   </section>
 
