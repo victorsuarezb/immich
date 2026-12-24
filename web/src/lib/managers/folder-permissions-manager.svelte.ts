@@ -1,10 +1,28 @@
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import { queryClient } from '#lib/queries/client.ts';
+import { QueryKeys } from '#lib/queries/query-keys.ts';
 import { getBaseUrl } from '@immich/sdk';
+import { QueryObserver } from '@tanstack/svelte-query';
 import { SvelteMap } from 'svelte/reactivity';
 
 export const ACT_AS_HEADER = 'x-folder-permissions-owner';
 
 type OwnedAsset = { id: string; ownerId: string };
+type FolderRights = {
+  editableOwnerIds: string[];
+  canMergePeople?: boolean;
+  canContribute?: boolean;
+  archiveRoot?: string | null;
+};
+
+const getFolderRights = async (): Promise<FolderRights> => {
+  const response = await fetch(`${getBaseUrl()}/folder-permissions/me`);
+  if (!response.ok) {
+    throw new Error(`The folder permissions could not be loaded: ${response.status}`);
+  }
+  return response.json();
+};
 
 class FolderPermissionsManager {
   #editable = $state<{
@@ -21,7 +39,17 @@ class FolderPermissionsManager {
     archiveRoot: null,
   });
   #loadedFor?: string;
+  #unsubscribe?: () => void;
   #owners = new Map<string, string>();
+
+  constructor() {
+    eventManager.on({
+      AuthLogout: () => {
+        this.#unsubscribe?.();
+        this.#loadedFor = undefined;
+      },
+    });
+  }
 
   canEdit(ownerId: string) {
     if (!authManager.authenticated || authManager.isSharedLink) {
@@ -88,26 +116,17 @@ class FolderPermissionsManager {
     const userId = authManager.user.id;
     this.#loadedFor = userId;
     this.#owners.clear();
-    void fetch(`${getBaseUrl()}/folder-permissions/me`)
-      .then((response) => (response.ok ? response.json() : { editableOwnerIds: [] }))
-      .then(
-        ({
-          editableOwnerIds,
-          canMergePeople = true,
-          canContribute = false,
-          archiveRoot = null,
-        }: {
-          editableOwnerIds: string[];
-          canMergePeople?: boolean;
-          canContribute?: boolean;
-          archiveRoot?: string | null;
-        }) => {
-          if (this.#loadedFor === userId) {
-            this.#editable = { userId, ownerIds: editableOwnerIds, canMergePeople, canContribute, archiveRoot };
-          }
-        },
-      )
-      .catch(() => (this.#loadedFor = undefined));
+    this.#unsubscribe?.();
+    this.#unsubscribe = new QueryObserver(queryClient, {
+      queryKey: QueryKeys.folderRights({ userId }),
+      queryFn: getFolderRights,
+      retry: 5,
+    }).subscribe(({ data }) => {
+      if (data) {
+        const { editableOwnerIds: ownerIds, canMergePeople = true, canContribute = false, archiveRoot = null } = data;
+        this.#editable = { userId, ownerIds, canMergePeople, canContribute, archiveRoot };
+      }
+    });
   }
 
   remember(assets: OwnedAsset[]) {

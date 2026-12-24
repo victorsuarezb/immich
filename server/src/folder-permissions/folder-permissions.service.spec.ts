@@ -132,6 +132,10 @@ describe(FolderPermissionsService.name, () => {
     expect(mocks.job.queue).toHaveBeenCalledWith({ name: JobName.LibrarySyncFilesQueueAll, data: { id: 'library' } });
     expect(mocks.partner.create).toHaveBeenCalledWith({ sharedById: 'unit', sharedWithId: 'padre', inTimeline: true });
     expect(mocks.partner.create).toHaveBeenCalledWith({ sharedById: 'unit', sharedWithId: 'admin', inTimeline: true });
+    expect(mocks.resource.send).toHaveBeenCalledWith({
+      userIds: ['admin', 'padre'],
+      changed: ['/folder-permissions/me'],
+    });
   });
 
   it('keeps going when one action fails', async () => {
@@ -310,6 +314,9 @@ describe(FolderPermissionsService.name, () => {
 
     expect(result.errors).toEqual([]);
     expect(getForAdoption).toHaveBeenCalledWith('personal', ['boda'], '/mnt/nas/Personal', ['/mnt/nas/Personal/Boda']);
+    expect(mocks.resource.send).toHaveBeenCalledWith(
+      expect.objectContaining({ changed: ['/assets', '/albums', '/folder-permissions/view'] }),
+    );
     expect(move).toHaveBeenCalledExactlyOnceWith(
       asset,
       expect.objectContaining({

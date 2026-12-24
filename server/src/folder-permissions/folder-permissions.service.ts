@@ -171,6 +171,8 @@ export const FOLDER_PERMISSIONS_FILE = process.env.FOLDER_PERMISSIONS_FILE ?? '/
 export const ALBUM_SYNC_DELAY_MS = 30_000;
 /** What the web keeps in memory of the folder view */
 export const FOLDER_VIEW_RESOURCE = '/folder-permissions/view';
+/** What the web keeps in memory of the rights of the user */
+export const FOLDER_RIGHTS_RESOURCE = '/folder-permissions/me';
 export const FOLDER_PERMISSIONS_LOG = process.env.FOLDER_PERMISSIONS_LOG ?? '/data/folder-permissions/changes.jsonl';
 export const FOLDER_PERMISSIONS_PICTURES =
   process.env.FOLDER_PERMISSIONS_PICTURES ?? '/data/folder-permissions/pictures.jsonl';
@@ -2350,8 +2352,14 @@ export class FolderPermissionsService extends BaseService {
       }
     }
 
+    this.snapshot = null;
+    const users = await this.userRepository.getList();
+    const userIds = users.filter(({ email }) => !isUnitEmail(email)).map(({ id }) => id);
+    this.resourceRepository.send({ userIds, changed: [FOLDER_RIGHTS_RESOURCE] });
+
     const covers = await this.getCovers();
-    errors.push(...(await this.adoptAssets(table)));
+    const adoption = await this.adoptAssets(table);
+    errors.push(...adoption.errors);
     for (const id of libraryIds) {
       await this.jobRepository.queue({ name: JobName.LibrarySyncFilesQueueAll, data: { id } });
     }
@@ -2363,6 +2371,9 @@ export class FolderPermissionsService extends BaseService {
     await this.sharePictures();
     const albumErrors = await this.syncAlbums(table, covers);
     errors.push(...revokeErrors, ...albumErrors);
+    if (adoption.adopted > 0) {
+      this.resourceRepository.send({ userIds, changed: [Resource.assets(), Resource.albums(), FOLDER_VIEW_RESOURCE] });
+    }
 
     this.table = table;
     const finalPlan = await this.plan(table);
@@ -2607,8 +2618,9 @@ export class FolderPermissionsService extends BaseService {
     }
   }
 
-  private async adoptAssets(table: PermissionTable): Promise<string[]> {
+  private async adoptAssets(table: PermissionTable): Promise<{ adopted: number; errors: string[] }> {
     const errors: string[] = [];
+    let total = 0;
     const plan = await this.plan(table);
     const users = await this.userRepository.getList();
     const accountIds = users.filter(({ email }) => isUnitEmail(email)).map(({ id }) => id);
@@ -2639,11 +2651,12 @@ export class FolderPermissionsService extends BaseService {
           errors.push(message);
         }
       }
+      total += adopted;
       if (adopted > 0) {
         this.logger.log(`Folder permissions: ${adopted} photos now belong to ${unit.path}`);
       }
     }
-    return errors;
+    return { adopted: total, errors };
   }
 
   private async revokeAccess(table: PermissionTable): Promise<string[]> {
