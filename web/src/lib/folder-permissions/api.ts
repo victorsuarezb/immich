@@ -109,7 +109,10 @@ export const redoChange = (at: string) =>
 export const getMoveFolders = () => request<{ folders: string[] }>('folders');
 
 export const moveAssets = (body: { assetIds: string[]; folder: string; newFolder?: string }) =>
-  request<{ moved: number; skipped: number }>('move', { method: 'POST', body: JSON.stringify(body) });
+  request<{ moved: number; movedIds: string[]; skipped: number }>('move', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
 
 export const moveFolder = (body: { source: string; folder: string; name?: string }) =>
   request<{ folder: string; moved: number; files: number; albumId?: string }>('move-folder', {

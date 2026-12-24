@@ -1,6 +1,7 @@
 import { ProjectionType } from '#lib/constants.ts';
 import FolderTagModal from '#lib/folder-permissions/FolderTagModal.svelte';
 import MoveToFolderModal from '#lib/folder-permissions/MoveToFolderModal.svelte';
+import { handleMovedAssets } from '#lib/folder-permissions/moved-assets.ts';
 import { getFolderPermissionsText } from '#lib/folder-permissions/text.ts';
 import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
 import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
@@ -209,8 +210,10 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
     icon: mdiFolderMoveOutline,
     $if: () => authManager.authenticated && authManager.user.isAdmin && !authManager.isSharedLink,
     onAction: async () => {
-      if (await modalManager.show(MoveToFolderModal, { assetIds })) {
+      const result = await modalManager.show(MoveToFolderModal, { assetIds });
+      if (result) {
         assetMultiSelectManager.clear();
+        await handleMovedAssets(result.movedIds ?? [], album);
       }
     },
   };

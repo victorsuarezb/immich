@@ -236,6 +236,22 @@ describe('covers of folder albums', () => {
     await expect(getAlbum(admin)).resolves.toMatchObject({ albumThumbnailAssetId: chosen });
   });
 
+  it('takes a moved photo out of the old album, in the same account and in another one', async () => {
+    const { admin, folders, chosen, latest, applyUnits, getAlbum } = await setup();
+    await mkdir(join(root, 'Amigos'), { recursive: true });
+    await applyUnits('Familia', 'Amigos');
+
+    await expect(folders.moveAssets(admin, { assetIds: [chosen], folder: 'Familia/Playa' })).resolves.toMatchObject({
+      movedIds: [chosen],
+    });
+    await expect(getAlbum(admin)).resolves.toMatchObject({ assetCount: 1, albumThumbnailAssetId: latest });
+    await expect(getAlbum(admin, 'Familia/Playa')).resolves.toMatchObject({ assetCount: 2 });
+
+    await folders.moveAssets(admin, { assetIds: [chosen], folder: 'Amigos', newFolder: 'Viaje' });
+    await expect(getAlbum(admin, 'Familia/Playa')).resolves.toMatchObject({ assetCount: 1 });
+    await expect(getAlbum(admin, 'Amigos/Viaje')).resolves.toMatchObject({ assetCount: 1 });
+  });
+
   it('keeps the chosen cover when the folder moves to another account', async () => {
     const { admin, folders, chosen, applyUnits, getAlbum, update } = await setup();
     await mkdir(join(root, 'Amigos'), { recursive: true });

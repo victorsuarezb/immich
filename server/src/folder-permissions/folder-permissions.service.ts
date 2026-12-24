@@ -169,6 +169,8 @@ type MoveItem = { id: string; folder: string; name?: string };
 
 export const FOLDER_PERMISSIONS_FILE = process.env.FOLDER_PERMISSIONS_FILE ?? '/folder-permissions/permissions.yaml';
 export const ALBUM_SYNC_DELAY_MS = 30_000;
+/** What the web keeps in memory of the folder view */
+export const FOLDER_VIEW_RESOURCE = '/folder-permissions/view';
 export const FOLDER_PERMISSIONS_LOG = process.env.FOLDER_PERMISSIONS_LOG ?? '/data/folder-permissions/changes.jsonl';
 export const FOLDER_PERMISSIONS_PICTURES =
   process.env.FOLDER_PERMISSIONS_PICTURES ?? '/data/folder-permissions/pictures.jsonl';
@@ -1607,7 +1609,8 @@ export class FolderPermissionsService extends BaseService {
       (assetIds as string[]).filter((id) => !phoneIds.has(id)).map((id) => ({ id, folder: relative })),
     );
     const copies = await this.copyPhoneAssets(auth, table, relative, phoneAssets);
-    const moved = moves.filter(({ id }) => assetIds.includes(id)).length + copies.length;
+    const movedIds = moves.filter(({ id }) => assetIds.includes(id)).map(({ id }) => id);
+    const moved = movedIds.length + copies.length;
     if (moves.length > 0) {
       const move: MoveBody = { folder: relative, moves, ...(batch && { batch }) };
       await this.appendChange({
@@ -1621,7 +1624,7 @@ export class FolderPermissionsService extends BaseService {
         before: [],
       });
     }
-    return { moved, skipped: assetIds.length - moved };
+    return { moved, movedIds, skipped: assetIds.length - moved };
   }
 
   private async copyPhoneAssets(auth: AuthDto, table: PermissionTable, relative: string, assets: PhoneAsset[]) {
@@ -2133,7 +2136,7 @@ export class FolderPermissionsService extends BaseService {
     }
     this.resourceRepository.send({
       userIds: [...userIds],
-      changed: [Resource.assets(), Resource.albums(), Resource.people()],
+      changed: [Resource.assets(), Resource.albums(), Resource.people(), FOLDER_VIEW_RESOURCE],
     });
     return moves;
   }

@@ -1410,7 +1410,7 @@ describe(FolderPermissionsService.name, () => {
     it('moves a photo and its sidecar to another folder of the same account', async () => {
       await expect(
         sut.moveAssets(admin, { assetIds: [photo], folder: 'Familia', newFolder: 'Bodas' }),
-      ).resolves.toEqual({ moved: 1, skipped: 0 });
+      ).resolves.toEqual({ moved: 1, movedIds: [photo], skipped: 0 });
 
       const moved = await readdir(join(nas, 'Familia', 'Bodas'));
       expect(moved.toSorted()).toEqual(['boda.jpg', 'boda.jpg.xmp']);
@@ -1571,7 +1571,7 @@ describe(FolderPermissionsService.name, () => {
 
       await expect(
         sut.moveAssets(admin, { assetIds: [photo], folder: 'Familia', newFolder: 'Bodas' }),
-      ).resolves.toEqual({ moved: 1, skipped: 0 });
+      ).resolves.toEqual({ moved: 1, movedIds: [photo], skipped: 0 });
 
       const moved = await readdir(join(nas, 'Familia', 'Bodas'));
       expect(moved.toSorted()).toEqual(['boda.jpg', 'boda.jpg.xmp', 'boda.mov']);
@@ -1779,7 +1779,7 @@ describe(FolderPermissionsService.name, () => {
       it('copies the photo into the folder with its data and archives the one from the phone', async () => {
         await expect(
           sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia', newFolder: 'Navidades 2026' }),
-        ).resolves.toEqual({ moved: 1, skipped: 0 });
+        ).resolves.toEqual({ moved: 1, movedIds: [], skipped: 0 });
 
         const copy = join(nas, 'Familia', 'Navidades 2026', 'IMG_1234.HEIC');
         expect(existsSync(copy)).toBe(true);
@@ -1824,6 +1824,7 @@ describe(FolderPermissionsService.name, () => {
 
         await expect(sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' })).resolves.toEqual({
           moved: 0,
+          movedIds: [],
           skipped: 1,
         });
         expect(mocks.asset.updateAll).not.toHaveBeenCalled();
@@ -1862,6 +1863,7 @@ describe(FolderPermissionsService.name, () => {
 
         await expect(sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' })).resolves.toEqual({
           moved: 0,
+          movedIds: [],
           skipped: 1,
         });
 

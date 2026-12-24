@@ -10,6 +10,7 @@ import { getFreeFileName } from 'src/folder-permissions/contributions.js';
 import {
   FOLDER_PERMISSIONS_FILE,
   FOLDER_PERMISSIONS_TRASH,
+  FOLDER_VIEW_RESOURCE,
   FolderPermissionsService,
 } from 'src/folder-permissions/folder-permissions.service.js';
 import { hashImageContent } from 'src/folder-permissions/image-content.js';
@@ -724,7 +725,7 @@ export class RepeatsService extends BaseService {
     }
     this.resourceRepository.send({
       userIds: [...userIds],
-      changed: [Resource.assets(), Resource.albums(), Resource.people(), Resource.tags()],
+      changed: [Resource.assets(), Resource.albums(), Resource.people(), Resource.tags(), FOLDER_VIEW_RESOURCE],
     });
   }
 

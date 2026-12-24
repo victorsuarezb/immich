@@ -7,7 +7,7 @@
   import { untrack } from 'svelte';
   import { locale } from 'svelte-i18n';
 
-  type MoveResult = { albumId?: string };
+  type MoveResult = { albumId?: string; movedIds?: string[] };
 
   type Props = { onClose: (result?: MoveResult) => void; assetIds?: string[]; source?: string };
 
@@ -34,12 +34,12 @@
       toastManager.success(`${text.move_folder_done}: ${result.folder}`);
       return { albumId: result.albumId };
     }
-    const { moved, skipped } = await moveAssets({ assetIds, folder, ...(name && { newFolder: name }) });
+    const { moved, movedIds, skipped } = await moveAssets({ assetIds, folder, ...(name && { newFolder: name }) });
     toastManager.success(`${text.move_done}: ${moved}`);
     if (skipped > 0) {
       toastManager.warning(`${skipped} ${text.move_skipped}`);
     }
-    return {};
+    return { movedIds };
   };
 
   const onSubmit = async () => {

@@ -113,6 +113,7 @@
     onAssetsArchive={triggerAssetUpdate}
     onAssetsUnarchive={triggerAssetUpdate}
     onAssetsUpdate={triggerAssetUpdate}
+    onAssetsMove={triggerAssetUpdate}
   />
 
   <TreeBreadcrumbs node={data.tree} icon={mdiFolderHome} title={$t('folders')} getLink={getLinkForPath} />

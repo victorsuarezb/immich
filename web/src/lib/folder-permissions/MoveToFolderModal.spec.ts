@@ -11,7 +11,7 @@ describe('MoveToFolderModal', () => {
       Promise.resolve(
         url.endsWith('/folders')
           ? Response.json({ folders: ['Familia', 'Familia/Bodas', 'Familia/Viajes', 'Vic_and_Girls'] })
-          : Response.json({ moved: 1, skipped: 0 }),
+          : Response.json({ moved: 1, movedIds: photos, skipped: 0 }),
       ),
     );
     vi.stubGlobal('fetch', fetchMock);
@@ -32,7 +32,7 @@ describe('MoveToFolderModal', () => {
     await expect.element(screen.getByText(/Familia\/Bodas\/Boda de Ana$/)).toBeVisible();
     await screen.getByRole('button', { name: 'Move' }).click();
 
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith({}));
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith({ movedIds: photos }));
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('/admin/folder-permissions/move'),
       expect.objectContaining({

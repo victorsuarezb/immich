@@ -185,8 +185,9 @@ export const QueryKeys = {
   user: ({ id }: IdParams) => [...QueryKeys.users(), id],
 
   // folders
-  folderAssets: (params: { path?: string }) => ['folder-permissions', 'view', 'assets', params],
-  folderPaths: () => ['folder-permissions', 'view', 'paths'],
+  folderView: () => ['folder-permissions', 'view'],
+  folderAssets: (params: { path?: string }) => [...QueryKeys.folderView(), 'assets', params],
+  folderPaths: () => [...QueryKeys.folderView(), 'paths'],
 
   // workflows
   workflows: () => ['workflows'],

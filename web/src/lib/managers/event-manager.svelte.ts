@@ -25,6 +25,7 @@ export type Events = {
   AssetsUnarchive: [TimelineAsset[]];
   AssetsUndoArchive: [TimelineAsset[]];
   AssetsDelete: [string[]];
+  AssetsMove: [string[]];
   AssetsRestore: [string[]];
   AssetEditsApplied: [string];
   AssetsTag: [string[]];
