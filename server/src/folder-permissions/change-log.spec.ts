@@ -13,6 +13,7 @@ import {
   summarizeChanges,
   type ChangeEntry,
 } from 'src/folder-permissions/change-log.js';
+import { DELETE_METHOD } from 'src/folder-permissions/deletion.js';
 
 const snapshot = (id: string) => ({
   id,
@@ -77,6 +78,11 @@ describe('change log', () => {
       fields: ['rotation'],
       supersededBy: [],
     });
+  });
+
+  it('knows a deletion', () => {
+    const deletion = { ...entry('1', { assetIds: ['a'], removed: [] }, []), method: DELETE_METHOD, path: '' };
+    expect(summarizeChanges([deletion])[0]).toMatchObject({ fields: ['deletion'], supersededBy: [], undone: false });
   });
 
   it('marks undone and overwritten changes', () => {

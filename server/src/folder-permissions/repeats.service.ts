@@ -651,7 +651,8 @@ export class RepeatsService extends BaseService {
     return rows.find((row) => row.id === id)!.ownerId;
   }
 
-  private async removeCopy(root: string, trash: string, row: RepeatRow): Promise<RemovedCopy[]> {
+  /** Moves a photo to the trash of the folders, with its .xmp and its motion video. Its RAW file stays */
+  async removeCopy(root: string, trash: string, row: RepeatRow): Promise<RemovedCopy[]> {
     const removed = [await this.moveToTrash(root, trash, row)];
     if (!row.livePhotoVideoId) {
       return removed;
@@ -715,7 +716,7 @@ export class RepeatsService extends BaseService {
     await utimes(target, atime, mtime);
   }
 
-  private async notify(auth: AuthDto, owners: Set<string>) {
+  async notify(auth: AuthDto, owners: Set<string>) {
     const viewers = await this.folders.getViewers();
     const userIds = new Set([auth.user.id, ...owners]);
     for (const ownerId of owners) {
@@ -732,41 +733,8 @@ export class RepeatsService extends BaseService {
   async undo(auth: AuthDto, change: ChangeSummary) {
     const { items } = change.body as RepeatBody;
     const copies = items.flatMap(({ removed }) => removed);
-    const present = [];
-    for (const copy of copies) {
-      if (await this.storageRepository.checkFileExists(copy.files[0].to)) {
-        present.push(copy);
-      }
-    }
-    if (present.length === 0 && copies.length > 0) {
-      throw new BadRequestException('The removed photos are no longer in the trash');
-    }
-
-    const owners = new Set<string>();
-    const trashed = await this.repeatsRepository.getTrashed(present.map(({ id }) => id));
-    const restored: string[] = [];
-    for (const copy of present) {
-      const row = trashed.find(({ id }) => id === copy.id);
-      try {
-        const files = await this.restoreFiles(copy);
-        if (row) {
-          await this.repeatsRepository.restore(copy.id, {
-            originalPath: files.path,
-            checksum: this.getChecksum(files.path),
-            sidecarPath: files.sidecarPath,
-          });
-          owners.add(row.ownerId);
-        } else {
-          await this.jobRepository.queue({
-            name: JobName.LibrarySyncFiles,
-            data: { libraryId: copy.libraryId, paths: [files.path] },
-          });
-        }
-        restored.push(copy.id);
-      } catch (error) {
-        this.logger.error(`Repeated photos: could not restore ${copy.path}: ${(error as Error).message}`);
-      }
-    }
+    const { restored, ownerIds: owners } =
+      copies.length > 0 ? await this.restoreCopies(copies) : { restored: [], ownerIds: new Set<string>() };
     if (restored.length === 0 && copies.length > 0) {
       throw new BadRequestException('The photos could not be put back, see the server log');
     }
@@ -800,6 +768,46 @@ export class RepeatsService extends BaseService {
     }
     await this.notify(auth, owners);
     return { restored: restored.length };
+  }
+
+  /** Puts files of the trash back in their folders, and their photos with all their data */
+  async restoreCopies(copies: RemovedCopy[]): Promise<{ restored: string[]; failed: number; ownerIds: Set<string> }> {
+    const present = [];
+    for (const copy of copies) {
+      if (await this.storageRepository.checkFileExists(copy.files[0].to)) {
+        present.push(copy);
+      }
+    }
+    if (present.length === 0) {
+      throw new BadRequestException('The removed photos are no longer in the trash');
+    }
+
+    const ownerIds = new Set<string>();
+    const trashed = await this.repeatsRepository.getTrashed(present.map(({ id }) => id));
+    const restored: string[] = [];
+    for (const copy of present) {
+      const row = trashed.find(({ id }) => id === copy.id);
+      try {
+        const files = await this.restoreFiles(copy);
+        if (row) {
+          await this.repeatsRepository.restore(copy.id, {
+            originalPath: files.path,
+            checksum: this.getChecksum(files.path),
+            sidecarPath: files.sidecarPath,
+          });
+          ownerIds.add(row.ownerId);
+        } else {
+          await this.jobRepository.queue({
+            name: JobName.LibrarySyncFiles,
+            data: { libraryId: copy.libraryId, paths: [files.path] },
+          });
+        }
+        restored.push(copy.id);
+      } catch (error) {
+        this.logger.error(`Folder trash: could not restore ${copy.path}: ${(error as Error).message}`);
+      }
+    }
+    return { restored, failed: present.length - restored.length, ownerIds };
   }
 
   private async isDateWritten(path: string) {

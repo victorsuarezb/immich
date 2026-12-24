@@ -1,6 +1,7 @@
 import { ProjectionType } from '#lib/constants.ts';
 import FolderTagModal from '#lib/folder-permissions/FolderTagModal.svelte';
 import MoveToFolderModal from '#lib/folder-permissions/MoveToFolderModal.svelte';
+import { deleteFromFolders, getDeletable } from '#lib/folder-permissions/deletion.ts';
 import { handleMovedAssets } from '#lib/folder-permissions/moved-assets.ts';
 import { canRotate, rotateAssets, type RotationAngle } from '#lib/folder-permissions/rotation.ts';
 import { getFolderPermissionsText } from '#lib/folder-permissions/text.ts';
@@ -228,6 +229,17 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
     },
   };
 
+  const DeleteFromFolder: ActionItem = {
+    title: getFolderPermissionsText(get(locale)).delete_title,
+    icon: mdiDeleteOutline,
+    $if: () => getDeletable(assetMultiSelectManager.assets).length > 0,
+    onAction: async () => {
+      if (await deleteFromFolders(assetMultiSelectManager.assets)) {
+        assetMultiSelectManager.clear();
+      }
+    },
+  };
+
   const getRotateAction = (angle: RotationAngle): ActionItem => ({
     ...getRotationLabel(angle),
     $if: () => authManager.authenticated && canRotate(assetMultiSelectManager.assets, authManager.user.id),
@@ -291,6 +303,7 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
     MoveToFolder,
     RotateLeft: getRotateAction(270),
     RotateRight: getRotateAction(90),
+    DeleteFromFolder,
     Unarchive,
     Unfavorite,
     RefreshFacesJob,
@@ -503,6 +516,15 @@ export const getAssetActions = (
     shortcuts: [{ key: 'Delete' }, { key: 'Delete', shift: true }],
   };
 
+  const DeleteFromFolder: ActionItem = {
+    title: getFolderPermissionsText(get(locale)).delete_title,
+    icon: mdiDeleteOutline,
+    $if: () => !sharedLink && !asset.isTrashed && getDeletable([asset]).length > 0,
+    onAction: async () => {
+      await deleteFromFolders([asset], () => assetViewerManager.emit('AssetLeave', { asset, reason: 'trash' }));
+    },
+  };
+
   const PermanentlyDelete: ActionItem = {
     title: $t('permanently_delete'),
     icon: mdiDeleteForeverOutline,
@@ -619,6 +641,7 @@ export const getAssetActions = (
     RotateLeft: getRotateAction(270),
     RotateRight: getRotateAction(90),
     Trash,
+    DeleteFromFolder,
     PermanentlyDelete,
     Restore,
     Archive,

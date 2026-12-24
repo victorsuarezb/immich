@@ -103,13 +103,18 @@
       }
       const parts = list.filter(({ body }) => body?.batch === batch);
       const ats = new Set(parts.map(({ at }) => at));
-      const repeats = parts.filter(({ fields }) => fields.includes('repeat'));
+      const repeats = parts.filter(({ fields }) => fields.includes('repeat') || fields.includes('deletion'));
       const main = repeats[0] ?? change;
       rows.push({
         ...main,
         at: change.at,
         fields: [...new Set((repeats.length > 0 ? repeats : [main]).flatMap(({ fields }) => fields))],
-        body: { ...main.body, items: repeats.flatMap(({ body }) => body?.items ?? []) },
+        body: {
+          ...main.body,
+          items: repeats.flatMap(({ body }) => body?.items ?? []),
+          removed: repeats.flatMap(({ body }) => body?.removed ?? []),
+          assetIds: main.body?.assetIds && repeats.flatMap(({ body }) => body?.assetIds ?? []),
+        },
         undone: parts.every(({ undone }) => undone),
         supersededBy: parts.flatMap(({ supersededBy }) => supersededBy).filter((at) => !ats.has(at)),
         parts,
@@ -120,12 +125,16 @@
 
   const rows = $derived(toRows(changes ?? []));
 
-  const repeatText = ({ body }: ChangeSummary) => {
-    const names = (body?.items ?? []).flatMap(({ removed }) =>
-      removed.map(({ path }) => path.split('/').slice(-2).join('/')),
-    );
-    return `${text.repeat}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}`;
+  const removedText = (label: string, removed: { path: string }[]) => {
+    const names = removed.map(({ path }) => path.split('/').slice(-2).join('/'));
+    return `${label}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}`;
   };
+
+  const repeatText = ({ body }: ChangeSummary) =>
+    removedText(
+      text.repeat,
+      (body?.items ?? []).flatMap(({ removed }) => removed),
+    );
 </script>
 
 {#if error}
@@ -179,13 +188,15 @@
                                   ? `${text.contribution}: ${change.body?.folder ?? ''}`
                                   : field === 'repeat'
                                     ? repeatText(change)
-                                    : field === 'copy'
-                                      ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
-                                      : field === 'rotation'
-                                        ? `${text.rotation} ${change.body?.angle === 270 ? text.rotation_left : text.rotation_right}`
-                                        : field === 'faces'
-                                          ? faceText(change)
-                                          : text[field],
+                                    : field === 'deletion'
+                                      ? removedText(text.deletion, change.body?.removed ?? [])
+                                      : field === 'copy'
+                                        ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
+                                        : field === 'rotation'
+                                          ? `${text.rotation} ${change.body?.angle === 270 ? text.rotation_left : text.rotation_right}`
+                                          : field === 'faces'
+                                            ? faceText(change)
+                                            : text[field],
                     )
                     .join(', ')}
           </td>
@@ -195,7 +206,7 @@
               <span></span>
             {:else if change.fields.includes('merge')}
               <Text size="small" color="muted">{text.cannot_undo}</Text>
-            {:else if change.undone && change.fields.includes('repeat')}
+            {:else if change.undone && (change.fields.includes('repeat') || change.fields.includes('deletion'))}
               <Text size="small" color="muted">{text.undone}</Text>
             {:else if change.undone}
               <div class="flex items-center justify-end gap-2">

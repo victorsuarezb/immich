@@ -39,7 +39,9 @@
   };
 </script>
 
-{#if menuItem}
+{#if assetMultiSelectManager.ownedAssets.length === 0}
+  <!-- Nothing of this user to delete -->
+{:else if menuItem}
   <MenuOption text={label} icon={mdiDeleteOutline} onClick={onAction} />
 {:else if loading}
   <IconButton

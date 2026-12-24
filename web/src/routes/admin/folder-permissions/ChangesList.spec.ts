@@ -117,6 +117,27 @@ describe('ChangesList', () => {
     });
   });
 
+  it('shows the groups of one deletion together and does not offer to redo it', async () => {
+    const deletion = (minute: number, assetIds: string[], extra = {}) =>
+      change(`2026-12-10T10:0${minute}:00.000Z`, {
+        method: 'DELETE_ASSETS',
+        fields: ['deletion'],
+        assetIds: [],
+        body: { batch: 'b1', assetIds, removed: assetIds.map((id) => ({ path: `/mnt/nas/Cena/${id}.jpg` })) },
+        ...extra,
+      });
+    fetchMock.mockResolvedValue(Response.json([deletion(2, ['c']), deletion(1, ['a', 'b'])]));
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+    await expect.element(screen.getByText('fotos borradas: Cena/c.jpg, Cena/a.jpg, Cena/b.jpg')).toBeVisible();
+    await expect.element(screen.getByRole('cell', { name: '3', exact: true })).toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Deshacer' })).toBeVisible();
+
+    fetchMock.mockResolvedValue(Response.json([deletion(1, ['a'], { undone: true })]));
+    const undone = await render(ChangesList, { text: getFolderPermissionsText('es') });
+    await expect.element(undone.getByText('Deshecho')).toBeVisible();
+    await expect.element(undone.getByRole('button', { name: 'Rehacer' })).not.toBeInTheDocument();
+  });
+
   it('redoes an undone change', async () => {
     const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
 

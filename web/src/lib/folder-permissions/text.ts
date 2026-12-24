@@ -285,6 +285,20 @@ const es = {
   rotate_skip_own: 'no está en una carpeta del archivo; muévela antes a su carpeta',
   rotate_skip_missing: 'no se encuentra el archivo',
   rotate_skip_failed: 'hubo un error; está en el registro del servidor',
+  deletion: 'fotos borradas',
+  delete_title: 'Borrar de la carpeta',
+  delete_count: 'Fotos y vídeos que se van a borrar: {count}',
+  delete_help:
+    'Se quitan de la carpeta del NAS y dejan de verse para todos. Tienes {days} días para recuperarlos: Permisos por carpeta → Cambios → Deshacer.',
+  delete_raws: 'Hay archivos RAW con el mismo nombre ({count}). No se borran: siguen en su carpeta del NAS.',
+  delete_own:
+    'También has elegido fotos tuyas o de otras personas que no están en estas carpetas ({count}). No se tocan.',
+  delete_missing: 'No se pueden borrar, porque ya no están o falta su archivo: {count}',
+  delete_nothing: 'No hay nada que borrar: las fotos ya no están o falta su archivo.',
+  delete_submit: 'Borrar {count}',
+  delete_done: 'Borradas: {count}. Puedes recuperarlas en Cambios.',
+  delete_running: 'Se están borrando. Irán desapareciendo, aunque cierres esta página.',
+  delete_failed: 'No se han podido borrar: {count}. El motivo está en el registro del servidor.',
 };
 
 const en: typeof es = {
@@ -573,6 +587,20 @@ const en: typeof es = {
   rotate_skip_own: 'it is not in a folder of the archive; move it to its folder first',
   rotate_skip_missing: 'the file cannot be found',
   rotate_skip_failed: 'there was an error; see the server log',
+  deletion: 'photos deleted',
+  delete_title: 'Delete from folder',
+  delete_count: 'Photos and videos to delete: {count}',
+  delete_help:
+    'They leave the NAS folder and nobody will see them. You have {days} days to get them back: Folder permissions → Changes → Undo.',
+  delete_raws: 'There are RAW files with the same name ({count}). They are not deleted: they stay in their NAS folder.',
+  delete_own:
+    'You also selected photos of yours or of other people that are not in these folders ({count}). They stay.',
+  delete_missing: 'Cannot be deleted, because they are gone or their file is missing: {count}',
+  delete_nothing: 'There is nothing to delete: the photos are gone or their file is missing.',
+  delete_submit: 'Delete {count}',
+  delete_done: 'Deleted: {count}. You can get them back in Changes.',
+  delete_running: 'They are being deleted. They will disappear little by little, even if you close this page.',
+  delete_failed: 'Could not be deleted: {count}. The reason is in the server log.',
 };
 
 export type FolderPermissionsText = typeof es;

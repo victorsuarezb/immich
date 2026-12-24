@@ -110,6 +110,7 @@
     <ActionButton action={Actions.RotateLeft} />
     <ActionButton action={Actions.RotateRight} />
     <ActionButton action={Actions.Trash} />
+    <ActionButton action={Actions.DeleteFromFolder} />
     <ActionButton action={Actions.PermanentlyDelete} />
 
     {#if !sharedLink}

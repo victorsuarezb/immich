@@ -369,6 +369,7 @@
               <ActionMenuItem action={Actions.RotateLeft} />
               <ActionMenuItem action={Actions.RotateRight} />
               <ActionMenuItem action={Actions.MoveToFolder} />
+              <ActionMenuItem action={Actions.DeleteFromFolder} />
 
               <DeleteAssetsAction menuItem onAssetDelete={removeResults} onUndoDelete={reloadResults} />
 
@@ -387,6 +388,7 @@
               <ActionMenuItem action={Actions.RotateLeft} />
               <ActionMenuItem action={Actions.RotateRight} />
               <ActionMenuItem action={Actions.MoveToFolder} />
+              <ActionMenuItem action={Actions.DeleteFromFolder} />
             </ButtonContextMenu>
           {:else}
             <DownloadAction />

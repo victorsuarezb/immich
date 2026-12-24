@@ -66,6 +66,7 @@
       <ActionMenuItem action={Actions.Tag} />
       <ActionMenuItem action={Actions.RotateLeft} />
       <ActionMenuItem action={Actions.RotateRight} />
+      <ActionMenuItem action={Actions.DeleteFromFolder} />
       <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
       <DeleteAssetsAction
         menuItem

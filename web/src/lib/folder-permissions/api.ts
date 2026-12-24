@@ -46,6 +46,7 @@ export type ChangeSummary = {
     | 'copy'
     | 'repeat'
     | 'rotation'
+    | 'deletion'
   >;
   body?: {
     add?: string[];
@@ -63,6 +64,7 @@ export type ChangeSummary = {
     angle?: number;
     assetIds?: string[];
     items?: { keepId: string; removed: { path: string }[] }[];
+    removed?: { path: string }[];
   };
   personIds?: string[];
   undoOf?: string;
@@ -116,6 +118,17 @@ export const moveAssets = (body: { assetIds: string[]; folder: string; newFolder
   request<{ moved: number; movedIds: string[]; skipped: number }>('move', {
     method: 'POST',
     body: JSON.stringify(body),
+  });
+
+export type DeletionPreview = { count: number; skipped: number; raws: string[]; days: number };
+
+export const previewDeletion = (assetIds: string[]) =>
+  request<DeletionPreview>('deletion/preview', { method: 'POST', body: JSON.stringify({ assetIds }) });
+
+export const deleteAssets = (assetIds: string[], batch: string) =>
+  request<{ running: boolean; deletedIds: string[]; skipped: number; failed: number }>('deletion', {
+    method: 'POST',
+    body: JSON.stringify({ assetIds, batch }),
   });
 
 export const moveFolder = (body: { source: string; folder: string; name?: string }) =>

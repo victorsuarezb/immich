@@ -46,6 +46,7 @@ import { UserController } from 'src/controllers/user.controller.js';
 import { VideoStreamController } from 'src/controllers/video-stream.controller.js';
 import { ViewController } from 'src/controllers/view.controller.js';
 import { WorkflowController } from 'src/controllers/workflow.controller.js';
+import { FolderDeletionAdminController } from 'src/folder-permissions/deletion.controller.js';
 import { FolderMetadataAdminController } from 'src/folder-permissions/file-metadata.controller.js';
 import {
   FolderPermissionsAdminController,
@@ -56,6 +57,7 @@ import { FolderRotationController } from 'src/folder-permissions/rotation.contro
 
 export const controllers = [
   FolderMetadataAdminController,
+  FolderDeletionAdminController,
   FolderRepeatsAdminController,
   FolderPermissionsAdminController,
   FolderPermissionsController,

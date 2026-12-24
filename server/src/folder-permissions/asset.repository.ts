@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { AlbumUserRole, AssetFileType, AssetStatus, AssetVisibility } from 'src/enum.js';
+import type { CoverChange } from 'src/folder-permissions/deletion.js';
 import type { DownloadFile } from 'src/folder-permissions/download.js';
 import type { PhoneAsset } from 'src/folder-permissions/phone-copy.js';
 import { DB } from 'src/schema/index.js';
@@ -215,6 +216,49 @@ export class FolderPermissionsAssetRepository {
       .where('album.deletedAt', 'is', null)
       .execute();
     return new Set(albums.map(({ assetId }) => assetId!));
+  }
+
+  async getCoveredAlbums(assetId: string): Promise<string[]> {
+    const albums = await this.db
+      .selectFrom('album')
+      .select('id')
+      .where('albumThumbnailAssetId', '=', assetId)
+      .where('deletedAt', 'is', null)
+      .execute();
+    return albums.map(({ id }) => id);
+  }
+
+  async getCovers(albumIds: string[]): Promise<Map<string, string | null>> {
+    if (albumIds.length === 0) {
+      return new Map();
+    }
+    const albums = await this.db
+      .selectFrom('album')
+      .select(['id', 'albumThumbnailAssetId as assetId'])
+      .where('id', 'in', albumIds)
+      .execute();
+    return new Map(albums.map(({ id, assetId }) => [id, assetId]));
+  }
+
+  /** Gives an album its cover back, unless someone chose another or the photo is no longer in it */
+  async restoreCover({ albumId, from, to }: CoverChange) {
+    await this.db
+      .updateTable('album')
+      .set({ albumThumbnailAssetId: from })
+      .where('id', '=', albumId)
+      .where((eb) =>
+        eb.or([eb('albumThumbnailAssetId', 'is', null), ...(to ? [eb('albumThumbnailAssetId', '=', to)] : [])]),
+      )
+      .where((eb) =>
+        eb.exists(
+          eb
+            .selectFrom('album_asset')
+            .select('album_asset.assetId')
+            .where('album_asset.albumId', '=', albumId)
+            .where('album_asset.assetId', '=', from),
+        ),
+      )
+      .execute();
   }
 
   async renameAlbum(id: string, albumName: string) {
