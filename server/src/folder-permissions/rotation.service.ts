@@ -42,6 +42,7 @@ const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 @Injectable()
 export class FolderRotationService extends BaseService {
   private queue: Promise<unknown> = Promise.resolve();
+  private faceQueue: Promise<unknown> = Promise.resolve();
   private restoring = new Set<string>();
 
   @Inject(FolderPermissionsService)
@@ -343,7 +344,10 @@ export class FolderRotationService extends BaseService {
       { name: JobName.SmartSearch, data: { id } },
       { name: JobName.Ocr, data: { id } },
     ]);
-    await this.findNewFaces(id);
+    // One by one: after rotating hundreds of photos, machine learning would get all of them at once
+    const search = this.faceQueue.then(() => this.findNewFaces(id));
+    this.faceQueue = search.catch(() => {});
+    await search;
   }
 
   /**
