@@ -107,6 +107,8 @@
     <ActionButton action={Actions.Favorite} />
     <ActionButton action={Actions.Unfavorite} />
     <ActionButton action={Actions.Edit} />
+    <ActionButton action={Actions.RotateLeft} />
+    <ActionButton action={Actions.RotateRight} />
     <ActionButton action={Actions.Trash} />
     <ActionButton action={Actions.PermanentlyDelete} />
 

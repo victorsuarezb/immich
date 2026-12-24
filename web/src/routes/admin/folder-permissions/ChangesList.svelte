@@ -33,7 +33,7 @@
           ? (change.body?.copies?.length ?? 0)
           : change.fields.includes('repeat')
             ? (change.body?.items ?? []).reduce((total, { removed }) => total + removed.length, 0)
-            : change.assetIds.length;
+            : (change.body?.assetIds ?? change.assetIds).length;
 
   const isWholeArchive = (change: ChangeSummary) =>
     change.fields.some((field) => ['name', 'picture', 'merge'].includes(field));
@@ -181,9 +181,11 @@
                                     ? repeatText(change)
                                     : field === 'copy'
                                       ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
-                                      : field === 'faces'
-                                        ? faceText(change)
-                                        : text[field],
+                                      : field === 'rotation'
+                                        ? `${text.rotation} ${change.body?.angle === 270 ? text.rotation_left : text.rotation_right}`
+                                        : field === 'faces'
+                                          ? faceText(change)
+                                          : text[field],
                     )
                     .join(', ')}
           </td>

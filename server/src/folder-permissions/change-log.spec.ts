@@ -71,6 +71,14 @@ describe('change log', () => {
     expect(fieldsOf({ description: null })).toEqual(['description']);
   });
 
+  it('knows a rotation, which is undone without what the photos had before', () => {
+    const rotation = { ...entry('1', { angle: 90, assetIds: ['a'] }, []), method: 'ROTATE', path: '' };
+    expect(summarizeChanges([rotation, { ...rotation, at: '2' }])[0]).toMatchObject({
+      fields: ['rotation'],
+      supersededBy: [],
+    });
+  });
+
   it('marks undone and overwritten changes', () => {
     const summary = summarizeChanges([
       entry('1', { description: 'x' }, ['a']),

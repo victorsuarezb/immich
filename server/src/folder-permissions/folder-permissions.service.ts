@@ -217,6 +217,7 @@ export class FolderPermissionsService extends BaseService {
   private saving?: SaveStatus;
   private albumSyncTimer?: NodeJS.Timeout;
   private peopleSyncTimer?: NodeJS.Timeout;
+  restoreRotation?: (auth: AuthDto, change: ChangeSummary, undo?: ChangeSummary) => Promise<{ restored: number }>;
   undoRepeats?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
 
   @Inject(FolderPermissionsFaceRepository)
@@ -1201,6 +1202,9 @@ export class FolderPermissionsService extends BaseService {
     if (change.fields.includes('copy')) {
       return this.undoPhoneCopy(auth, change);
     }
+    if (change.fields.includes('rotation') && this.restoreRotation) {
+      return this.restoreRotation(auth, change);
+    }
     if (change.fields.includes('repeat') && this.undoRepeats) {
       return this.undoRepeats(auth, change);
     }
@@ -1232,6 +1236,9 @@ export class FolderPermissionsService extends BaseService {
     }
     if (change.fields.includes('copy')) {
       return this.redoPhoneCopy(auth, change, undo);
+    }
+    if (change.fields.includes('rotation') && this.restoreRotation) {
+      return this.restoreRotation(auth, change, undo);
     }
     if (change.fields.includes('repeat')) {
       throw new BadRequestException('Look for repeated photos again to remove them');

@@ -98,6 +98,8 @@
           <ActionMenuItem action={Actions.Archive} />
           <ActionMenuItem action={Actions.Unarchive} />
           <ActionMenuItem action={Actions.Tag} />
+          <ActionMenuItem action={Actions.RotateLeft} />
+          <ActionMenuItem action={Actions.RotateRight} />
           <DeleteAssetsAction
             menuItem
             onAssetDelete={(assetIds) => timelineManager.removeAssets(assetIds)}

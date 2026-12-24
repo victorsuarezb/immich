@@ -164,6 +164,8 @@
         <ActionMenuItem action={Actions.Unarchive} />
         <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
         <ActionMenuItem action={Actions.Tag} />
+        <ActionMenuItem action={Actions.RotateLeft} />
+        <ActionMenuItem action={Actions.RotateRight} />
         <ActionMenuItem action={Actions.MoveToFolder} />
         <DeleteAssetsAction menuItem onAssetDelete={triggerAssetUpdate} onUndoDelete={triggerAssetUpdate} />
         <hr />

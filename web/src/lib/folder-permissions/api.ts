@@ -45,6 +45,7 @@ export type ChangeSummary = {
     | 'move'
     | 'copy'
     | 'repeat'
+    | 'rotation'
   >;
   body?: {
     add?: string[];
@@ -59,6 +60,8 @@ export type ChangeSummary = {
     copies?: { id: string; files: string[] }[];
     source?: string;
     batch?: string;
+    angle?: number;
+    assetIds?: string[];
     items?: { keepId: string; removed: { path: string }[] }[];
   };
   personIds?: string[];

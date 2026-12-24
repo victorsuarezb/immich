@@ -55,6 +55,28 @@ export class FolderExifRepository {
     return this.exiftool;
   }
 
+  /** Reads the given tags, as numbers and with the group in their name. A tag that is there more than once is a list */
+  async read(path: string, tags: string[]): Promise<Record<string, unknown>> {
+    const raw = await this.tool.readRaw(path, {
+      readArgs: [
+        '-api',
+        'IgnoreGroups=JSON',
+        '-api',
+        'largefilesupport=1',
+        '-n',
+        '-a',
+        '-G1:4',
+        ...tags.map((tag) => `-${tag}`),
+      ],
+    });
+    const result: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(raw)) {
+      const name = key.replace(/:Copy\d+:/, ':');
+      result[name] = name in result ? [result[name], value].flat() : value;
+    }
+    return result;
+  }
+
   async write(path: string, tags: Record<string, unknown>) {
     await this.tool.write(path, tags as WriteTags);
   }

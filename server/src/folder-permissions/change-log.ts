@@ -2,6 +2,7 @@ import { CONTRIBUTE_METHOD, MOVE_METHOD } from 'src/folder-permissions/contribut
 import { PICTURE_METHOD } from 'src/folder-permissions/people-pictures.js';
 import { PHONE_COPY_METHOD } from 'src/folder-permissions/phone-copy.js';
 import { REPEAT_METHOD, RepeatBody } from 'src/folder-permissions/repeats.js';
+import { ROTATE_METHOD } from 'src/folder-permissions/rotation.js';
 
 export type AssetSnapshot = {
   id: string;
@@ -55,7 +56,8 @@ export type UndoField =
   | 'contribution'
   | 'move'
   | 'copy'
-  | 'repeat';
+  | 'repeat'
+  | 'rotation';
 
 export const UNDO_METHOD = 'UNDO';
 export const REDO_METHOD = 'REDO';
@@ -102,6 +104,9 @@ export const getChangedFields = ({ method, path, body = {} }: Pick<ChangeEntry, 
   }
   if (method === PHONE_COPY_METHOD) {
     return ['copy'] as UndoField[];
+  }
+  if (method === ROTATE_METHOD) {
+    return ['rotation'] as UndoField[];
   }
   if (method === REPEAT_METHOD) {
     const { items = [] } = body as Partial<RepeatBody>;

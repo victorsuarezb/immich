@@ -272,6 +272,19 @@ const es = {
   repeats_page: 'Mostrando',
   repeats_previous: 'Anteriores',
   repeats_next: 'Siguientes',
+  rotation: 'fotos giradas',
+  rotation_left: 'a la izquierda',
+  rotation_right: 'a la derecha',
+  rotate_left: 'Girar a la izquierda',
+  rotate_right: 'Girar a la derecha',
+  rotate_done: 'Giradas: {count}. Se verán bien en unos segundos.',
+  rotate_running: 'Girando {count}. Con muchas tarda un poco: irán apareciendo giradas, aunque cierres esta página.',
+  rotate_skipped: 'Sin girar',
+  rotate_skip_format: 'este tipo de archivo no se puede girar sin perder calidad',
+  rotate_skip_edited: 'tiene cambios hechos con el editor de Immich',
+  rotate_skip_own: 'no está en una carpeta del archivo; muévela antes a su carpeta',
+  rotate_skip_missing: 'no se encuentra el archivo',
+  rotate_skip_failed: 'hubo un error; está en el registro del servidor',
 };
 
 const en: typeof es = {
@@ -547,6 +560,19 @@ const en: typeof es = {
   repeats_page: 'Showing',
   repeats_previous: 'Previous',
   repeats_next: 'Next',
+  rotation: 'photos rotated',
+  rotation_left: 'to the left',
+  rotation_right: 'to the right',
+  rotate_left: 'Rotate left',
+  rotate_right: 'Rotate right',
+  rotate_done: 'Rotated: {count}. They will look right in a few seconds.',
+  rotate_running: 'Rotating {count}. Many take a while: they will show up rotated, even if you close this page.',
+  rotate_skipped: 'Not rotated',
+  rotate_skip_format: 'this kind of file cannot be rotated without losing quality',
+  rotate_skip_edited: 'it has changes made with the Immich editor',
+  rotate_skip_own: 'it is not in a folder of the archive; move it to its folder first',
+  rotate_skip_missing: 'the file cannot be found',
+  rotate_skip_failed: 'there was an error; see the server log',
 };
 
 export type FolderPermissionsText = typeof es;

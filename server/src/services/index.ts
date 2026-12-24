@@ -1,6 +1,7 @@
 import { FolderMetadataService } from 'src/folder-permissions/file-metadata.service.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
 import { RepeatsService } from 'src/folder-permissions/repeats.service.js';
+import { FolderRotationService } from 'src/folder-permissions/rotation.service.js';
 import { ActivityService } from 'src/services/activity.service.js';
 import { AlbumService } from 'src/services/album.service.js';
 import { ApiKeyService } from 'src/services/api-key.service.js';
@@ -61,6 +62,7 @@ import { WorkflowService } from 'src/services/workflow.service.js';
 export const services = [
   FolderMetadataService,
   FolderPermissionsService,
+  FolderRotationService,
   RepeatsService,
   ApiKeyService,
   ActivityService,

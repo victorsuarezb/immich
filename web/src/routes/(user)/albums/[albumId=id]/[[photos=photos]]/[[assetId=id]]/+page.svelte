@@ -443,6 +443,8 @@
           {/if}
 
           <ActionMenuItem action={Actions.Tag} />
+          <ActionMenuItem action={Actions.RotateLeft} />
+          <ActionMenuItem action={Actions.RotateRight} />
 
           <ActionMenuItem action={Actions.MoveToFolder} />
           <ActionMenuItem action={Actions.RemoveFromAlbum} />

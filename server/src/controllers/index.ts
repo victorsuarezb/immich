@@ -52,12 +52,14 @@ import {
   FolderPermissionsController,
 } from 'src/folder-permissions/folder-permissions.controller.js';
 import { FolderRepeatsAdminController } from 'src/folder-permissions/repeats.controller.js';
+import { FolderRotationController } from 'src/folder-permissions/rotation.controller.js';
 
 export const controllers = [
   FolderMetadataAdminController,
   FolderRepeatsAdminController,
   FolderPermissionsAdminController,
   FolderPermissionsController,
+  FolderRotationController,
   ApiKeyController,
   ActivityController,
   AlbumController,

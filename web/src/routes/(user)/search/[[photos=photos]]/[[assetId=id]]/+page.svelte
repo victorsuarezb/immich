@@ -366,6 +366,8 @@
               <ActionMenuItem action={Actions.Unarchive} />
               <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
               <ActionMenuItem action={Actions.Tag} />
+              <ActionMenuItem action={Actions.RotateLeft} />
+              <ActionMenuItem action={Actions.RotateRight} />
               <ActionMenuItem action={Actions.MoveToFolder} />
 
               <DeleteAssetsAction menuItem onAssetDelete={removeResults} onUndoDelete={reloadResults} />
@@ -382,6 +384,8 @@
               <ActionMenuItem action={Actions.ChangeDescription} />
               <ActionMenuItem action={Actions.ChangeLocation} />
               <ActionMenuItem action={Actions.Tag} />
+              <ActionMenuItem action={Actions.RotateLeft} />
+              <ActionMenuItem action={Actions.RotateRight} />
               <ActionMenuItem action={Actions.MoveToFolder} />
             </ButtonContextMenu>
           {:else}

@@ -2,6 +2,7 @@ import { ProjectionType } from '#lib/constants.ts';
 import FolderTagModal from '#lib/folder-permissions/FolderTagModal.svelte';
 import MoveToFolderModal from '#lib/folder-permissions/MoveToFolderModal.svelte';
 import { handleMovedAssets } from '#lib/folder-permissions/moved-assets.ts';
+import { canRotate, rotateAssets, type RotationAngle } from '#lib/folder-permissions/rotation.ts';
 import { getFolderPermissionsText } from '#lib/folder-permissions/text.ts';
 import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
 import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
@@ -81,6 +82,8 @@ import {
   mdiMotionPlayOutline,
   mdiPlus,
   mdiPresentationPlay,
+  mdiRotateLeft,
+  mdiRotateRight,
   mdiShareVariantOutline,
   mdiTagMultipleOutline,
   mdiTagPlusOutline,
@@ -90,6 +93,13 @@ import {
 import { DateTime } from 'luxon';
 import { locale, type MessageFormatter } from 'svelte-i18n';
 import { get } from 'svelte/store';
+
+const getRotationLabel = (angle: RotationAngle) => {
+  const text = getFolderPermissionsText(get(locale));
+  return angle === 270
+    ? { title: text.rotate_left, icon: mdiRotateLeft }
+    : { title: text.rotate_right, icon: mdiRotateRight };
+};
 
 export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseDto) => {
   const assetIds = assetMultiSelectManager.assets.map((asset) => asset.id);
@@ -218,6 +228,16 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
     },
   };
 
+  const getRotateAction = (angle: RotationAngle): ActionItem => ({
+    ...getRotationLabel(angle),
+    $if: () => authManager.authenticated && canRotate(assetMultiSelectManager.assets, authManager.user.id),
+    onAction: async () => {
+      if (await rotateAssets(assetIds, angle)) {
+        assetMultiSelectManager.clear();
+      }
+    },
+  });
+
   const Unarchive: ActionItem = {
     title: $t('unarchive'),
     icon: mdiArchiveArrowUpOutline,
@@ -269,6 +289,8 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
     RemoveFromAlbum,
     Tag,
     MoveToFolder,
+    RotateLeft: getRotateAction(270),
+    RotateRight: getRotateAction(90),
     Unarchive,
     Unfavorite,
     RefreshFacesJob,
@@ -465,6 +487,14 @@ export const getAssetActions = (
     shortcuts: [{ key: 'e' }],
   };
 
+  const getRotateAction = (angle: RotationAngle): ActionItem => ({
+    ...getRotationLabel(angle),
+    $if: () => !!authUser && !sharedLink && !asset.isTrashed && canRotate([asset], authUser.id),
+    onAction: async () => {
+      await rotateAssets([asset.id], angle);
+    },
+  });
+
   const Trash: ActionItem = {
     title: $t('delete'),
     icon: mdiDeleteOutline,
@@ -586,6 +616,8 @@ export const getAssetActions = (
     Tag,
     TagPeople,
     Edit,
+    RotateLeft: getRotateAction(270),
+    RotateRight: getRotateAction(90),
     Trash,
     PermanentlyDelete,
     Restore,
