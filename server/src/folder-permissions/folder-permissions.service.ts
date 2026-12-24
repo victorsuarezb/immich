@@ -91,6 +91,7 @@ import {
 } from 'src/folder-permissions/contributions.js';
 import {
   DelegationRequest,
+  PictureChange,
   decideDelegation,
   getCoverAlbum,
   getMergeIds,
@@ -116,6 +117,8 @@ import {
 } from 'src/folder-permissions/file-metadata.js';
 import { FolderMetadataRepository } from 'src/folder-permissions/file-metadata.repository.js';
 import {
+  PICTURE_METHOD,
+  PictureBody,
   PictureChoice,
   PictureTarget,
   getSharedFaceIds,
@@ -383,7 +386,7 @@ export class FolderPermissionsService extends BaseService {
       }
       await this.watchMerge(request, auth, afterSuccess);
       await this.watchNameChanges(request, auth, afterSuccess);
-      this.watchPictures(request, auth, afterSuccess);
+      await this.watchPictures(request, auth, afterSuccess);
       return auth;
     }
 
@@ -661,32 +664,100 @@ export class FolderPermissionsService extends BaseService {
     }
   }
 
-  private watchPictures(request: DelegationRequest, auth: AuthDto, afterSuccess: AfterSuccess) {
-    const personIds = getPictureChanges(request);
-    if (personIds.length > 0 && !auth.sharedLink) {
-      afterSuccess(() => this.rememberPictures(auth, personIds));
+  private async watchPictures(request: DelegationRequest, auth: AuthDto, afterSuccess: AfterSuccess) {
+    const changes = getPictureChanges(request);
+    if (changes.length === 0 || auth.sharedLink) {
+      return;
     }
+    const admin = await this.userRepository.getAdmin();
+    const before = new Map<string, string | null>();
+    for (const { personId } of changes) {
+      const person =
+        admin && (await this.personRepository.getByGroupId({ ownerId: admin.id, personGroupId: personId }));
+      before.set(personId, person?.faceAssetId ?? null);
+    }
+    afterSuccess(() => this.rememberPictures(auth, changes, before));
   }
 
-  private async rememberPictures(auth: AuthDto, personIds: string[]) {
-    const { id: userId, isAdmin } = auth.user;
-    await mkdir(dirname(FOLDER_PERMISSIONS_PICTURES), { recursive: true });
-    for (const personId of personIds) {
+  private async rememberPictures(auth: AuthDto, changes: PictureChange[], before: Map<string, string | null>) {
+    const userId = auth.user.id;
+    const editable = await this.getEditableOwnerIds(userId);
+    for (const { personId, assetId } of changes) {
       const person = await this.personRepository.getByGroupId({ ownerId: userId, personGroupId: personId });
-      if (!person?.faceAssetId) {
+      const [face] = person?.faceAssetId ? await this.faceRepository.getAssetIds([person.faceAssetId]) : [];
+      const asset = face?.assetId === assetId ? await this.assetRepository.getById(assetId) : undefined;
+      if (!person || !asset) {
         continue;
       }
-      const choice: PictureChoice = { userId, personId, faceId: person.faceAssetId, isAdmin };
-      await appendFile(FOLDER_PERMISSIONS_PICTURES, `${JSON.stringify(choice)}\n`);
-      if (isAdmin) {
-        await this.sharePicture(userId, personId);
+      const isShared = auth.user.isAdmin || editable.has(asset.ownerId);
+      await this.appendPictureChoice({ userId, personId, faceId: face.id, isShared });
+      if (!isShared) {
+        continue;
       }
+      await this.sharePicture(userId, personId);
+      const from = before.get(personId) ?? null;
+      if (from === face.id) {
+        continue;
+      }
+      const body: PictureBody = { personId, name: person.name, from, to: face.id };
+      await this.appendPictureChange(auth, { method: PICTURE_METHOD, body });
     }
   }
 
-  /** The picture of the administrator is still being made, so each account makes its own */
-  private async sharePicture(adminId: string, personId: string) {
-    const targets = await this.faceRepository.getPictureTargets(adminId, UNIT_EMAIL_DOMAIN, personId);
+  private async appendPictureChoice(choice: PictureChoice) {
+    await mkdir(dirname(FOLDER_PERMISSIONS_PICTURES), { recursive: true });
+    await appendFile(FOLDER_PERMISSIONS_PICTURES, `${JSON.stringify(choice)}\n`);
+  }
+
+  private async appendPictureChange(
+    auth: AuthDto,
+    change: Pick<ChangeEntry, 'method' | 'undoOf' | 'redoOf'> & { body: PictureBody },
+  ) {
+    const { personId, name } = change.body;
+    await this.appendChange({
+      at: new Date().toISOString(),
+      userId: auth.user.id,
+      email: auth.user.email,
+      ownerId: auth.user.id,
+      path: '',
+      before: [],
+      people: [{ ownerId: auth.user.id, personId, name, birthDate: null }],
+      ...change,
+    });
+  }
+
+  /** Everyone goes back to the picture that the administrator had, or to the chosen one again */
+  private async undoPicture(auth: AuthDto, change: ChangeSummary, isRedo = false) {
+    const body = change.body as PictureBody;
+    const { personId, from, to } = body;
+    const userId = auth.user.id;
+    const faceId = isRedo ? to : from;
+    const [face] = faceId ? await this.faceRepository.getAssetIds([faceId]) : [];
+    const asset = face && (await this.assetRepository.getById(face.assetId));
+    const faces = asset && !asset.deletedAt ? await this.faceRepository.getFaces([asset.id]) : [];
+    const person = await this.personRepository.getByGroupId({ ownerId: userId, personGroupId: personId });
+    if (!faceId || !person || faces.find(({ id }) => id === faceId)?.personId !== personId) {
+      throw new BadRequestException('The other photo of this person is no longer available');
+    }
+
+    await this.personRepository.update({ ownerId: userId, personGroupId: personId, faceAssetId: faceId });
+    await this.jobRepository.queue({
+      name: JobName.PersonGenerateThumbnail,
+      data: { ownerId: userId, personGroupId: personId },
+    });
+    await this.appendPictureChoice({ userId, personId, faceId, isShared: true });
+    await this.sharePicture(userId, personId);
+    await this.appendPictureChange(auth, {
+      body,
+      ...(isRedo ? { method: REDO_METHOD, redoOf: change.at } : { method: UNDO_METHOD, undoOf: change.at }),
+    });
+    this.resourceRepository.send({ userIds: [userId], changed: [Resource.people(), Resource.searchPerson()] });
+    return { restored: 1 };
+  }
+
+  /** The picture of who chose it is still being made, so each account makes its own */
+  private async sharePicture(chooserId: string, personId: string) {
+    const targets = await this.faceRepository.getPictureTargets(chooserId, UNIT_EMAIL_DOMAIN, personId);
     const planned = planPictures(targets, await this.readPictureChoices());
     for (const { ownerId, personGroupId, faceAssetId } of planned) {
       await this.personRepository.update({ ownerId, personGroupId, faceAssetId });
@@ -723,7 +794,7 @@ export class FolderPermissionsService extends BaseService {
       }
       this.announcePictures(shared);
       if (shared.length > 0) {
-        this.logger.log(`Folder permissions: ${shared.length} face pictures are now those of the administrator`);
+        this.logger.log(`Folder permissions: ${shared.length} face pictures are now the shared ones`);
       }
     } catch (error) {
       this.logger.error(`Folder permissions: sharing face pictures failed: ${(error as Error).message}`);
@@ -1124,6 +1195,9 @@ export class FolderPermissionsService extends BaseService {
     if (change.fields.includes('move')) {
       return this.undoMove(auth, change);
     }
+    if (change.fields.includes('picture')) {
+      return this.undoPicture(auth, change);
+    }
     if (change.fields.includes('copy')) {
       return this.undoPhoneCopy(auth, change);
     }
@@ -1152,6 +1226,9 @@ export class FolderPermissionsService extends BaseService {
     }
     if (change.fields.includes('move')) {
       return this.undoMove(auth, change, undo);
+    }
+    if (change.fields.includes('picture')) {
+      return this.undoPicture(auth, change, true);
     }
     if (change.fields.includes('copy')) {
       return this.redoPhoneCopy(auth, change, undo);

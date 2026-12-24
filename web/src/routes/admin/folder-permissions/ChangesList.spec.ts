@@ -52,6 +52,16 @@ describe('ChangesList', () => {
     );
   });
 
+  it('names the person whose featured photo changed', async () => {
+    const picture = { method: 'PICTURE', fields: ['picture'], assetIds: [], body: { name: 'Ana Pérez' } };
+    fetchMock.mockResolvedValue(Response.json([change('2026-12-10T10:00:00.000Z', picture)]));
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+
+    await expect.element(screen.getByText('foto destacada: Ana Pérez')).toBeVisible();
+    await expect.element(screen.getByText('Todo el archivo')).toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Deshacer' })).toBeVisible();
+  });
+
   it('names the repeated copies that were removed and does not offer to redo it', async () => {
     const body = { items: [{ keepId: 'a', removed: [{ path: '/mnt/nas/Navidades/20161229-WA0002.jpg' }] }] };
     const repeat = { fields: ['repeat'], assetIds: ['a'], body };

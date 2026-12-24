@@ -35,7 +35,8 @@
             ? (change.body?.items ?? []).reduce((total, { removed }) => total + removed.length, 0)
             : change.assetIds.length;
 
-  const isWholeArchive = (change: ChangeSummary) => change.fields.includes('name') || change.fields.includes('merge');
+  const isWholeArchive = (change: ChangeSummary) =>
+    change.fields.some((field) => ['name', 'picture', 'merge'].includes(field));
 
   const folderName = (change: ChangeSummary) => change.ownerName?.replace(/^Carpeta: /, '') ?? change.ownerId;
 
@@ -166,21 +167,23 @@
                           ].join(' ')
                         : field === 'name'
                           ? `${text.name}: ${change.body?.name || '—'}${change.body?.birthDate ? ` (${change.body.birthDate})` : ''}`
-                          : field === 'merge'
-                            ? `${text.merged_people}: ${(change.body?.merged ?? []).map((value) => value || '—').join(', ')} → ${change.body?.into || '—'}`
-                            : field === 'move'
-                              ? change.body?.source
-                                ? `${text.folder_moved}: ${change.body.source} ${text.folder_moved_to} ${change.body.folder ?? ''}`
-                                : `${text.moved_to}: ${change.body?.folder ?? ''}`
-                              : field === 'contribution'
-                                ? `${text.contribution}: ${change.body?.folder ?? ''}`
-                                : field === 'repeat'
-                                  ? repeatText(change)
-                                  : field === 'copy'
-                                    ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
-                                    : field === 'faces'
-                                      ? faceText(change)
-                                      : text[field],
+                          : field === 'picture'
+                            ? `${text.picture}: ${change.body?.name || '—'}`
+                            : field === 'merge'
+                              ? `${text.merged_people}: ${(change.body?.merged ?? []).map((value) => value || '—').join(', ')} → ${change.body?.into || '—'}`
+                              : field === 'move'
+                                ? change.body?.source
+                                  ? `${text.folder_moved}: ${change.body.source} ${text.folder_moved_to} ${change.body.folder ?? ''}`
+                                  : `${text.moved_to}: ${change.body?.folder ?? ''}`
+                                : field === 'contribution'
+                                  ? `${text.contribution}: ${change.body?.folder ?? ''}`
+                                  : field === 'repeat'
+                                    ? repeatText(change)
+                                    : field === 'copy'
+                                      ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
+                                      : field === 'faces'
+                                        ? faceText(change)
+                                        : text[field],
                     )
                     .join(', ')}
           </td>

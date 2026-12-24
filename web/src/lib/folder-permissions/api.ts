@@ -39,6 +39,7 @@ export type ChangeSummary = {
     | 'tags'
     | 'faces'
     | 'name'
+    | 'picture'
     | 'merge'
     | 'contribution'
     | 'move'

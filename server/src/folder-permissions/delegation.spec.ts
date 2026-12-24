@@ -203,10 +203,14 @@ describe('getCoverAlbum', () => {
 describe('getPictureChanges', () => {
   it('finds the people whose featured photo changes', () => {
     const path = `/api/people/${person}`;
-    expect(getPictureChanges({ method: 'PATCH', path, body: { featureFaceAssetId: asset } })).toEqual([person]);
+    expect(getPictureChanges({ method: 'PATCH', path, body: { featureFaceAssetId: asset } })).toEqual([
+      { personId: person, assetId: asset },
+    ]);
     expect(getPictureChanges({ method: 'PATCH', path, body: { name: 'Ana' } })).toEqual([]);
     expect(getPictureChanges({ method: 'GET', path, body: undefined })).toEqual([]);
     const people = [{ id: person, featureFaceAssetId: asset }, { id: other, name: 'Luis' }, null];
-    expect(getPictureChanges({ method: 'PUT', path: '/api/people', body: { people } })).toEqual([person]);
+    expect(getPictureChanges({ method: 'PUT', path: '/api/people', body: { people } })).toEqual([
+      { personId: person, assetId: asset },
+    ]);
   });
 });

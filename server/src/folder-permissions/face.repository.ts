@@ -47,8 +47,8 @@ export class FolderPermissionsFaceRepository {
       .execute();
   }
 
-  /** Accounts of other people whose picture of someone is not the one that the administrator has */
-  async getPictureTargets(adminId: string, unitEmailDomain: string, personGroupId?: string): Promise<PictureTarget[]> {
+  /** Accounts of other people whose picture of someone is not the one that this user has */
+  async getPictureTargets(userId: string, unitEmailDomain: string, personGroupId?: string): Promise<PictureTarget[]> {
     const rows = await this.db
       .selectFrom('person as reference')
       .innerJoin('asset_face', (join) =>
@@ -92,7 +92,7 @@ export class FolderPermissionsFaceRepository {
           ])
           .as('isSeen'),
       )
-      .where('reference.ownerId', '=', adminId)
+      .where('reference.ownerId', '=', userId)
       .where('viewer.email', 'not like', `%@${unitEmailDomain}`)
       .where((eb) => eb('person.faceAssetId', 'is distinct from', eb.ref('asset_face.id')))
       .$if(personGroupId !== undefined, (qb) => qb.where('reference.personGroupId', '=', personGroupId!))

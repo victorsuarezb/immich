@@ -160,20 +160,29 @@ export const getNameChanges = ({ method, path, body }: Pick<DelegationRequest, '
   return [];
 };
 
-/** People whose featured photo a request changes */
-export const getPictureChanges = ({ method, path, body }: Pick<DelegationRequest, 'method' | 'path' | 'body'>) => {
+export type PictureChange = { personId: string; assetId: string };
+
+/** People whose featured photo a request changes, and the photo it comes from */
+export const getPictureChanges = ({
+  method,
+  path,
+  body,
+}: Pick<DelegationRequest, 'method' | 'path' | 'body'>): PictureChange[] => {
   const verb = method.toUpperCase();
   const isId = (id: unknown): id is string => typeof id === 'string' && new RegExp(`^${UUID}$`, 'i').test(id);
-  const hasPicture = (item: unknown) => isId((item as Record<string, unknown> | undefined)?.featureFaceAssetId);
+  const getChange = (id: unknown, item: unknown) => {
+    const assetId = (item as Record<string, unknown> | undefined)?.featureFaceAssetId;
+    return isId(id) && isId(assetId) ? [{ personId: id.toLowerCase(), assetId: assetId.toLowerCase() }] : [];
+  };
   const single = new RegExp(`^/api/people/(${UUID})$`, 'i').exec(path);
   if (single && (verb === 'PATCH' || verb === 'PUT')) {
-    return hasPicture(body) ? [single[1].toLowerCase()] : [];
+    return getChange(single[1], body);
   }
   const people = (body as { people?: unknown } | undefined)?.people;
   if (path !== '/api/people' || verb !== 'PUT' || !Array.isArray(people)) {
     return [];
   }
-  return people.filter((item) => hasPicture(item) && isId(item.id)).map((item) => String(item.id).toLowerCase());
+  return people.flatMap((item) => getChange(item?.id, item));
 };
 
 export const getMergeIds = ({ method, path, body }: Pick<DelegationRequest, 'method' | 'path' | 'body'>) => {

@@ -282,16 +282,45 @@ describe('featured photos of people', () => {
     await expect(getPicture(viewerId)).resolves.toMatchObject({ faceAssetId: hiddenFace });
   });
 
-  it('keeps the one that someone else chose for themselves', async () => {
-    const { admin, editor, chosen, hidden, seenFace, hiddenFace, viewerId, editorId, choose, getPicture, apply } =
-      await setupPerson();
-
-    await choose(editor, chosen);
-    await expect(getPicture(viewerId)).resolves.toMatchObject({ faceAssetId: null });
+  it('gives everyone the one that an editor chooses, and the administrator can undo it', async () => {
+    const { folders, admin, editor, chosen, hidden, seenFace, hiddenFace, ...context } = await setupPerson();
+    const { adminId, viewerId, editorId, choose, getPicture, apply } = context;
+    const everyone = [adminId, viewerId, editorId];
+    const expectPicture = async (faceAssetId: string) => {
+      for (const ownerId of everyone) {
+        await expect(getPicture(ownerId)).resolves.toMatchObject({ faceAssetId });
+      }
+    };
     await choose(admin, hidden);
+    await choose(editor, chosen);
+    await expectPicture(seenFace);
+    await apply();
+    await expectPicture(seenFace);
+
+    const [change] = await folders.getChanges();
+    expect(change).toMatchObject({ userId: editorId, fields: ['picture'], body: { from: hiddenFace, to: seenFace } });
+    await folders.undoChange(admin, change.at);
+    await expectPicture(hiddenFace);
+    await apply();
+    await expectPicture(hiddenFace);
+    await folders.redoChange(admin, change.at);
+    await expectPicture(seenFace);
+  });
+
+  it('keeps the one of someone who can only see its photo for themselves, until another is shared', async () => {
+    const { admin, viewer, chosen, hidden, seenFace, hiddenFace, ...context } = await setupPerson();
+    const { adminId, viewerId, editorId, folders, choose, getPicture, apply } = context;
+    await choose(admin, hidden);
+    await choose(viewer, chosen);
     await apply();
 
-    await expect(getPicture(editorId)).resolves.toMatchObject({ faceAssetId: seenFace });
+    await expect(getPicture(viewerId)).resolves.toMatchObject({ faceAssetId: seenFace });
+    for (const ownerId of [adminId, editorId]) {
+      await expect(getPicture(ownerId)).resolves.toMatchObject({ faceAssetId: hiddenFace });
+    }
+    await expect(folders.getChanges()).resolves.toHaveLength(1);
+
+    await choose(admin, hidden);
     await expect(getPicture(viewerId)).resolves.toMatchObject({ faceAssetId: hiddenFace });
   });
 

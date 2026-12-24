@@ -1,4 +1,5 @@
 import { CONTRIBUTE_METHOD, MOVE_METHOD } from 'src/folder-permissions/contributions.js';
+import { PICTURE_METHOD } from 'src/folder-permissions/people-pictures.js';
 import { PHONE_COPY_METHOD } from 'src/folder-permissions/phone-copy.js';
 import { REPEAT_METHOD, RepeatBody } from 'src/folder-permissions/repeats.js';
 
@@ -49,6 +50,7 @@ export type UndoField =
   | 'tags'
   | 'faces'
   | 'name'
+  | 'picture'
   | 'merge'
   | 'contribution'
   | 'move'
@@ -85,6 +87,9 @@ export const getChangedFields = ({ method, path, body = {} }: Pick<ChangeEntry, 
   }
   if (method === PERSON_METHOD) {
     return ['name'] as UndoField[];
+  }
+  if (method === PICTURE_METHOD) {
+    return ['picture'] as UndoField[];
   }
   if (method === MERGE_METHOD) {
     return ['merge'] as UndoField[];
