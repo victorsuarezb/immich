@@ -1,8 +1,9 @@
 import { Kysely } from 'kysely';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { AssetVisibility } from 'src/enum.js';
+import { StorageCore } from 'src/cores/storage.core.js';
+import { AssetVisibility, ImageFormat, JobName } from 'src/enum.js';
 import { FolderPermissionsAssetRepository } from 'src/folder-permissions/asset.repository.js';
 import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
@@ -26,14 +27,16 @@ import { UserRepository } from 'src/repositories/user.repository.js';
 import { ViewRepository } from 'src/repositories/view-repository.js';
 import { DB } from 'src/schema/index.js';
 import { AlbumService } from 'src/services/album.service.js';
+import { PersonService } from 'src/services/person.service.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
 const env = vi.hoisted(() => {
-  const base = `/tmp/folder-covers-${process.pid}`;
+  const base = `/tmp/folder-pictures-${process.pid}`;
   process.env.FOLDER_PERMISSIONS_FILE = `${base}/permissions.yaml`;
   process.env.FOLDER_PERMISSIONS_LOG = `${base}/changes.jsonl`;
+  process.env.FOLDER_PERMISSIONS_PICTURES = `${base}/pictures.jsonl`;
   process.env.FOLDER_PERMISSIONS_BACKUPS = `${base}/backups`;
   return { base };
 });
@@ -74,7 +77,7 @@ const setup = async () => {
   const { user: cousin } = await ctx.newUser({ clusterGroupId, name: 'Luis' });
   const people = `    people:\n      ${aunt.email}: view\n      ${cousin.email}: edit\n`;
   const applyUnits = async (...units: string[]) => {
-    const table = units.map((unit) => `  ${unit}:\n${people}`).join('');
+    const table = units.map((unit) => `  ${unit}:\n${unit === 'Personal' ? '    groups: {}\n' : people}`).join('');
     await writeFile(process.env.FOLDER_PERMISSIONS_FILE!, `root: ${root}\nunits:\n${table}groups: {}\n`);
     await expect(folders.apply()).resolves.toMatchObject({ errors: [] });
     (folders as any).snapshot = undefined;
@@ -82,8 +85,10 @@ const setup = async () => {
 
   await mkdir(join(root, 'Familia/Boda'), { recursive: true });
   await applyUnits('Familia');
-  const [library] = await ctx.get(LibraryRepository).getAll();
   const newPhoto = async (path: string, day: string) => {
+    const libraries = await ctx.get(LibraryRepository).getAll();
+    const unit = join(root, path.split('/', 1)[0]);
+    const library = libraries.find(({ importPaths }) => importPaths.includes(unit))!;
     const originalPath = join(root, path);
     await mkdir(dirname(originalPath), { recursive: true });
     await writeFile(originalPath, path);
@@ -118,7 +123,67 @@ const setup = async () => {
     const request = { method: 'PATCH', path: `/api/albums/${id}`, body, header: undefined };
     return albums.update(await folders.delegate(request, auth), id, body);
   };
-  return { ...auths, folders, chosen, latest, other, applyUnits, getAlbum, update };
+  return { ctx, ...auths, folders, newPhoto, chosen, latest, other, applyUnits, getAlbum, update };
+};
+
+const setupPerson = async () => {
+  const context = await setup();
+  const { ctx, folders, admin, viewer, editor, chosen, newPhoto, applyUnits } = context;
+  await mkdir(join(root, 'Personal'), { recursive: true });
+  await applyUnits('Familia', 'Personal');
+  const hidden = await newPhoto('Personal/d.jpg', '2020-01-01');
+  const people = ctx.get(PersonRepository);
+  const { ownerId: familia } = (await ctx.get(AssetRepository).getById(chosen))!;
+  const { ownerId: personal } = (await ctx.get(AssetRepository).getById(hidden))!;
+  const { result } = await ctx.newPerson({ ownerId: familia, name: 'Ana' });
+  const { personGroupId } = result;
+  await ctx.newPerson({ ownerId: personal, personGroupId, name: 'Ana' });
+  const { assetFace: seenFace } = await ctx.newAssetFace({ assetId: chosen, personGroupId });
+  const { assetFace: hiddenFace } = await ctx.newAssetFace({ assetId: hidden, personGroupId });
+  await applyUnits('Familia', 'Personal');
+
+  const { ctx: personContext, sut } = newMediumService(PersonService, { database, real, mock });
+  personContext.getMock(JobRepository).queue.mockResolvedValue();
+  const jobs = ctx.getMock(JobRepository);
+  const choose = async (auth: typeof admin, assetId: string) => {
+    const tasks: (() => Promise<void>)[] = [];
+    const body = { featureFaceAssetId: assetId };
+    const request = { method: 'PATCH', path: `/api/people/${personGroupId}`, body, header: undefined };
+    const acting = await folders.delegate(request, auth, (task) => {
+      tasks.push(task);
+    });
+    await sut.update(acting, personGroupId, body);
+    for (const task of tasks) {
+      await task();
+    }
+  };
+  const setPicture = async (ownerId: string, faceAssetId: string | null, content?: string) => {
+    const thumbnailPath = content ? join(env.base, `${ownerId}.webp`) : '';
+    if (content) {
+      await writeFile(thumbnailPath, content);
+    }
+    await people.update({ ownerId, personGroupId, faceAssetId, thumbnailPath });
+    return thumbnailPath;
+  };
+  const getPicture = async (ownerId: string) => (await people.getByGroupId({ ownerId, personGroupId }))!;
+  const apply = () => applyUnits('Familia', 'Personal');
+  return {
+    ...context,
+    jobs,
+    personGroupId,
+    familia,
+    personal,
+    hidden,
+    seenFace: seenFace.id!,
+    hiddenFace: hiddenFace.id!,
+    choose,
+    setPicture,
+    getPicture,
+    apply,
+    viewerId: viewer.user.id,
+    editorId: editor.user.id,
+    adminId: admin.user.id,
+  };
 };
 
 beforeAll(async () => {
@@ -129,6 +194,7 @@ beforeEach(async () => {
   await rm(env.base, { recursive: true, force: true });
   await mkdir(env.base, { recursive: true });
   root = await mkdtemp(join(tmpdir(), 'archive-'));
+  StorageCore.setMediaLocation(join(env.base, 'data'));
   await database.deleteFrom('user').execute();
 });
 
@@ -179,5 +245,68 @@ describe('covers of folder albums', () => {
     await folders.moveFolder(admin, { source: 'Familia/Boda', folder: 'Amigos' });
 
     await expect(getAlbum(admin, 'Amigos/Boda')).resolves.toMatchObject({ albumThumbnailAssetId: chosen });
+  });
+});
+
+describe('featured photos of people', () => {
+  it('gives everyone the one that the administrator chooses, even from a folder they cannot see', async () => {
+    const { jobs, admin, hidden, hiddenFace, personGroupId, viewerId, editorId, choose, getPicture, apply } =
+      await setupPerson();
+
+    await choose(admin, hidden);
+
+    for (const ownerId of [viewerId, editorId]) {
+      await expect(getPicture(ownerId)).resolves.toMatchObject({ faceAssetId: hiddenFace });
+      expect(jobs.queue).toHaveBeenCalledWith({
+        name: JobName.PersonGenerateThumbnail,
+        data: { ownerId, personGroupId },
+      });
+    }
+    await apply();
+    await expect(getPicture(viewerId)).resolves.toMatchObject({ faceAssetId: hiddenFace });
+  });
+
+  it('keeps the one that someone else chose for themselves', async () => {
+    const { admin, editor, chosen, hidden, seenFace, hiddenFace, viewerId, editorId, choose, getPicture, apply } =
+      await setupPerson();
+
+    await choose(editor, chosen);
+    await expect(getPicture(viewerId)).resolves.toMatchObject({ faceAssetId: null });
+    await choose(admin, hidden);
+    await apply();
+
+    await expect(getPicture(editorId)).resolves.toMatchObject({ faceAssetId: seenFace });
+    await expect(getPicture(viewerId)).resolves.toMatchObject({ faceAssetId: hiddenFace });
+  });
+
+  it('copies the earlier ones of the administrator to those who see the photo', async () => {
+    const { personGroupId, seenFace, hiddenFace, adminId, viewerId, setPicture, getPicture, apply } =
+      await setupPerson();
+    const old = await setPicture(viewerId, null, 'random');
+    await setPicture(adminId, hiddenFace, 'hidden');
+    await apply();
+    await expect(getPicture(viewerId)).resolves.toMatchObject({ faceAssetId: null, thumbnailPath: old });
+
+    await setPicture(adminId, seenFace, 'seen');
+    await apply();
+
+    const { faceAssetId, thumbnailPath } = await getPicture(viewerId);
+    expect(faceAssetId).toBe(seenFace);
+    expect(thumbnailPath).toBe(
+      StorageCore.getPersonThumbnailPath({ ownerId: viewerId, personGroupId }, ImageFormat.Webp),
+    );
+    await expect(readFile(thumbnailPath, 'utf8')).resolves.toBe('seen');
+    await expect(readFile(old)).rejects.toThrow('ENOENT');
+  });
+
+  it('makes the pictures of a folder only from its own photos', async () => {
+    const { familia, personal, seenFace, hiddenFace, setPicture, getPicture, apply } = await setupPerson();
+    await setPicture(familia, hiddenFace, 'borrowed');
+    await setPicture(personal, hiddenFace, 'own');
+
+    await apply();
+
+    await expect(getPicture(familia)).resolves.toMatchObject({ faceAssetId: seenFace });
+    await expect(getPicture(personal)).resolves.toMatchObject({ faceAssetId: hiddenFace });
   });
 });

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { decideDelegation, getCoverAlbum, getMergeIds, getNameChanges } from 'src/folder-permissions/delegation.js';
+import {
+  decideDelegation,
+  getCoverAlbum,
+  getMergeIds,
+  getNameChanges,
+  getPictureChanges,
+} from 'src/folder-permissions/delegation.js';
 
 const unit = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
@@ -191,5 +197,16 @@ describe('getCoverAlbum', () => {
     ['PATCH', `${path}/assets`, { albumThumbnailAssetId: asset }],
   ])('ignores %s %s with %o', (method, url, body) => {
     expect(getCoverAlbum({ method, path: url, body })).toBeUndefined();
+  });
+});
+
+describe('getPictureChanges', () => {
+  it('finds the people whose featured photo changes', () => {
+    const path = `/api/people/${person}`;
+    expect(getPictureChanges({ method: 'PATCH', path, body: { featureFaceAssetId: asset } })).toEqual([person]);
+    expect(getPictureChanges({ method: 'PATCH', path, body: { name: 'Ana' } })).toEqual([]);
+    expect(getPictureChanges({ method: 'GET', path, body: undefined })).toEqual([]);
+    const people = [{ id: person, featureFaceAssetId: asset }, { id: other, name: 'Luis' }, null];
+    expect(getPictureChanges({ method: 'PUT', path: '/api/people', body: { people } })).toEqual([person]);
   });
 });

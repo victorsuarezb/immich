@@ -945,13 +945,24 @@ export class PersonRepository {
   }
 
   @GenerateSql({ params: [DummyValue.UUID] })
-  getRandomFace(personGroupId: string) {
+  getRandomFace(personGroupId: string, ownerId?: string) {
     return this.db
       .selectFrom('asset_face')
       .selectAll('asset_face')
       .where('asset_face.personGroupId', '=', personGroupId)
       .where('asset_face.deletedAt', 'is', null)
       .where('asset_face.isVisible', 'is', true)
+      .$if(ownerId !== undefined, (qb) =>
+        qb.where((eb) =>
+          eb.exists(
+            eb
+              .selectFrom('asset')
+              .whereRef('asset.id', '=', 'asset_face.assetId')
+              .where('asset.ownerId', '=', ownerId!)
+              .where('asset.deletedAt', 'is', null),
+          ),
+        ),
+      )
       .executeTakeFirst();
   }
 

@@ -17,12 +17,21 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { dirname, posix } from 'node:path';
+import { StorageCore } from 'src/cores/storage.core.js';
 import { OnEvent } from 'src/decorators.js';
 import { AssetResponseDto, mapAsset } from 'src/dtos/asset-response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { PersonUserRole } from 'src/dtos/person.dto.js';
 import { TagResponseDto, mapTag } from 'src/dtos/tag.dto.js';
-import { AlbumUserRole, AssetStatus, ImmichWorker, JobName, Permission, SharingDirection } from 'src/enum.js';
+import {
+  AlbumUserRole,
+  AssetStatus,
+  ImageFormat,
+  ImmichWorker,
+  JobName,
+  Permission,
+  SharingDirection,
+} from 'src/enum.js';
 import {
   AlbumAction,
   ExistingAlbum,
@@ -86,6 +95,7 @@ import {
   getCoverAlbum,
   getMergeIds,
   getNameChanges,
+  getPictureChanges,
 } from 'src/folder-permissions/delegation.js';
 import {
   getDownloadArchiveName,
@@ -105,6 +115,13 @@ import {
   planFileMetadata,
 } from 'src/folder-permissions/file-metadata.js';
 import { FolderMetadataRepository } from 'src/folder-permissions/file-metadata.repository.js';
+import {
+  PictureChoice,
+  PictureTarget,
+  getSharedFaceIds,
+  parsePictureChoices,
+  planPictures,
+} from 'src/folder-permissions/people-pictures.js';
 import { findDuplicateNames } from 'src/folder-permissions/people.js';
 import {
   AccessLevel,
@@ -153,6 +170,8 @@ type MoveItem = { id: string; folder: string; name?: string };
 export const FOLDER_PERMISSIONS_FILE = process.env.FOLDER_PERMISSIONS_FILE ?? '/folder-permissions/permissions.yaml';
 export const ALBUM_SYNC_DELAY_MS = 30_000;
 export const FOLDER_PERMISSIONS_LOG = process.env.FOLDER_PERMISSIONS_LOG ?? '/data/folder-permissions/changes.jsonl';
+export const FOLDER_PERMISSIONS_PICTURES =
+  process.env.FOLDER_PERMISSIONS_PICTURES ?? '/data/folder-permissions/pictures.jsonl';
 export const FOLDER_PERMISSIONS_BACKUPS = process.env.FOLDER_PERMISSIONS_BACKUPS ?? '/data/folder-permissions/backups';
 export const FOLDER_PERMISSIONS_TRASH = process.env.FOLDER_PERMISSIONS_TRASH ?? '/data/folder-permissions/trash';
 export const FOLDER_PERMISSIONS_INCOMING =
@@ -360,6 +379,7 @@ export class FolderPermissionsService extends BaseService {
       }
       await this.watchMerge(request, auth, afterSuccess);
       await this.watchNameChanges(request, auth, afterSuccess);
+      this.watchPictures(request, auth, afterSuccess);
       return auth;
     }
 
@@ -635,6 +655,86 @@ export class FolderPermissionsService extends BaseService {
         changed: [Resource.person({ id: personId }), Resource.searchPerson()],
       });
     }
+  }
+
+  private watchPictures(request: DelegationRequest, auth: AuthDto, afterSuccess: AfterSuccess) {
+    const personIds = getPictureChanges(request);
+    if (personIds.length > 0 && !auth.sharedLink) {
+      afterSuccess(() => this.rememberPictures(auth, personIds));
+    }
+  }
+
+  private async rememberPictures(auth: AuthDto, personIds: string[]) {
+    const { id: userId, isAdmin } = auth.user;
+    await mkdir(dirname(FOLDER_PERMISSIONS_PICTURES), { recursive: true });
+    for (const personId of personIds) {
+      const person = await this.personRepository.getByGroupId({ ownerId: userId, personGroupId: personId });
+      if (!person?.faceAssetId) {
+        continue;
+      }
+      const choice: PictureChoice = { userId, personId, faceId: person.faceAssetId, isAdmin };
+      await appendFile(FOLDER_PERMISSIONS_PICTURES, `${JSON.stringify(choice)}\n`);
+      if (isAdmin) {
+        await this.sharePicture(userId, personId);
+      }
+    }
+  }
+
+  /** The picture of the administrator is still being made, so each account makes its own */
+  private async sharePicture(adminId: string, personId: string) {
+    const targets = await this.faceRepository.getPictureTargets(adminId, UNIT_EMAIL_DOMAIN, personId);
+    const planned = planPictures(targets, await this.readPictureChoices());
+    for (const { ownerId, personGroupId, faceAssetId } of planned) {
+      await this.personRepository.update({ ownerId, personGroupId, faceAssetId });
+      await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { ownerId, personGroupId } });
+    }
+    this.announcePictures(planned);
+  }
+
+  private async sharePictures() {
+    try {
+      const admin = await this.userRepository.getAdmin();
+      if (!admin) {
+        return;
+      }
+      const targets = await this.faceRepository.getPictureTargets(admin.id, UNIT_EMAIL_DOMAIN);
+      const planned = planPictures(targets, await this.readPictureChoices()).filter(({ source }) => source);
+      const shared: PictureTarget[] = [];
+      for (const target of planned) {
+        const { ownerId, personGroupId, faceAssetId, source, thumbnailPath: old } = target;
+        const format = posix.extname(source).slice(1) as ImageFormat;
+        const thumbnailPath = StorageCore.getPersonThumbnailPath({ ownerId, personGroupId }, format);
+        try {
+          await mkdir(dirname(thumbnailPath), { recursive: true });
+          await copyFile(source, thumbnailPath);
+        } catch (error) {
+          this.logger.warn(`Folder permissions: could not copy a face picture: ${(error as Error).message}`);
+          continue;
+        }
+        await this.personRepository.update({ ownerId, personGroupId, faceAssetId, thumbnailPath });
+        if (old && old !== thumbnailPath) {
+          await this.storageRepository.unlink(old).catch(() => {});
+        }
+        shared.push(target);
+      }
+      this.announcePictures(shared);
+      if (shared.length > 0) {
+        this.logger.log(`Folder permissions: ${shared.length} face pictures are now those of the administrator`);
+      }
+    } catch (error) {
+      this.logger.error(`Folder permissions: sharing face pictures failed: ${(error as Error).message}`);
+    }
+  }
+
+  private announcePictures(targets: PictureTarget[]) {
+    const userIds = [...new Set(targets.map(({ ownerId }) => ownerId))];
+    if (userIds.length > 0) {
+      this.resourceRepository.send({ userIds, changed: [Resource.people(), Resource.searchPerson()] });
+    }
+  }
+
+  private async readPictureChoices() {
+    return parsePictureChoices(await readFile(FOLDER_PERMISSIONS_PICTURES, 'utf8').catch(() => ''));
   }
 
   async snapshotAssets(ownerId: string, assetIds: string[], options: SnapshotOptions = {}) {
@@ -2253,9 +2353,11 @@ export class FolderPermissionsService extends BaseService {
       await this.jobRepository.queue({ name: JobName.LibrarySyncFilesQueueAll, data: { id } });
     }
 
+    await this.returnBorrowedPictures();
     await this.sharePeople(table);
     const revokeErrors = await this.revokeAccess(table);
     await this.dropUnseenPictures();
+    await this.sharePictures();
     const albumErrors = await this.syncAlbums(table, covers);
     errors.push(...revokeErrors, ...albumErrors);
 
@@ -2570,9 +2672,32 @@ export class FolderPermissionsService extends BaseService {
     return errors;
   }
 
+  private async returnBorrowedPictures() {
+    try {
+      const borrowed = await this.faceRepository.getBorrowedPictures(UNIT_EMAIL_DOMAIN);
+      for (const { ownerId, personGroupId, thumbnailPath, ownFaceId } of borrowed) {
+        if (ownFaceId) {
+          await this.personRepository.update({ ownerId, personGroupId, faceAssetId: ownFaceId });
+          await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { ownerId, personGroupId } });
+          continue;
+        }
+        await this.personRepository.update({ ownerId, personGroupId, faceAssetId: null, thumbnailPath: '' });
+        if (thumbnailPath) {
+          await this.storageRepository.unlink(thumbnailPath).catch(() => {});
+        }
+      }
+      if (borrowed.length > 0) {
+        this.logger.log(`Folder permissions: ${borrowed.length} face pictures of folders came from other folders`);
+      }
+    } catch (error) {
+      this.logger.error(`Folder permissions: checking pictures of folders failed: ${(error as Error).message}`);
+    }
+  }
+
   private async dropUnseenPictures() {
     try {
-      const paths = await this.faceRepository.dropUnseenPictures(UNIT_EMAIL_DOMAIN);
+      const shared = getSharedFaceIds(await this.readPictureChoices());
+      const paths = await this.faceRepository.dropUnseenPictures(UNIT_EMAIL_DOMAIN, shared);
       for (const path of paths) {
         await this.storageRepository.unlink(path).catch(() => {});
       }
@@ -2612,7 +2737,7 @@ export class FolderPermissionsService extends BaseService {
     for await (const person of this.personRepository.getAll({ ownerId, thumbnailPath: '' })) {
       const { personGroupId } = person;
       if (!person.faceAssetId) {
-        const face = await this.personRepository.getRandomFace(personGroupId);
+        const face = await this.personRepository.getRandomFace(personGroupId, ownerId);
         if (!face) {
           continue;
         }

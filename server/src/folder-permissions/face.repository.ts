@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
+import { AssetVisibility } from 'src/enum.js';
 import { FaceSnapshot } from 'src/folder-permissions/change-log.js';
+import { PictureTarget } from 'src/folder-permissions/people-pictures.js';
 import { DB } from 'src/schema/index.js';
 
 @Injectable()
@@ -45,7 +47,86 @@ export class FolderPermissionsFaceRepository {
       .execute();
   }
 
-  async dropUnseenPictures(unitEmailDomain: string): Promise<string[]> {
+  /** Accounts of other people whose picture of someone is not the one that the administrator has */
+  async getPictureTargets(adminId: string, unitEmailDomain: string, personGroupId?: string): Promise<PictureTarget[]> {
+    const rows = await this.db
+      .selectFrom('person as reference')
+      .innerJoin('asset_face', (join) =>
+        join
+          .onRef('asset_face.id', '=', 'reference.faceAssetId')
+          .onRef('asset_face.personGroupId', '=', 'reference.personGroupId')
+          .on('asset_face.deletedAt', 'is', null),
+      )
+      .innerJoin('asset', (join) =>
+        join
+          .onRef('asset.id', '=', 'asset_face.assetId')
+          .on('asset.deletedAt', 'is', null)
+          .on('asset.visibility', '!=', AssetVisibility.Locked),
+      )
+      .innerJoin('person', (join) =>
+        join
+          .onRef('person.personGroupId', '=', 'reference.personGroupId')
+          .onRef('person.ownerId', '!=', 'reference.ownerId'),
+      )
+      .innerJoin('user as viewer', (join) =>
+        join.onRef('viewer.id', '=', 'person.ownerId').on('viewer.deletedAt', 'is', null),
+      )
+      .select([
+        'person.ownerId',
+        'person.personGroupId',
+        'person.thumbnailPath',
+        'asset_face.id as faceAssetId',
+        'reference.thumbnailPath as source',
+      ])
+      .select((eb) =>
+        eb
+          .or([
+            eb('asset.ownerId', '=', eb.ref('person.ownerId')),
+            eb.exists(
+              eb
+                .selectFrom('person_user')
+                .whereRef('person_user.personGroupId', '=', 'person.personGroupId')
+                .whereRef('person_user.sharedById', '=', 'asset.ownerId')
+                .whereRef('person_user.sharedWithId', '=', 'person.ownerId'),
+            ),
+          ])
+          .as('isSeen'),
+      )
+      .where('reference.ownerId', '=', adminId)
+      .where('viewer.email', 'not like', `%@${unitEmailDomain}`)
+      .where((eb) => eb('person.faceAssetId', 'is distinct from', eb.ref('asset_face.id')))
+      .$if(personGroupId !== undefined, (qb) => qb.where('reference.personGroupId', '=', personGroupId!))
+      .execute();
+    return rows.map((row) => ({ ...row, isSeen: !!row.isSeen }));
+  }
+
+  /** Folder accounts lend their pictures to those who see the folder, so they must come from the folder itself */
+  async getBorrowedPictures(unitEmailDomain: string) {
+    return this.db
+      .selectFrom('person')
+      .innerJoin('user as unit', 'unit.id', 'person.ownerId')
+      .innerJoin('asset_face', 'asset_face.id', 'person.faceAssetId')
+      .innerJoin('asset', 'asset.id', 'asset_face.assetId')
+      .select(['person.ownerId', 'person.personGroupId', 'person.thumbnailPath'])
+      .select((eb) =>
+        eb
+          .selectFrom('asset_face as own')
+          .innerJoin('asset as photo', 'photo.id', 'own.assetId')
+          .select('own.id')
+          .whereRef('own.personGroupId', '=', 'person.personGroupId')
+          .whereRef('photo.ownerId', '=', 'person.ownerId')
+          .where('own.deletedAt', 'is', null)
+          .where('own.isVisible', 'is', true)
+          .where('photo.deletedAt', 'is', null)
+          .limit(1)
+          .as('ownFaceId'),
+      )
+      .where('unit.email', 'like', `%@${unitEmailDomain}`)
+      .whereRef('asset.ownerId', '!=', 'person.ownerId')
+      .execute();
+  }
+
+  async dropUnseenPictures(unitEmailDomain: string, sharedFaceIds: Set<string> = new Set()): Promise<string[]> {
     const unseen = this.db
       .selectFrom('person as unseen')
       .innerJoin('user as viewer', 'viewer.id', 'unseen.ownerId')
@@ -55,6 +136,7 @@ export class FolderPermissionsFaceRepository {
       .select(['unseen.ownerId', 'unseen.personGroupId', 'unseen.thumbnailPath'])
       .where('unit.email', 'like', `%@${unitEmailDomain}`)
       .where('viewer.email', 'not like', `%@${unitEmailDomain}`)
+      .$if(sharedFaceIds.size > 0, (qb) => qb.where('unseen.faceAssetId', 'not in', [...sharedFaceIds]))
       .where(({ not, exists, selectFrom }) =>
         not(
           exists(

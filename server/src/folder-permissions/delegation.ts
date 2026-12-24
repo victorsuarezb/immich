@@ -160,6 +160,22 @@ export const getNameChanges = ({ method, path, body }: Pick<DelegationRequest, '
   return [];
 };
 
+/** People whose featured photo a request changes */
+export const getPictureChanges = ({ method, path, body }: Pick<DelegationRequest, 'method' | 'path' | 'body'>) => {
+  const verb = method.toUpperCase();
+  const isId = (id: unknown): id is string => typeof id === 'string' && new RegExp(`^${UUID}$`, 'i').test(id);
+  const hasPicture = (item: unknown) => isId((item as Record<string, unknown> | undefined)?.featureFaceAssetId);
+  const single = new RegExp(`^/api/people/(${UUID})$`, 'i').exec(path);
+  if (single && (verb === 'PATCH' || verb === 'PUT')) {
+    return hasPicture(body) ? [single[1].toLowerCase()] : [];
+  }
+  const people = (body as { people?: unknown } | undefined)?.people;
+  if (path !== '/api/people' || verb !== 'PUT' || !Array.isArray(people)) {
+    return [];
+  }
+  return people.filter((item) => hasPicture(item) && isId(item.id)).map((item) => String(item.id).toLowerCase());
+};
+
 export const getMergeIds = ({ method, path, body }: Pick<DelegationRequest, 'method' | 'path' | 'body'>) => {
   if (method.toUpperCase() !== 'POST') {
     return;
