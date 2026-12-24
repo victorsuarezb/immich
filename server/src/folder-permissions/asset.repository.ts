@@ -200,6 +200,23 @@ export class FolderPermissionsAssetRepository {
     return albums.map((album) => ({ ...album, assetCount: Number(album.assetCount ?? 0) }));
   }
 
+  async getCoverIds(ownerIds: string[]): Promise<Set<string>> {
+    if (ownerIds.length === 0) {
+      return new Set();
+    }
+    const albums = await this.db
+      .selectFrom('album')
+      .innerJoin('album_user', (join) =>
+        join.onRef('album_user.albumId', '=', 'album.id').on('album_user.role', '=', AlbumUserRole.Owner),
+      )
+      .select('album.albumThumbnailAssetId as assetId')
+      .where('album_user.userId', 'in', ownerIds)
+      .where('album.albumThumbnailAssetId', 'is not', null)
+      .where('album.deletedAt', 'is', null)
+      .execute();
+    return new Set(albums.map(({ assetId }) => assetId!));
+  }
+
   async renameAlbum(id: string, albumName: string) {
     await this.db.updateTable('album').set({ albumName }).where('id', '=', id).execute();
   }

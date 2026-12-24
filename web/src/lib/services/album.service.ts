@@ -1,4 +1,5 @@
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import { folderPermissionsManager } from '#lib/managers/folder-permissions-manager.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
 import AddUsersModal from '#lib/modals/AddUsersModal.svelte';
 import AlbumEditModal from '#lib/modals/AlbumEditModal.svelte';
@@ -43,6 +44,9 @@ export const isAlbumOwner = (album: AlbumResponseDto) => album.albumUsers[0].use
 export const isAlbumEditor = (album: AlbumResponseDto) =>
   isAlbumOwner(album) ||
   album.albumUsers.find(({ user: { id } }) => id === authManager.user.id)?.role === AlbumUserRole.Editor;
+
+export const canSetAlbumCover = (album: AlbumResponseDto) =>
+  isAlbumEditor(album) || folderPermissionsManager.canEdit(album.albumUsers[0].user.id);
 
 export const getAlbumsActions = ($t: MessageFormatter) => {
   const Create: ActionItem = {
@@ -133,6 +137,7 @@ export const getAlbumAssetActions = ($t: MessageFormatter, album: AlbumResponseD
   const SetCover: ActionItem = {
     title: $t('set_as_album_cover'),
     icon: mdiImageOutline,
+    $if: () => canSetAlbumCover(album),
     onAction: () => handleUpdateThumbnail(album, asset.id),
   };
 

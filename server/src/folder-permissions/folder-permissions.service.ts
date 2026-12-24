@@ -80,7 +80,13 @@ import {
   toFolderViewPath,
   toRelativeFolder,
 } from 'src/folder-permissions/contributions.js';
-import { DelegationRequest, decideDelegation, getMergeIds, getNameChanges } from 'src/folder-permissions/delegation.js';
+import {
+  DelegationRequest,
+  decideDelegation,
+  getCoverAlbum,
+  getMergeIds,
+  getNameChanges,
+} from 'src/folder-permissions/delegation.js';
 import {
   getDownloadArchiveName,
   getDownloadEntries,
@@ -346,14 +352,19 @@ export class FolderPermissionsService extends BaseService {
   }
 
   async delegate(request: DelegationRequest, auth: AuthDto, afterSuccess: AfterSuccess = () => {}): Promise<AuthDto> {
+    const isSession = !!auth.session && !auth.sharedLink && !auth.apiKey;
     if (request.header === undefined) {
+      const coverOwnerId = isSession ? await this.getCoverOwnerId(request, auth) : undefined;
+      if (coverOwnerId) {
+        return this.actAs(coverOwnerId, auth);
+      }
       await this.watchMerge(request, auth, afterSuccess);
       await this.watchNameChanges(request, auth, afterSuccess);
       return auth;
     }
 
     const decision = decideDelegation(request, {
-      isSession: !!auth.session && !auth.sharedLink && !auth.apiKey,
+      isSession,
       editableOwnerIds: await this.getEditableOwnerIds(auth.user.id),
     });
 
@@ -366,27 +377,44 @@ export class FolderPermissionsService extends BaseService {
       throw new ForbiddenException(decision.reason);
     }
 
-    const owner = await this.userRepository.get(decision.ownerId, {});
-    if (!owner || owner.isAdmin) {
-      throw new ForbiddenException('You cannot edit this folder');
-    }
-
+    const owner = await this.actAs(decision.ownerId, auth);
+    const ownerId = owner.user.id;
     const faces = await this.faceRepository.getAssetIds(decision.faceIds);
     const assetIds = [...new Set([...decision.assetIds, ...faces.map(({ assetId }) => assetId)])];
     const touchesPeople = request.path.startsWith('/api/faces') || request.path.startsWith('/api/people');
     if (touchesPeople) {
       const assets = await this.assetRepository.getByIds(assetIds);
-      if (assets.length !== assetIds.length || assets.some((asset) => asset.ownerId !== owner.id)) {
+      if (assets.length !== assetIds.length || assets.some((asset) => asset.ownerId !== ownerId)) {
         throw new ForbiddenException('You cannot edit this folder');
       }
-      await this.ensureUnitPeople(auth.user.id, owner.id, decision.personIds);
-      afterSuccess(() => this.shareUnitPeople(owner.id));
+      await this.ensureUnitPeople(auth.user.id, ownerId, decision.personIds);
+      afterSuccess(() => this.shareUnitPeople(ownerId));
     }
 
     if (assetIds.length > 0) {
       await this.recordChange(auth, decision.ownerId, request, assetIds, touchesPeople);
     }
 
+    return owner;
+  }
+
+  /** The folder account whose album cover an editor is changing. The app does not send the header */
+  private async getCoverOwnerId(request: DelegationRequest, auth: AuthDto) {
+    const albumId = getCoverAlbum(request);
+    if (!albumId) {
+      return;
+    }
+    const album = await this.albumRepository.getById(albumId);
+    const ownerId = album?.albumUsers.find(({ role }) => role === AlbumUserRole.Owner)?.user.id;
+    const editableOwnerIds = await this.getEditableOwnerIds(auth.user.id);
+    return ownerId && editableOwnerIds.has(ownerId) ? ownerId : undefined;
+  }
+
+  private async actAs(ownerId: string, auth: AuthDto): Promise<AuthDto> {
+    const owner = await this.userRepository.get(ownerId, {});
+    if (!owner || owner.isAdmin) {
+      throw new ForbiddenException('You cannot edit this folder');
+    }
     return {
       user: {
         id: owner.id,
@@ -1954,6 +1982,7 @@ export class FolderPermissionsService extends BaseService {
       assets.push(...(await this.movableAssetRepository.getForMove(videos.map(({ id }) => id))));
     }
     const libraries = await this.libraryRepository.getAll();
+    const covers = await this.movableAssetRepository.getCoverIds([...(this.snapshot?.units.keys() ?? [])]);
     const owners = new Set<string>();
     const moves: MoveStep[] = [];
     for (const item of [...items, ...videos]) {
@@ -1993,7 +2022,7 @@ export class FolderPermissionsService extends BaseService {
         await this.shareUnitPeople(ownerId);
       }
     }
-    for (const error of await this.syncAlbums(table)) {
+    for (const error of await this.syncAlbums(table, covers)) {
       this.logger.warn(`Folder permissions: ${error}`);
     }
     const userIds = new Set(owners);
@@ -2218,6 +2247,7 @@ export class FolderPermissionsService extends BaseService {
       }
     }
 
+    const covers = await this.getCovers();
     errors.push(...(await this.adoptAssets(table)));
     for (const id of libraryIds) {
       await this.jobRepository.queue({ name: JobName.LibrarySyncFilesQueueAll, data: { id } });
@@ -2226,7 +2256,7 @@ export class FolderPermissionsService extends BaseService {
     await this.sharePeople(table);
     const revokeErrors = await this.revokeAccess(table);
     await this.dropUnseenPictures();
-    const albumErrors = await this.syncAlbums(table);
+    const albumErrors = await this.syncAlbums(table, covers);
     errors.push(...revokeErrors, ...albumErrors);
 
     this.table = table;
@@ -2360,7 +2390,13 @@ export class FolderPermissionsService extends BaseService {
     }
   }
 
-  private async syncAlbums(table: PermissionTable): Promise<string[]> {
+  private async getCovers() {
+    const users = await this.userRepository.getList();
+    return this.movableAssetRepository.getCoverIds(users.filter(({ email }) => isUnitEmail(email)).map(({ id }) => id));
+  }
+
+  /** Photos change album when the permissions of a folder do, so the covers from before are used again */
+  private async syncAlbums(table: PermissionTable, covers = new Set<string>()): Promise<string[]> {
     const errors: string[] = [];
     const plan = await this.plan(table);
     for (const unit of table.units) {
@@ -2392,7 +2428,7 @@ export class FolderPermissionsService extends BaseService {
           });
         }
 
-        for (const action of planAlbums(table.root, folders, albums, viewerIds)) {
+        for (const action of planAlbums(table.root, folders, albums, viewerIds, covers)) {
           await this.executeAlbumAction(ownerId, action);
         }
       } catch (error) {
@@ -2408,7 +2444,7 @@ export class FolderPermissionsService extends BaseService {
     switch (action.type) {
       case 'create-album': {
         const album = await this.albumRepository.create(
-          { albumName: action.name },
+          { albumName: action.name, albumThumbnailAssetId: action.coverId },
           action.assetIds,
           [
             { userId: ownerId, role: AlbumUserRole.Owner },
@@ -2423,6 +2459,9 @@ export class FolderPermissionsService extends BaseService {
 
       case 'add-album-assets': {
         await this.albumRepository.addAssetIds(action.albumId, action.assetIds);
+        if (action.coverId) {
+          await this.albumRepository.update(action.albumId, { albumThumbnailAssetId: action.coverId }, ownerId);
+        }
         const userIds = await this.albumRepository.getUserIds(action.albumId);
         this.resourceRepository.send({ userIds, changed: [Resource.album({ id: action.albumId })] });
         return;

@@ -54,4 +54,15 @@ describe('planAlbums', () => {
     ];
     expect(planAlbums('/mnt/nas', folders, albums, ['padre'])).toEqual([]);
   });
+
+  it('uses the covers from before in new and empty albums only', () => {
+    const covers = new Set(['a1', 'a3']);
+    expect(planAlbums('/mnt/nas', folders, [], [], covers)).toMatchObject([{ coverId: 'a1' }, { coverId: 'a3' }]);
+
+    const album = { id: 'al2', name: 'Familia/Navidad 1980', viewerIds: new Set<string>() };
+    const plan = (assetIds: string[]) =>
+      planAlbums('/mnt/nas', [folders[1]], [{ ...album, assetIds: new Set(assetIds) }], [], covers);
+    expect(plan([])).toEqual([{ type: 'add-album-assets', albumId: 'al2', assetIds: ['a2', 'a3'], coverId: 'a3' }]);
+    expect(plan(['a2'])).toEqual([{ type: 'add-album-assets', albumId: 'al2', assetIds: ['a3'] }]);
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decideDelegation, getMergeIds, getNameChanges } from 'src/folder-permissions/delegation.js';
+import { decideDelegation, getCoverAlbum, getMergeIds, getNameChanges } from 'src/folder-permissions/delegation.js';
 
 const unit = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
@@ -169,5 +169,27 @@ describe('decideDelegation', () => {
       other,
     ]);
     expect(getMergeIds({ method: 'POST', path: '/api/people', body: {} })).toBeUndefined();
+  });
+});
+
+describe('getCoverAlbum', () => {
+  const path = `/api/albums/${other}`;
+
+  it('finds the album when only its cover changes', () => {
+    expect(getCoverAlbum({ method: 'PATCH', path, body: { albumThumbnailAssetId: asset } })).toBe(other);
+    expect(getCoverAlbum({ method: 'PATCH', path, body: { albumThumbnailAssetId: asset, albumName: undefined } })).toBe(
+      other,
+    );
+  });
+
+  it.each([
+    ['PATCH', path, { albumThumbnailAssetId: asset, albumName: 'Otra' }],
+    ['PATCH', path, { isPinned: true }],
+    ['PATCH', path, {}],
+    ['PATCH', path, undefined],
+    ['DELETE', path, { albumThumbnailAssetId: asset }],
+    ['PATCH', `${path}/assets`, { albumThumbnailAssetId: asset }],
+  ])('ignores %s %s with %o', (method, url, body) => {
+    expect(getCoverAlbum({ method, path: url, body })).toBeUndefined();
   });
 });

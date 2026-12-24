@@ -118,6 +118,17 @@ export const decideDelegation = (
   };
 };
 
+/** The album whose cover is the only thing that a request changes */
+export const getCoverAlbum = ({ method, path, body }: Pick<DelegationRequest, 'method' | 'path' | 'body'>) => {
+  const album = new RegExp(`^/api/albums/(${UUID})$`, 'i').exec(path);
+  if (!album || !['PATCH', 'PUT'].includes(method.toUpperCase()) || !body || typeof body !== 'object') {
+    return;
+  }
+  const fields = Object.entries(body).filter(([, value]) => value !== undefined);
+  const isCover = fields.length === 1 && fields[0][0] === 'albumThumbnailAssetId' && typeof fields[0][1] === 'string';
+  return isCover ? album[1].toLowerCase() : undefined;
+};
+
 export type NameChange = { personId: string; personal: boolean };
 
 const isNameChange = (item: unknown) => {

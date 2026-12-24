@@ -42,7 +42,13 @@
   import { createPreloadedQuery, createQuery, executeMutation } from '#lib/queries/client.ts';
   import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
   import { Route } from '#lib/route.ts';
-  import { getAlbumActions, getAlbumAssetsActions, isAlbumEditor, isAlbumOwner } from '#lib/services/album.service.ts';
+  import {
+    canSetAlbumCover,
+    getAlbumActions,
+    getAlbumAssetsActions,
+    isAlbumEditor,
+    isAlbumOwner,
+  } from '#lib/services/album.service.ts';
   import { getGlobalActions } from '#lib/services/app.service.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import { SlideshowNavigation, SlideshowState, slideshowStore } from '#lib/stores/slideshow.store.ts';
@@ -428,7 +434,7 @@
             <ActionMenuItem action={Actions.ChangeDescription} />
             <ActionMenuItem action={Actions.ChangeLocation} />
           {/if}
-          {#if assetMultiSelectManager.assets.length === 1}
+          {#if assetMultiSelectManager.assets.length === 1 && canSetAlbumCover(album)}
             <MenuOption
               text={$t('set_as_album_cover')}
               icon={mdiImageOutline}
@@ -506,7 +512,7 @@
                 {/if}
                 <ActionMenuItem action={Actions.Pin} />
                 <ActionMenuItem action={Actions.Options} />
-                {#if isOwned && album.assetCount > 0}
+                {#if canSetAlbumCover(album) && album.assetCount > 0}
                   <MenuOption
                     icon={mdiImageOutline}
                     text={$t('select_album_cover')}

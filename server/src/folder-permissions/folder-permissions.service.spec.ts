@@ -32,7 +32,10 @@ describe(FolderPermissionsService.name, () => {
     ({ sut, mocks } = newTestService(FolderPermissionsService));
     mocks.person.getAll.mockImplementation(() => makeStream([]));
     mocks.personUser.searchPeopleUsers.mockResolvedValue([]);
-    sut.movableAssetRepository = { getForAdoption: vi.fn().mockResolvedValue([]) } as any;
+    sut.movableAssetRepository = {
+      getForAdoption: vi.fn().mockResolvedValue([]),
+      getCoverIds: vi.fn().mockResolvedValue(new Set()),
+    } as any;
   });
 
   it('applies nothing when the table is invalid', async () => {
@@ -270,6 +273,7 @@ describe(FolderPermissionsService.name, () => {
     const move = vi.fn();
     sut.movableAssetRepository = {
       getForAdoption,
+      getCoverIds: vi.fn().mockResolvedValue(new Set()),
       move,
       getFaces: vi.fn().mockResolvedValue([{ id: 'face', personGroupId: 'ana' }]),
     } as any;
@@ -675,6 +679,28 @@ describe(FolderPermissionsService.name, () => {
       );
 
       expect(tasks).toEqual([]);
+    });
+
+    it('acts as the folder only for the cover and only for editors with a session', async () => {
+      const request = {
+        method: 'PATCH',
+        path: `/api/albums/${ana}`,
+        body: { albumThumbnailAssetId: photo },
+        header: undefined,
+      };
+      const albumUsers = [{ role: AlbumUserRole.Owner, user: { id: unitId } }];
+      mocks.album.getById.mockResolvedValue({ id: ana, albumUsers } as any);
+
+      await expect(sut.delegate(request, editor)).resolves.toMatchObject({ user: { id: unitId, isAdmin: false } });
+      await expect(sut.delegate(request, viewer)).resolves.toBe(viewer);
+      const withKey = { ...editor, session: undefined, apiKey: { id: 'key' } };
+      await expect(sut.delegate(request, withKey)).resolves.toBe(withKey);
+      const rename = { ...request, body: { albumName: 'Otra' } };
+      await expect(sut.delegate(rename, editor)).resolves.toBe(editor);
+      expect(appendChange).not.toHaveBeenCalled();
+
+      mocks.album.getById.mockResolvedValue({ id: ana, albumUsers: [{ role: 'owner', user: { id: 'nieto' } }] } as any);
+      await expect(sut.delegate(request, editor)).resolves.toBe(editor);
     });
 
     it('undoes a face change', async () => {
@@ -1351,6 +1377,7 @@ describe(FolderPermissionsService.name, () => {
         move: vi.fn(),
         getPhoneAssets: vi.fn().mockResolvedValue([]),
         getMotionParts: vi.fn().mockResolvedValue([]),
+        getCoverIds: vi.fn().mockResolvedValue(new Set()),
       };
       sut.movableAssetRepository = assets;
       appendChange = vi.spyOn(sut as any, 'appendChange').mockResolvedValue(undefined);
