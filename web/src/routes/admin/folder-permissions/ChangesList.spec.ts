@@ -295,6 +295,25 @@ describe('ChangesList', () => {
     await expect.element(screen.getByText('carpeta movida: Aportaciones/Madre a Familia/Cumple')).toBeVisible();
   });
 
+  it('shows the old and the new name of a renamed folder', async () => {
+    fetchMock.mockResolvedValue(
+      Response.json([
+        change('2026-12-11T11:00:00.000Z', {
+          method: 'RENAME_FOLDER',
+          fields: ['folder-rename'],
+          assetIds: [],
+          body: { folderRename: { from: 'Familia/1994 Boda', to: 'Familia/1995 Boda' }, photos: 12 },
+        }),
+      ]),
+    );
+
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+
+    await expect.element(screen.getByText('carpeta renombrada: Familia/1994 Boda → Familia/1995 Boda')).toBeVisible();
+    await expect.element(screen.getByRole('cell', { name: '12', exact: true })).toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Deshacer' })).toBeVisible();
+  });
+
   it('shows merges as changes that cannot be undone', async () => {
     fetchMock.mockResolvedValue(
       Response.json([

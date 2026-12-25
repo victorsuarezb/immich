@@ -14,6 +14,7 @@
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import SkipLink from '#lib/elements/SkipLink.svelte';
   import DownloadFolderButton from '#lib/folder-permissions/DownloadFolderButton.svelte';
+  import RenameFolderButton from '#lib/folder-permissions/RenameFolderButton.svelte';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import type { Viewport } from '#lib/managers/timeline-manager/types.ts';
   import { createPreloadedQuery, queryClient } from '#lib/queries/client.ts';
@@ -27,7 +28,7 @@
   import { ActionButton, CommandPaletteDefaultProvider, IconButton, Text } from '@immich/ui';
   import { mdiDotsVertical, mdiFolder, mdiFolderHome, mdiFolderOutline, mdiSelectAll } from '@mdi/js';
   import { t } from 'svelte-i18n';
-  import { afterNavigate, beforeNavigate, refreshAll } from '$app/navigation';
+  import { afterNavigate, beforeNavigate, goto, refreshAll } from '$app/navigation';
   import type { PageData } from './$types';
 
   interface Props {
@@ -73,6 +74,11 @@
     await refreshAll();
   };
 
+  const openRenamed = async (path: string) => {
+    await queryClient.invalidateQueries({ queryKey: QueryKeys.folderView() });
+    await goto(getLinkForPath(path), { replaceState: true, invalidateAll: true });
+  };
+
   const handleSetVisibility = () => {
     void triggerAssetUpdate();
   };
@@ -88,6 +94,7 @@
 
 <UserPageLayout title={data.meta.title}>
   {#snippet buttons()}
+    <RenameFolderButton path={data.tree.path} onRename={openRenamed} />
     <DownloadFolderButton path={data.tree.path} />
   {/snippet}
 

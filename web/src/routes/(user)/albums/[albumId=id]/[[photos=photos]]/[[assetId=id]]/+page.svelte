@@ -20,6 +20,7 @@
   import { AlbumPageViewMode } from '#lib/constants.ts';
   import ContributeHereButton from '#lib/folder-permissions/ContributeHereButton.svelte';
   import MoveFolderButton from '#lib/folder-permissions/MoveFolderButton.svelte';
+  import RenameFolderButton from '#lib/folder-permissions/RenameFolderButton.svelte';
   import { AssetMultiSelectManager, assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -72,7 +73,7 @@
   import { type MutationMeta } from '@tanstack/svelte-query';
   import { t } from 'svelte-i18n';
   import { fly } from 'svelte/transition';
-  import { goto, onNavigate } from '$app/navigation';
+  import { goto, invalidateAll, onNavigate } from '$app/navigation';
   import type { PageProps } from './$types';
   import AlbumDescription from './AlbumDescription.svelte';
   import AlbumTitle from './AlbumTitle.svelte';
@@ -499,6 +500,11 @@
             <ActionButton action={Actions.Download} />
             <ContributeHereButton {album} />
             <MoveFolderButton {album} />
+            <RenameFolderButton
+              path={album.albumName}
+              ownerId={album.albumUsers.find(({ role }) => role === AlbumUserRole.Owner)?.user.id}
+              onRename={() => invalidateAll()}
+            />
 
             {#if isOwned || album.albumUsers.length > 1}
               <ButtonContextMenu

@@ -52,6 +52,7 @@ import {
   FolderPermissionsAdminController,
   FolderPermissionsController,
 } from 'src/folder-permissions/folder-permissions.controller.js';
+import { FolderRenameAdminController } from 'src/folder-permissions/folder-rename.controller.js';
 import { FolderRepeatsAdminController } from 'src/folder-permissions/repeats.controller.js';
 import { FolderReplacementAdminController } from 'src/folder-permissions/replacement.controller.js';
 import { FolderRotationController } from 'src/folder-permissions/rotation.controller.js';
@@ -60,6 +61,7 @@ export const controllers = [
   FolderMetadataAdminController,
   FolderDeletionAdminController,
   FolderRepeatsAdminController,
+  FolderRenameAdminController,
   FolderReplacementAdminController,
   FolderPermissionsAdminController,
   FolderPermissionsController,

@@ -116,6 +116,7 @@ import {
   planFileMetadata,
 } from 'src/folder-permissions/file-metadata.js';
 import { FolderMetadataRepository } from 'src/folder-permissions/file-metadata.repository.js';
+import { followRenames } from 'src/folder-permissions/folder-rename.js';
 import {
   PICTURE_METHOD,
   PictureBody,
@@ -222,6 +223,7 @@ export class FolderPermissionsService extends BaseService {
   undoDeletion?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
   undoReplacement?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
   undoRename?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
+  undoFolderRename?: (auth: AuthDto, change: ChangeSummary, undo?: ChangeSummary) => Promise<{ restored: number }>;
 
   @Inject(FolderPermissionsFaceRepository)
   faceRepository!: FolderPermissionsFaceRepository;
@@ -1164,7 +1166,12 @@ export class FolderPermissionsService extends BaseService {
     await appendFile(FOLDER_PERMISSIONS_LOG, `${JSON.stringify(entry)}\n`);
   }
 
+  /** With the paths that the folders have now */
   async readChanges(): Promise<ChangeEntry[]> {
+    return followRenames(await this.readLog());
+  }
+
+  private async readLog(): Promise<ChangeEntry[]> {
     try {
       return parseChangeLog(await readFile(FOLDER_PERMISSIONS_LOG, 'utf8'));
     } catch (error) {
@@ -1176,7 +1183,7 @@ export class FolderPermissionsService extends BaseService {
   }
 
   async getChanges(limit = 300) {
-    const summaries = summarizeChanges(await this.readChanges());
+    const summaries = summarizeChanges(await this.readLog());
     const users = await this.userRepository.getList();
     const names = new Map(users.map((user) => [user.id, user.name]));
     return summaries
@@ -1220,6 +1227,9 @@ export class FolderPermissionsService extends BaseService {
     if (change.fields.includes('rename') && this.undoRename) {
       return this.undoRename(auth, change);
     }
+    if (change.fields.includes('folder-rename') && this.undoFolderRename) {
+      return this.undoFolderRename(auth, change);
+    }
     const wanted = change.body as { name?: string; birthDate?: string | null };
     return this.restoreChange(auth, change, {
       method: UNDO_METHOD,
@@ -1251,6 +1261,9 @@ export class FolderPermissionsService extends BaseService {
     }
     if (change.fields.includes('rotation') && this.restoreRotation) {
       return this.restoreRotation(auth, change, undo);
+    }
+    if (change.fields.includes('folder-rename') && this.undoFolderRename) {
+      return this.undoFolderRename(auth, change, undo);
     }
     if (change.fields.includes('repeat')) {
       throw new BadRequestException('Look for repeated photos again to remove them');
@@ -2390,6 +2403,11 @@ export class FolderPermissionsService extends BaseService {
   }
 
   private async writeAndApply(table: PermissionTable) {
+    await this.writeTable(table);
+    return this.apply();
+  }
+
+  async writeTable(table: PermissionTable) {
     await mkdir(FOLDER_PERMISSIONS_BACKUPS, { recursive: true });
     const stamp = new Date().toISOString().replaceAll(':', '-');
     await copyFile(FOLDER_PERMISSIONS_FILE, posix.join(FOLDER_PERMISSIONS_BACKUPS, `permissions-${stamp}.yaml`)).catch(
@@ -2397,7 +2415,10 @@ export class FolderPermissionsService extends BaseService {
     );
     await writeFile(FOLDER_PERMISSIONS_FILE, serializePermissionTable(table));
     this.snapshot = null;
-    return this.apply();
+  }
+
+  forgetRights() {
+    this.snapshot = null;
   }
 
   async readTable(): Promise<PermissionTable> {

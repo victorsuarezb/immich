@@ -248,7 +248,7 @@ export const getChildUnits = (table: PermissionTable, unit: PermissionUnit): Per
   );
 };
 
-const escapeGlob = (value: string) => value.replaceAll(/[\\*?[\]{}]/g, (character) => `\\${character}`);
+export const escapeGlob = (value: string) => value.replaceAll(/[\\*?[\]{}]/g, (character) => `\\${character}`);
 
 export const getLibraryLayout = (table: PermissionTable, unit: PermissionUnit) => {
   const absolute = (path: string) => posix.join(table.root, path);

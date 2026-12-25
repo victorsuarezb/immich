@@ -49,6 +49,7 @@ export type ChangeSummary = {
     | 'deletion'
     | 'replacement'
     | 'rename'
+    | 'folder-rename'
   >;
   body?: {
     add?: string[];
@@ -62,6 +63,8 @@ export type ChangeSummary = {
     moves?: { id: string; from: string; to: string }[];
     copies?: { id: string; files: string[] }[];
     source?: string;
+    folderRename?: { from: string; to: string };
+    photos?: number;
     batch?: string;
     angle?: number;
     mirror?: boolean;
@@ -140,6 +143,9 @@ export const moveFolder = (body: { source: string; folder: string; name?: string
     method: 'POST',
     body: JSON.stringify(body),
   });
+
+export const renameFolder = (body: { folder: string; name: string }) =>
+  request<{ folder: string; photos: number }>('rename-folder', { method: 'POST', body: JSON.stringify(body) });
 
 export type MetadataField = 'description' | 'date' | 'gps' | 'rating' | 'keywords' | 'faces';
 

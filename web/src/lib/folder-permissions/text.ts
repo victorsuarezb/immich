@@ -101,6 +101,25 @@ const es = {
   move_folder_done: 'Carpeta movida',
   folder_moved: 'carpeta movida',
   folder_moved_to: 'a',
+  folder_renamed: 'carpeta renombrada',
+  rename_folder_title: 'Renombrar carpeta',
+  rename_folder_help:
+    'Cambia el nombre de la carpeta en el NAS y el de sus álbumes. Las fotos conservan todos sus datos y cada persona sigue viendo lo mismo. Puedes deshacerlo desde Cambios.',
+  rename_folder_which: 'Carpeta que quieres renombrar',
+  rename_folder_name: 'Nombre nuevo',
+  rename_folder_submit: 'Renombrar',
+  rename_folder_done: 'Carpeta renombrada',
+  rename_folder_invalid: 'Ese nombre no sirve para una carpeta. Escribe otro.',
+  rename_folder_shared: 'Es una carpeta compartida del NAS y solo se puede renombrar desde DSM.',
+  rename_folder_inbox: 'Las carpetas de Aportaciones llevan el nombre de cada persona y no se pueden renombrar.',
+  rename_folder_missing: 'Esa carpeta ya no está en el NAS. Recarga la página.',
+  rename_folder_same: 'La carpeta ya se llama así.',
+  rename_folder_exists: 'Ya hay una carpeta con ese nombre. Escribe otro.',
+  rename_folder_leftovers:
+    'Immich todavía guarda fotos de una carpeta anterior con ese nombre, quizá en la papelera. Escribe otro nombre o vacía antes la papelera.',
+  rename_folder_busy: 'Immich está revisando las carpetas. Espera unos minutos y vuelve a intentarlo.',
+  rename_folder_writing: 'Se están escribiendo datos en las fotos. Vuelve a intentarlo cuando termine.',
+  rename_folder_failed: 'No se ha podido renombrar. El motivo está en el registro del servidor.',
   contribute_title: 'Aportar fotos',
   contribute_here: 'Aportar fotos a este álbum',
   contribute_where: '¿Dónde quieres guardarlas?',
@@ -450,6 +469,25 @@ const en: typeof es = {
   move_folder_done: 'Folder moved',
   folder_moved: 'folder moved',
   folder_moved_to: 'to',
+  folder_renamed: 'folder renamed',
+  rename_folder_title: 'Rename folder',
+  rename_folder_help:
+    'Changes the name of the folder on the NAS and of its albums. The photos keep all their data and everyone still sees the same. You can undo it from Changes.',
+  rename_folder_which: 'Folder to rename',
+  rename_folder_name: 'New name',
+  rename_folder_submit: 'Rename',
+  rename_folder_done: 'Folder renamed',
+  rename_folder_invalid: 'That name does not work for a folder. Write another one.',
+  rename_folder_shared: 'It is a shared folder of the NAS and can only be renamed from DSM.',
+  rename_folder_inbox: 'The folders of contributions have the name of each person and cannot be renamed.',
+  rename_folder_missing: 'That folder is no longer on the NAS. Reload the page.',
+  rename_folder_same: 'The folder already has that name.',
+  rename_folder_exists: 'There is already a folder with that name. Write another one.',
+  rename_folder_leftovers:
+    'Immich still has photos of an earlier folder with that name, maybe in the trash. Write another name or empty the trash first.',
+  rename_folder_busy: 'Immich is checking the folders. Wait a few minutes and try again.',
+  rename_folder_writing: 'Data is being written into the photos. Try again when it finishes.',
+  rename_folder_failed: 'It could not be renamed. The reason is in the server log.',
   contribute_title: 'Add photos',
   contribute_here: 'Add photos to this album',
   contribute_where: 'Where do you want to save them?',
@@ -700,3 +738,7 @@ export type FolderPermissionsText = typeof es;
 
 export const getFolderPermissionsText = (language?: string | null): FolderPermissionsText =>
   language?.toLowerCase().startsWith('es') ? es : en;
+
+/** Some problems come from the server as the name of their text */
+export const translateProblem = (text: FolderPermissionsText, message: string): string =>
+  message.startsWith('rename_folder_') ? ((text as Record<string, string>)[message] ?? message) : message;

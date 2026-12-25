@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getChanges, redoChange, undoChange, type ChangeSummary } from '#lib/folder-permissions/api.ts';
-  import type { FolderPermissionsText } from '#lib/folder-permissions/text.ts';
+  import { translateProblem, type FolderPermissionsText } from '#lib/folder-permissions/text.ts';
   import { Button, LoadingSpinner, Text, modalManager, toastManager } from '@immich/ui';
   import { locale } from 'svelte-i18n';
 
@@ -25,20 +25,25 @@
     new Date(value).toLocaleString($locale ?? undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
   const photoCount = (change: ChangeSummary) =>
-    change.fields.includes('contribution')
-      ? (change.body?.files?.length ?? 0)
-      : change.fields.includes('move')
-        ? (change.body?.moves?.length ?? 0)
-        : change.fields.includes('copy')
-          ? (change.body?.copies?.length ?? 0)
-          : change.fields.includes('repeat')
-            ? (change.body?.items ?? []).reduce((total, { removed }) => total + removed.length, 0)
-            : (change.body?.assetIds ?? change.assetIds).length;
+    change.fields.includes('folder-rename')
+      ? (change.body?.photos ?? 0)
+      : change.fields.includes('contribution')
+        ? (change.body?.files?.length ?? 0)
+        : change.fields.includes('move')
+          ? (change.body?.moves?.length ?? 0)
+          : change.fields.includes('copy')
+            ? (change.body?.copies?.length ?? 0)
+            : change.fields.includes('repeat')
+              ? (change.body?.items ?? []).reduce((total, { removed }) => total + removed.length, 0)
+              : (change.body?.assetIds ?? change.assetIds).length;
 
   const isWholeArchive = (change: ChangeSummary) =>
     change.fields.some((field) => ['name', 'picture', 'merge'].includes(field));
 
   const folderName = (change: ChangeSummary) => change.ownerName?.replace(/^Carpeta: /, '') ?? change.ownerId;
+
+  const folderRenameText = ({ body }: ChangeSummary) =>
+    `${text.folder_renamed}: ${body?.folderRename?.from ?? ''} → ${body?.folderRename?.to ?? ''}`;
 
   const rotationText = ({ body }: ChangeSummary) =>
     body?.mirror ? text.mirrored : `${text.rotation} ${body?.angle === 270 ? text.rotation_left : text.rotation_right}`;
@@ -59,7 +64,7 @@
       toastManager.success(text.redo_done);
       await load();
     } catch (redoError) {
-      toastManager.danger((redoError as Error).message);
+      toastManager.danger(translateProblem(text, (redoError as Error).message));
     } finally {
       busy = null;
     }
@@ -83,7 +88,7 @@
       }
       toastManager.success(text.undo_done);
     } catch (undoError) {
-      toastManager.danger((undoError as Error).message);
+      toastManager.danger(translateProblem(text, (undoError as Error).message));
     } finally {
       await load();
       busy = null;
@@ -171,7 +176,9 @@
         <tr class="border-b border-gray-200 dark:border-gray-700">
           <td class="p-2 whitespace-nowrap">{formatDate(change.at)}</td>
           <td class="p-2">{change.email}</td>
-          <td class="p-2">{isWholeArchive(change) ? text.whole_archive : folderName(change)}</td>
+          <td class="p-2">
+            {isWholeArchive(change) ? text.whole_archive : (change.body?.folderRename?.to ?? folderName(change))}
+          </td>
           <td class="p-2">
             {change.undoOf
               ? `${text.undo_of} (${formatDate(change.undoOf)})`
@@ -208,13 +215,15 @@
                                           )
                                         : field === 'rename'
                                           ? renameText(change)
-                                          : field === 'copy'
-                                            ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
-                                            : field === 'rotation'
-                                              ? rotationText(change)
-                                              : field === 'faces'
-                                                ? faceText(change)
-                                                : text[field],
+                                          : field === 'folder-rename'
+                                            ? folderRenameText(change)
+                                            : field === 'copy'
+                                              ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
+                                              : field === 'rotation'
+                                                ? rotationText(change)
+                                                : field === 'faces'
+                                                  ? faceText(change)
+                                                  : text[field],
                     )
                     .join(', ')}
           </td>
