@@ -168,7 +168,7 @@ type RestorePlan = {
   expected: (person: PersonSnapshot) => { name?: string; birthDate?: string | null };
 };
 
-type MoveItem = { id: string; folder: string; name?: string };
+type MoveItem = { id: string; folder: string; name?: string; current?: string };
 
 export const FOLDER_PERMISSIONS_FILE = process.env.FOLDER_PERMISSIONS_FILE ?? '/folder-permissions/permissions.yaml';
 export const ALBUM_SYNC_DELAY_MS = 30_000;
@@ -221,6 +221,7 @@ export class FolderPermissionsService extends BaseService {
   undoRepeats?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
   undoDeletion?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
   undoReplacement?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
+  undoRename?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
 
   @Inject(FolderPermissionsFaceRepository)
   faceRepository!: FolderPermissionsFaceRepository;
@@ -1163,7 +1164,7 @@ export class FolderPermissionsService extends BaseService {
     await appendFile(FOLDER_PERMISSIONS_LOG, `${JSON.stringify(entry)}\n`);
   }
 
-  private async readChanges(): Promise<ChangeEntry[]> {
+  async readChanges(): Promise<ChangeEntry[]> {
     try {
       return parseChangeLog(await readFile(FOLDER_PERMISSIONS_LOG, 'utf8'));
     } catch (error) {
@@ -1216,6 +1217,9 @@ export class FolderPermissionsService extends BaseService {
     if (change.fields.includes('replacement') && this.undoReplacement) {
       return this.undoReplacement(auth, change);
     }
+    if (change.fields.includes('rename') && this.undoRename) {
+      return this.undoRename(auth, change);
+    }
     const wanted = change.body as { name?: string; birthDate?: string | null };
     return this.restoreChange(auth, change, {
       method: UNDO_METHOD,
@@ -1256,6 +1260,9 @@ export class FolderPermissionsService extends BaseService {
     }
     if (change.fields.includes('replacement')) {
       throw new BadRequestException('Open the list of photos again to replace them');
+    }
+    if (change.fields.includes('rename')) {
+      throw new BadRequestException('Give the photos their name again from the list of replaced photos');
     }
     const faceIds = (undo.body as { faceIds?: string[] }).faceIds;
     return this.restoreChange(auth, change, {
@@ -2115,8 +2122,8 @@ export class FolderPermissionsService extends BaseService {
     const done = await this.performMoves(
       table,
       moves.map(({ id, from, to }) => {
-        const path = redo ? to : from;
-        return { id, folder: posix.dirname(path), name: posix.basename(path) };
+        const [path, current] = redo ? [to, from] : [from, to];
+        return { id, folder: posix.dirname(path), name: posix.basename(path), current: posix.basename(current) };
       }),
     );
     if (back && away) {
@@ -2200,7 +2207,10 @@ export class FolderPermissionsService extends BaseService {
         continue;
       }
       await mkdir(folder, { recursive: true });
-      const fileName = getFreeFileName(item.name ?? posix.basename(asset.originalPath), new Set(await readdir(folder)));
+      const present = posix.basename(asset.originalPath);
+      // A photo that got another name after it was moved keeps it
+      const name = item.current === undefined || item.current === present ? (item.name ?? present) : present;
+      const fileName = getFreeFileName(name, new Set(await readdir(folder)));
       const target = posix.join(folder, fileName);
       try {
         await this.moveOne(asset, target, library, table.root);

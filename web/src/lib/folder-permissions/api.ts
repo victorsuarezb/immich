@@ -48,6 +48,7 @@ export type ChangeSummary = {
     | 'rotation'
     | 'deletion'
     | 'replacement'
+    | 'rename'
   >;
   body?: {
     add?: string[];
@@ -66,6 +67,7 @@ export type ChangeSummary = {
     assetIds?: string[];
     items?: { path?: string; removed: { path: string }[] }[];
     removed?: { path: string }[];
+    renames?: { from: string; to: string }[];
   };
   personIds?: string[];
   undoOf?: string;

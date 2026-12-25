@@ -300,6 +300,7 @@ describe(FolderReplacementService.name, () => {
       fresh: { folder: 'Camera Scan' },
       old: { folder: 'Navidades', name: 'Scan_1.JPG' },
       others: [{ folder: 'Cena' }],
+      name: 'CAM_SCAN_1.jpg',
       faces: [{ name: 'Luis', before: [0.1, 0.1, 0.2, 0.3], after: [0.8, 0.1, 0.9, 0.3] }],
       addedPeople: ['Ana'],
       date: '1987-12-25T21:00:00.000Z',
@@ -314,11 +315,17 @@ describe(FolderReplacementService.name, () => {
       replaced: [{ newPath: 'Camera Scan/CAM_SCAN_1.jpg', id: old.id }],
       skipped: [],
     });
+    const path = join(root, 'Navidades/CAM_SCAN_1.jpg');
     const check = async () => {
       const { snapshot, faces, asset } = await getData(old.id);
       expect(snapshot).toMatchObject({ description: 'Cena de Navidad', rating: 4, tags: ['Navidad'] });
       expect(new Date(snapshot.dateTimeOriginal!)).toEqual(new Date('1987-12-25T21:00:00.000Z'));
-      expect(asset).toMatchObject({ originalPath: old.path, width: 6000, height: 4000, status: AssetStatus.Active });
+      expect(asset).toMatchObject({
+        originalPath: path,
+        originalFileName: 'CAM_SCAN_1.jpg',
+        status: AssetStatus.Active,
+      });
+      expect(asset).toMatchObject({ width: 6000, height: 4000 });
       expect(faces.toSorted((a, b) => a.name.localeCompare(b.name))).toMatchObject([
         { name: 'Ana', x1: 2400, y1: 400, x2: 3000, y2: 1200, imageWidth: 6000, imageHeight: 4000 },
         { id: luis.id, name: 'Luis', x1: 4800, y1: 400, x2: 5400, y2: 1200, imageWidth: 6000, imageHeight: 4000 },
@@ -329,8 +336,8 @@ describe(FolderReplacementService.name, () => {
     await check();
     // The next night everything goes inside the new file, and reading it again changes nothing
     await expect(writer.run('nightly')).resolves.toMatchObject({ state: 'finished', failed: 0 });
-    expect(existsSync(`${old.path}.xmp`)).toBe(false);
-    const written = await ctx.get(MetadataRepository).readTags(old.path);
+    expect(existsSync(`${path}.xmp`)).toBe(false);
+    const written = await ctx.get(MetadataRepository).readTags(path);
     expect(written).toMatchObject({
       Make: 'SONY',
       ImageDescription: 'Cena de Navidad',
@@ -353,8 +360,9 @@ describe(FolderReplacementService.name, () => {
     }
     await expect(getCover(album.id)).resolves.toBe(old.id);
     await expect(ctx.get(AlbumRepository).getAssetIds(own.id, [old.id])).resolves.toEqual(new Set([old.id]));
-    await expect(readdir(join(root, 'Navidades'))).resolves.toEqual(['Scan_1.JPG']);
+    await expect(readdir(join(root, 'Navidades'))).resolves.toEqual(['CAM_SCAN_1.jpg']);
     await expect(scan()).resolves.toEqual([]);
+    await expect(sut.getRenames()).resolves.toEqual([]);
 
     const [change] = await folders.getChanges();
     expect(change).toMatchObject({ fields: ['replacement'], assetIds: [old.id], undone: false });
@@ -363,6 +371,8 @@ describe(FolderReplacementService.name, () => {
     await read(old.id);
     const after = await Promise.all([old, copy, fresh].map(({ id }) => getData(id)));
     expect(after).toEqual(before);
+    // The data to write the next night
+    await expect(readdir(join(root, 'Navidades'))).resolves.toEqual(['Scan_1.JPG', 'Scan_1.JPG.xmp']);
     await expect(getCover(album.id)).resolves.toBe(copy.id);
     await expect(ctx.get(AlbumRepository).getAssetIds(album.id, [old.id])).resolves.toEqual(new Set());
     await expect(repeatedFaces(ana.personGroupId)).resolves.toBe(1);
@@ -433,6 +443,72 @@ describe(FolderReplacementService.name, () => {
     });
   });
 
+  it('gives the photos that were replaced before their new name, wherever they are now', async () => {
+    const { sut, folders, auth, newPhoto, read, getAsset, getData, scan } = await setup();
+    const old = await newPhoto('Navidades/Scan_1.JPG', {
+      width: 1800,
+      height: 1200,
+      tags: { 'IFD0:ImageDescription': 'Cena de Navidad' },
+    });
+    const fresh = await newPhoto('Camera Scan/CAM_1.jpg', { width: 6000, height: 4000 });
+    const taken = await newPhoto('Cena/CAM_1.jpg', { width: 300, height: 200 });
+    await newPhoto('Camera Scan/CAM_2.jpg', { width: 6000, height: 4000 });
+    const other = await newPhoto('Cena/Scan_2.JPG', { width: 1800, height: 1200 });
+    const before = await getData(old.id);
+    const file = await readFile(old.path);
+
+    // As the first version did it
+    const rename = vi.spyOn(sut as any, 'rename').mockImplementation((asset: any) => asset.originalPath);
+    await sut.replace(auth, { items: [toItem('Camera Scan/CAM_1.jpg', 'Navidades/Scan_1.JPG')] });
+    rename.mockRestore();
+    const log = await readFile(process.env.FOLDER_PERMISSIONS_LOG!, 'utf8');
+    await writeFile(process.env.FOLDER_PERMISSIONS_LOG!, log.replace('"fileName":"Scan_1.JPG",', ''));
+    await sut.replace(auth, { items: [toItem('Camera Scan/CAM_2.jpg', 'Cena/Scan_2.JPG')] });
+    await expect(getAsset(other.id)).resolves.toMatchObject({ originalPath: join(root, 'Cena/CAM_2.jpg') });
+    await read(old.id);
+    expect(existsSync(`${old.path}.xmp`)).toBe(true);
+
+    await expect(folders.moveAssets(auth, { assetIds: [old.id], folder: 'Cena' })).resolves.toMatchObject({ moved: 1 });
+    await expect(sut.getRenames()).resolves.toEqual([
+      { id: old.id, folder: 'Cena', from: 'Scan_1.JPG', to: 'CAM_1.jpg' },
+    ]);
+    await expect(sut.renameReplaced(auth)).resolves.toEqual({ renamed: 1 });
+    await expect(sut.getRenames()).resolves.toEqual([]);
+    await expect(sut.renameReplaced(auth)).resolves.toEqual({ renamed: 0 });
+    const path = join(root, 'Cena/CAM_1 (2).jpg');
+    await expect(getAsset(old.id)).resolves.toMatchObject({
+      originalPath: path,
+      originalFileName: 'CAM_1 (2).jpg',
+      width: 6000,
+    });
+    await expect(getAsset(taken.id)).resolves.toMatchObject({ originalPath: taken.path });
+    expect(existsSync(`${path}.xmp`)).toBe(true);
+    await read(old.id);
+    await expect(getData(old.id)).resolves.toMatchObject({ snapshot: { description: 'Cena de Navidad' } });
+    await expect(scan()).resolves.toEqual([]);
+
+    const [renamed, moved, , replaced] = await folders.getChanges();
+    expect(renamed).toMatchObject({ fields: ['rename'], undone: false });
+    await expect(folders.undoChange(auth, renamed.at)).resolves.toEqual({ restored: 1 });
+    await expect(getAsset(old.id)).resolves.toMatchObject({
+      originalPath: join(root, 'Cena/Scan_1.JPG'),
+      originalFileName: 'Scan_1.JPG',
+    });
+    await expect(folders.redoChange(auth, renamed.at)).rejects.toThrow('from the list of replaced photos');
+    await expect(sut.renameReplaced(auth)).resolves.toEqual({ renamed: 1 });
+
+    // The move goes back without taking the new name away, and the replacement goes back with the old one
+    await expect(folders.undoChange(auth, moved.at)).resolves.toEqual({ restored: 1 });
+    await expect(getAsset(old.id)).resolves.toMatchObject({ originalPath: join(root, 'Navidades/CAM_1 (2).jpg') });
+    await expect(folders.undoChange(auth, replaced.at)).resolves.toEqual({ restored: 1 });
+    await read(old.id);
+    await expect(readFile(old.path)).resolves.toEqual(file);
+    await expect(getData(old.id)).resolves.toEqual(before);
+    await expect(getAsset(fresh.id)).resolves.toMatchObject({ originalPath: fresh.path, status: AssetStatus.Active });
+    await expect(sut.getRenames()).resolves.toEqual([]);
+    await expect(scan()).resolves.toEqual([]);
+  });
+
   it('leaves everything as it was when something fails halfway', async () => {
     const { sut, auth, newPhoto, newFace, read, getData } = await setup();
     const old = await newPhoto('Navidades/a.jpg', { width: 1800, height: 1200 });
@@ -440,12 +516,17 @@ describe(FolderReplacementService.name, () => {
     await newFace(old, 'Luis', [180, 120, 360, 360], [1800, 1200]);
     const before = await Promise.all([old, fresh].map(({ id }) => getData(id)));
     const file = await readFile(old.path);
+    const save = vi.spyOn(sut.replacementRepository, 'rename').mockRejectedValueOnce(new Error('No connection'));
+    const items = [toItem('Camera Scan/b.jpg', 'Navidades/a.jpg')];
+    const failed = { replaced: [], skipped: [{ newPath: 'Camera Scan/b.jpg', reason: 'failed' }] };
+    await expect(sut.replace(auth, { items })).resolves.toEqual(failed);
+    expect(save).toHaveBeenCalled();
+    await expect(readFile(old.path)).resolves.toEqual(file);
+    await read(old.id);
+    await expect(Promise.all([old, fresh].map(({ id }) => getData(id)))).resolves.toEqual(before);
+
     vi.spyOn(sut.repeats, 'removeCopy').mockRejectedValue(new Error('Disk full'));
-    const items = [{ newPath: 'Camera Scan/b.jpg', old: [{ path: 'Navidades/a.jpg', matrix: mirrored }] }];
-    await expect(sut.replace(auth, { items })).resolves.toEqual({
-      replaced: [],
-      skipped: [{ newPath: 'Camera Scan/b.jpg', reason: 'failed' }],
-    });
+    await expect(sut.replace(auth, { items })).resolves.toEqual(failed);
     await expect(readFile(old.path)).resolves.toEqual(file);
     await read(old.id);
     await expect(Promise.all([old, fresh].map(({ id }) => getData(id)))).resolves.toEqual(before);

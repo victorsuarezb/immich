@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   FrameMatrix,
   createPathFinder,
+  getBetterName,
   getLikeness,
+  getNewName,
+  getUnnamed,
   hasSameFormat,
   invertMatrix,
   moveBox,
@@ -122,6 +125,59 @@ describe('hasSameFormat', () => {
     expect(hasSameFormat('a.JPG', 'b.jpeg')).toBe(true);
     expect(hasSameFormat('a.JPG', 'b.tif')).toBe(false);
     expect(hasSameFormat('a.arw', 'b.arw')).toBe(false);
+  });
+});
+
+describe('getNewName', () => {
+  it('takes the name of the better file, unless another file has it', () => {
+    expect(getNewName('CAM_1.jpg', 'Scan_1.JPG', ['Scan_1.JPG', 'CAM_1.arw'])).toBe('CAM_1.jpg');
+    expect(getNewName('CAM_1.jpg', 'Scan_1.JPG', ['Scan_1.JPG', 'cam_1.JPG'])).toBe('CAM_1 (2).jpg');
+    expect(getNewName('CAM_1.jpg', 'Scan_1.JPG', ['Scan_1.JPG', 'CAM_1.jpg.xmp'])).toBe('CAM_1 (2).jpg');
+  });
+
+  it('does not count its own name', () => {
+    expect(getNewName('scan_1.jpg', 'Scan_1.JPG', ['Scan_1.JPG', 'Scan_1.JPG.xmp'])).toBe('scan_1.jpg');
+    expect(getNewName('Scan_1.JPG', 'Scan_1.JPG', ['Scan_1.JPG'])).toBe('Scan_1.JPG');
+  });
+});
+
+const toCopy = (path: string) => ({ id: path, libraryId: 'l', path, sidecarPath: null, files: [] });
+const replaced = (items: object[], undone = false) => ({ method: 'REPLACE', body: { items }, undone });
+const renamed = (undone = false) => ({ method: 'RENAME', body: { renames: [{ id: 'a' }] }, undone });
+const toReplaced = (id: string, extra = {}) => ({
+  id,
+  path: '/nas/Navidades/Scan_1.JPG',
+  removed: ['/nas/Cena/Scan_9.JPG', '/nas/Camera Scan/CAM_1.jpg', '/nas/Camera Scan/CAM_1.mov'].map((path) =>
+    toCopy(path),
+  ),
+  ...extra,
+});
+
+describe('getUnnamed', () => {
+  it('knows the better file from the other copies', () => {
+    expect(getBetterName(toReplaced('a'))).toBe('CAM_1.jpg');
+  });
+
+  it('finds the photos that kept the old name', () => {
+    const changes = [
+      replaced([toReplaced('a'), toReplaced('b')]),
+      replaced([toReplaced('c', { fileName: 'Scan_1.JPG' })]),
+    ];
+    expect([...getUnnamed(changes)]).toEqual([
+      ['a', 'CAM_1.jpg'],
+      ['b', 'CAM_1.jpg'],
+    ]);
+    expect(
+      getUnnamed([...changes, renamed()])
+        .keys()
+        .toArray(),
+    ).toEqual(['b']);
+    expect(
+      getUnnamed([...changes, renamed(true)])
+        .keys()
+        .toArray(),
+    ).toEqual(['a', 'b']);
+    expect(getUnnamed([replaced([toReplaced('a')], true)]).size).toBe(0);
   });
 });
 

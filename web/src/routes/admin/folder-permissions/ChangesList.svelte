@@ -90,7 +90,7 @@
   type ChangeRow = ChangeSummary & { parts: ChangeSummary[] };
 
   /** To do them again, the photos have to be chosen again */
-  const ONCE = new Set<ChangeSummary['fields'][number]>(['repeat', 'deletion', 'replacement']);
+  const ONCE = new Set<ChangeSummary['fields'][number]>(['repeat', 'deletion', 'replacement', 'rename']);
 
   /** The changes of one batch are shown and undone as a single one */
   const toRows = (list: ChangeSummary[]): ChangeRow[] => {
@@ -131,6 +131,11 @@
   const removedText = (label: string, removed: { path: string }[]) => {
     const names = removed.map(({ path }) => path.split('/').slice(-2).join('/'));
     return `${label}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}`;
+  };
+
+  const renameText = ({ body }: ChangeSummary) => {
+    const names = (body?.renames ?? []).map(({ from, to }) => `${from} → ${to}`);
+    return `${text.rename}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}`;
   };
 
   const repeatText = ({ body }: ChangeSummary) =>
@@ -198,13 +203,15 @@
                                             text.replacement,
                                             (change.body?.items ?? []).map(({ path = '' }) => ({ path })),
                                           )
-                                        : field === 'copy'
-                                          ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
-                                          : field === 'rotation'
-                                            ? `${text.rotation} ${change.body?.angle === 270 ? text.rotation_left : text.rotation_right}`
-                                            : field === 'faces'
-                                              ? faceText(change)
-                                              : text[field],
+                                        : field === 'rename'
+                                          ? renameText(change)
+                                          : field === 'copy'
+                                            ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
+                                            : field === 'rotation'
+                                              ? `${text.rotation} ${change.body?.angle === 270 ? text.rotation_left : text.rotation_right}`
+                                              : field === 'faces'
+                                                ? faceText(change)
+                                                : text[field],
                     )
                     .join(', ')}
           </td>

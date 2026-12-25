@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
@@ -33,5 +33,29 @@ export class FolderReplacementAdminController {
   })
   replaceFolderAssets(@Auth() auth: AuthDto, @Body() body: Record<string, unknown>) {
     return this.service.replace(auth, body);
+  }
+
+  @Get('names')
+  @Authenticated({ admin: true })
+  @Endpoint({
+    summary: 'List replaced photos with the name of the old file',
+    description: 'List the photos that were replaced and still have the name of the old file, with their new name.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getReplacedNames() {
+    return this.service.getRenames();
+  }
+
+  @Post('names')
+  @Authenticated({ admin: true })
+  @HttpCode(HttpStatus.OK)
+  @Endpoint({
+    summary: 'Rename replaced photos',
+    description:
+      'Give the photos that were replaced the name of the better file. It can be undone from the change log.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  renameReplacedAssets(@Auth() auth: AuthDto) {
+    return this.service.renameReplaced(auth);
   }
 }

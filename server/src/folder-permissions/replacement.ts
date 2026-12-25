@@ -1,9 +1,12 @@
 import { extname, posix } from 'node:path';
+import type { ChangeSummary } from 'src/folder-permissions/change-log.js';
+import { getFreeFileName } from 'src/folder-permissions/contributions.js';
 import type { CoverChange } from 'src/folder-permissions/deletion.js';
 import type { RemovedCopy, RepeatItem } from 'src/folder-permissions/repeats.js';
 import type { Box } from 'src/folder-permissions/rotation.js';
 
 export const REPLACE_METHOD = 'REPLACE';
+export const RENAME_METHOD = 'RENAME';
 
 export const MAX_REPLACEMENTS = 50;
 
@@ -37,6 +40,8 @@ export type ReplacementItem = Pick<RepeatItem, 'tags' | 'assigned' | 'copiedFace
   photo: PhotoState;
   mtimeMs: number;
   lockedProperties: string[];
+  /** The name that Immich showed. The first replacements did not change it, and do not have it */
+  fileName?: string;
   /** The replaced file and its .xmp, out of the folders */
   file: string;
   sidecar: string | null;
@@ -51,6 +56,10 @@ export type ReplacementItem = Pick<RepeatItem, 'tags' | 'assigned' | 'copiedFace
 };
 
 export type ReplacementBody = { batch: string; items: ReplacementItem[]; assetIds: string[] };
+
+export type RenameStep = { id: string; from: string; to: string; fileName: string };
+
+export type RenameBody = { renames: RenameStep[]; assetIds: string[] };
 
 const isMatrix = (value: unknown): value is FrameMatrix =>
   Array.isArray(value) &&
@@ -114,6 +123,51 @@ export const createPathFinder = <T extends { path: string }>(files: T[]) => {
 export const hasSameFormat = (a: string, b: string) => {
   const [first, second] = [a, b].map((path) => extname(path).toLowerCase().replace('.jpeg', '.jpg'));
   return first === second && ['.jpg', '.png', '.tif', '.tiff', '.heic', '.heif'].includes(first);
+};
+
+/** A name for a photo in its folder. A .xmp without its photo keeps the name taken, or its data would pass to this one */
+export const getNewName = (wanted: string, current: string, names: string[]) => {
+  const taken = new Set<string>();
+  for (const name of names) {
+    for (const file of [name, name.replace(/\.xmp$/i, '')]) {
+      if (file !== current) {
+        taken.add(file);
+      }
+    }
+  }
+  return getFreeFileName(wanted, taken);
+};
+
+/** The name of the better file, which is set aside after the other copies */
+export const getBetterName = ({ path, removed }: Pick<ReplacementItem, 'path' | 'removed'>) => {
+  const better = removed.findLast((copy) => hasSameFormat(copy.path, path));
+  return better && posix.basename(better.path);
+};
+
+/** Photos that were replaced when they still kept the name of the old file */
+export const getUnnamed = (changes: Pick<ChangeSummary, 'method' | 'body' | 'undone'>[]) => {
+  const wanted = new Map<string, string>();
+  for (const { method, body, undone } of changes) {
+    if (undone) {
+      continue;
+    }
+    if (method === REPLACE_METHOD) {
+      for (const item of (body as ReplacementBody).items) {
+        const name = item.fileName === undefined ? getBetterName(item) : undefined;
+        if (name) {
+          wanted.set(item.id, name);
+        } else {
+          wanted.delete(item.id);
+        }
+      }
+    }
+    if (method === RENAME_METHOD) {
+      for (const { id } of (body as RenameBody).renames) {
+        wanted.delete(id);
+      }
+    }
+  }
+  return wanted;
 };
 
 export const applyMatrix = ([[a, b, c], [d, e, f]]: FrameMatrix, x: number, y: number) =>

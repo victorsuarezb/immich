@@ -1,12 +1,18 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { copyFile, mkdir, rm, stat, unlink, utimes } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, rm, stat, unlink, utimes } from 'node:fs/promises';
 import { posix } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { OnEvent } from 'src/decorators.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { ImmichWorker, JobName } from 'src/enum.js';
-import { AssetSnapshot, ChangeSummary, UNDO_METHOD, getUndoExif } from 'src/folder-permissions/change-log.js';
+import {
+  AssetSnapshot,
+  ChangeSummary,
+  UNDO_METHOD,
+  getUndoExif,
+  summarizeChanges,
+} from 'src/folder-permissions/change-log.js';
 import { FolderExifRepository } from 'src/folder-permissions/exif-file.repository.js';
 import { FolderMetadataService } from 'src/folder-permissions/file-metadata.service.js';
 import {
@@ -30,13 +36,18 @@ import {
   FrameMatrix,
   IDENTITY,
   NO_DATE_TAGS,
+  RENAME_METHOD,
   REPLACE_METHOD,
+  RenameBody,
+  RenameStep,
   ReplacementBody,
   ReplacementItem,
   ReplacementProblem,
   ReplacementRequest,
   createPathFinder,
   getLikeness,
+  getNewName,
+  getUnnamed,
   hasSameFormat,
   invertMatrix,
   moveBox,
@@ -79,6 +90,8 @@ export type ReplacementPreview = {
   fresh?: ReplacementPhoto;
   old?: ReplacementPhoto;
   others: ReplacementPhoto[];
+  /** What the photo will be called. It goes to the folder of the old one */
+  name: string | null;
   /** Positions from 0 to 1, in the old photo and in the new one */
   faces: { name: string; before: number[]; after: number[] | null }[];
   /** People that only another copy has */
@@ -123,6 +136,7 @@ export class FolderReplacementService extends BaseService {
   @OnEvent({ name: 'AppBootstrap', workers: [ImmichWorker.Api] })
   onAppBootstrap() {
     this.folders.undoReplacement = (auth, change) => this.enqueue(() => this.undo(auth, change));
+    this.folders.undoRename = (auth, change) => this.enqueue(() => this.undoRenames(auth, change));
   }
 
   @OnEvent({ name: 'AppShutdown' })
@@ -177,10 +191,10 @@ export class FolderReplacementService extends BaseService {
       const [snapshot] = await this.folders.snapshotAssets(row.ownerId, [row.id], { withTags: true });
       let item: ReplacementItem;
       try {
-        item = await this.replaceOne(root, posix.join(this.asideFolder, toTrashName(at)), snapshot, {
-          old: plan.old,
-          fresh: plan.fresh,
-        });
+        const photos = { old: plan.old, fresh: plan.fresh };
+        const aside = posix.join(this.asideFolder, toTrashName(at));
+        // The nightly writing waits until everything is done, or undone
+        item = await this.metadataWriter.replaceFiles([row.id], () => this.replaceOne(root, aside, snapshot, photos));
       } catch (error) {
         this.logger.error(`Folder replacement: could not replace ${row.path}: ${(error as Error).message}`);
         result.skipped.push({ newPath, reason: 'failed' });
@@ -272,6 +286,7 @@ export class FolderReplacementService extends BaseService {
       fresh: fresh && toPhoto(fresh),
       old: old[0] && toPhoto(old[0].row),
       others: old.slice(1).map(({ row }) => toPhoto(row)),
+      name: null,
       faces: [],
       addedPeople: [],
       likeness: null,
@@ -288,6 +303,7 @@ export class FolderReplacementService extends BaseService {
       return preview;
     }
     const [{ row, matrix }] = old;
+    preview.name = await this.findName(row.path, posix.basename(fresh.path), [...old.map((photo) => photo.row), fresh]);
     const { values, hasDate, tags } = await this.mergeData(plan.old, fresh);
     const { dateTimeOriginal, timeZone, description, rating, latitude, longitude } = values;
     Object.assign(preview, { description, rating, latitude, longitude, hasDate, tags, timeZone });
@@ -412,6 +428,7 @@ export class FolderReplacementService extends BaseService {
     const item: ReplacementItem = {
       id: row.id,
       path: row.path,
+      fileName: asset.originalFileName,
       matrix,
       photo: toPhotoState(asset),
       mtimeMs,
@@ -430,7 +447,7 @@ export class FolderReplacementService extends BaseService {
       removed: [],
     };
 
-    await this.metadataWriter.replaceFiles([row.id], () => this.swapFile(row, fresh, data, item));
+    await this.swapFile(row, fresh, data, item);
     try {
       const file = await stat(row.path);
       const now = new Date().toISOString();
@@ -448,6 +465,7 @@ export class FolderReplacementService extends BaseService {
       const removed = [...others.map((other) => other.row), fresh];
       item.albums = await this.repeats.keepAlbums(root, row, removed);
       await this.setAside(root, aside, row, removed, item);
+      await this.rename(asset, posix.basename(fresh.path));
     } catch (error) {
       await this.putBack(item, snapshot);
       throw error;
@@ -496,6 +514,133 @@ export class FolderReplacementService extends BaseService {
     const target = `${file}.xmp`;
     await this.repeats.moveFile(source, target);
     return target;
+  }
+
+  private async findName(path: string, wanted: string, leaving: { path: string }[] = []) {
+    const folder = posix.dirname(path);
+    const names = new Set(await readdir(folder));
+    for (const photo of leaving) {
+      if (posix.dirname(photo.path) !== folder) {
+        continue;
+      }
+
+      names.delete(posix.basename(photo.path));
+      names.delete(`${posix.basename(photo.path)}.xmp`);
+    }
+    return getNewName(wanted, posix.basename(path), [...names]);
+  }
+
+  /** Gives a photo another name in the folder where it is now. Returns its path */
+  private async rename({ id, originalPath }: ReplaceableAsset, wanted: string, fileName?: string) {
+    const name = await this.findName(originalPath, wanted);
+    const target = posix.join(posix.dirname(originalPath), name);
+    if (target === originalPath) {
+      return originalPath;
+    }
+    const sidecar = `${originalPath}.xmp`;
+    const sidecarTarget = `${target}.xmp`;
+    const hasSidecar = await this.storageRepository.checkFileExists(sidecar);
+    await this.repeats.moveFile(originalPath, target);
+    try {
+      if (hasSidecar) {
+        await this.repeats.moveFile(sidecar, sidecarTarget);
+      }
+      await this.replacementRepository.rename(id, {
+        originalPath: target,
+        originalFileName: fileName ?? name,
+        checksum: this.cryptoRepository.hashSha1(`path:${target}`),
+        ...(hasSidecar && { sidecarPath: sidecarTarget }),
+      });
+    } catch (error) {
+      await this.repeats.moveFile(target, originalPath);
+      if (await this.storageRepository.checkFileExists(sidecarTarget)) {
+        await this.repeats.moveFile(sidecarTarget, sidecar);
+      }
+      throw error;
+    }
+    return target;
+  }
+
+  /** Photos replaced before they took the name of the better file */
+  async getRenames() {
+    const { root } = await this.folders.readTable();
+    const unnamed = getUnnamed(summarizeChanges(await this.folders.readChanges()));
+    const renames: { id: string; folder: string; from: string; to: string }[] = [];
+    for (const [id, to] of unnamed) {
+      const asset = await this.replacementRepository.getAsset(id);
+      const from = asset && posix.basename(asset.originalPath);
+      if (from && from !== to) {
+        renames.push({ id, folder: posix.relative(root, posix.dirname(asset.originalPath)), from, to });
+      }
+    }
+    return renames;
+  }
+
+  async renameReplaced(auth: AuthDto) {
+    return this.enqueue(async () => {
+      const wanted = await this.getRenames();
+      return { renamed: await this.renameAll(auth, wanted, RENAME_METHOD) };
+    });
+  }
+
+  private async undoRenames(auth: AuthDto, change: ChangeSummary) {
+    const wanted = (change.body as RenameBody).renames.map(({ id, from, to, fileName }) => ({
+      id,
+      from: to,
+      to: from,
+      fileName,
+    }));
+    const restored = await this.renameAll(auth, wanted, UNDO_METHOD, change.at);
+    if (restored === 0) {
+      throw new BadRequestException('These photos no longer have that name');
+    }
+    return { restored };
+  }
+
+  /** Photos that got another name in the meantime keep it */
+  private async renameAll(
+    auth: AuthDto,
+    wanted: { id: string; from: string; to: string; fileName?: string }[],
+    method: string,
+    undoOf?: string,
+  ) {
+    const renames: RenameStep[] = [];
+    const owners = new Set<string>();
+    if (wanted.length === 0) {
+      return 0;
+    }
+    await this.metadataWriter.replaceFiles([], async () => {
+      for (const { id, from, to, fileName } of wanted) {
+        const asset = await this.replacementRepository.getAsset(id);
+        if (!asset || posix.basename(asset.originalPath) !== from) {
+          continue;
+        }
+        try {
+          const path = await this.rename(asset, to, fileName);
+          renames.push({ id, from, to: posix.basename(path), fileName: asset.originalFileName });
+          owners.add(asset.ownerId);
+        } catch (error) {
+          this.logger.error(`Folder replacement: could not rename ${asset.originalPath}: ${(error as Error).message}`);
+        }
+      }
+    });
+    if (renames.length === 0) {
+      return 0;
+    }
+    const body: RenameBody = { renames, assetIds: renames.map(({ id }) => id) };
+    await this.folders.appendChange({
+      at: new Date().toISOString(),
+      userId: auth.user.id,
+      email: auth.user.email,
+      ownerId: owners.values().next().value!,
+      method,
+      path: '',
+      body,
+      before: [],
+      ...(undoOf && { undoOf }),
+    });
+    await this.repeats.notify(auth, owners);
+    return renames.length;
   }
 
   /** Everything is written again: until now it could be inside the old file */
@@ -610,7 +755,7 @@ export class FolderReplacementService extends BaseService {
       if (!(await this.storageRepository.checkFileExists(item.file))) {
         throw new BadRequestException('The old photo is no longer kept');
       }
-      const back = await this.putBack(item, snapshot);
+      const back = await this.metadataWriter.replaceFiles([item.id], () => this.putBack(item, snapshot));
       restored.push(item.id, ...back.restored);
       for (const ownerId of [asset.ownerId, ...back.ownerIds]) {
         owners.add(ownerId);
@@ -640,9 +785,10 @@ export class FolderReplacementService extends BaseService {
       throw new Error(`The photo ${id} is no longer in Immich`);
     }
     const [current] = await this.folders.snapshotAssets(asset.ownerId, [id], { withTags: true });
-    await this.metadataWriter.replaceFiles([id], () => this.swapFileBack(asset, item));
+    await this.swapFileBack(asset, item);
+    const path = await this.rename(asset, posix.basename(item.path), item.fileName);
 
-    const { size, mtime } = await stat(asset.originalPath);
+    const { size, mtime } = await stat(path);
     await this.replacementRepository.savePhoto(
       id,
       item.photo,

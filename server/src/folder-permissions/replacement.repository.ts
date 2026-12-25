@@ -10,6 +10,7 @@ export type ReplaceableAsset = PhotoState & {
   id: string;
   ownerId: string;
   originalPath: string;
+  originalFileName: string;
   isEdited: boolean;
   lockedProperties: string[] | null;
 };
@@ -26,6 +27,7 @@ export class FolderReplacementRepository {
         'asset.id',
         'asset.ownerId',
         'asset.originalPath',
+        'asset.originalFileName',
         'asset.isEdited',
         'asset.width',
         'asset.height',
@@ -83,6 +85,27 @@ export class FolderReplacementRepository {
           .updateTable('asset_face')
           .set({ ...toColumns(box), deletedAt })
           .where('id', '=', id)
+          .execute();
+      }
+    });
+  }
+
+  async rename(
+    assetId: string,
+    {
+      sidecarPath,
+      ...file
+    }: { originalPath: string; originalFileName: string; checksum: Buffer; sidecarPath?: string },
+  ) {
+    await this.db.transaction().execute(async (tx) => {
+      await tx.updateTable('asset').set(file).where('id', '=', assetId).execute();
+      if (sidecarPath) {
+        await tx
+          .updateTable('asset_file')
+          .set({ path: sidecarPath })
+          .where('assetId', '=', assetId)
+          .where('type', '=', AssetFileType.Sidecar)
+          .where('isEdited', '=', false)
           .execute();
       }
     });

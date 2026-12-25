@@ -38,6 +38,7 @@ const preview = (index: number, extra: Partial<ReplacementPreview> = {}): Replac
   fresh: photo(`new-${index}`, 'Familia/Camera Scan', `${index}.jpg`, 6000),
   old: photo(`old-${index}`, 'Familia/Navidades', `Scan_${index}.JPG`, 1800),
   others: [],
+  name: `${index}.jpg`,
   faces: [{ name: 'Luis', before: [0.1, 0.1, 0.2, 0.3], after: [0.8, 0.1, 0.9, 0.3] }],
   addedPeople: [],
   likeness: 0.9,
@@ -82,6 +83,7 @@ describe('ReplacePhotos component', () => {
 
   beforeEach(() => {
     fetchMock.mockReset();
+    fetchMock.mockImplementation(() => answer([]));
     vi.stubGlobal('fetch', fetchMock);
   });
 
@@ -90,6 +92,9 @@ describe('ReplacePhotos component', () => {
   it('checks the safe pairs, leaves the doubtful ones, and replaces one by one', async () => {
     const confirm = vi.spyOn(modalManager, 'showDialog').mockResolvedValue(true as never);
     fetchMock.mockImplementation((url: string, init: RequestInit) => {
+      if (url.endsWith('/replacement/names')) {
+        return answer([]);
+      }
       if (url.endsWith('/replacement/preview')) {
         return answer([preview(1), preview(2, { likeness: 0.2 }), preview(3, { problem: 'smaller' })]);
       }
@@ -100,6 +105,7 @@ describe('ReplacePhotos component', () => {
     await choose(JSON.stringify({ parejas: pairs }));
 
     await expect.element(screen.getByText(text.replace_unlike)).toBeVisible();
+    await expect.element(screen.getByText('Familia/Navidades/1.jpg')).toBeVisible();
     await expect.element(screen.getByText(new RegExp(text.replace_problem_smaller))).toBeVisible();
     const boxes = screen.getByRole('checkbox');
     await expect.element(boxes.nth(0)).not.toBeChecked();
@@ -123,6 +129,22 @@ describe('ReplacePhotos component', () => {
     const screen = await render(ReplacePhotos, { props: { text } });
     await choose('{"otra":"cosa"}');
     await expect.element(screen.getByText(text.replace_bad_list)).toBeVisible();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('gives the photos replaced before the name of the better one', async () => {
+    const names = [{ id: 'a', folder: 'Familia/Navidades', from: 'Scan_78.JPG', to: 'CAM_SCAN_01654.jpg' }];
+    let pending = names;
+    fetchMock.mockImplementation((_: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        pending = [];
+        return answer({ renamed: 1 });
+      }
+      return answer(pending);
+    });
+    const screen = await render(ReplacePhotos, { props: { text } });
+    await expect.element(screen.getByText('Familia/Navidades/Scan_78.JPG → CAM_SCAN_01654.jpg')).toBeVisible();
+    await screen.getByRole('button', { name: 'Ponerles el nombre de la buena (1)' }).click();
+    await expect.element(screen.getByTestId('replace-renames')).not.toBeInTheDocument();
   });
 });

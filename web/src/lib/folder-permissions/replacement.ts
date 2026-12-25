@@ -24,6 +24,8 @@ export type ReplacementPreview = {
   fresh?: ReplacementPhoto;
   old?: ReplacementPhoto;
   others: ReplacementPhoto[];
+  /** What the photo will be called */
+  name: string | null;
   /** Left, top, right and bottom, from 0 to 1 */
   faces: { name: string; before: number[]; after: number[] | null }[];
   addedPeople: string[];
@@ -49,6 +51,13 @@ export const previewReplacements = (items: ReplacementRequest[]) =>
 /** The requests with the same batch are undone together */
 export const replacePhotos = (items: ReplacementRequest[], batch: string) =>
   request<ReplacementResult>('replacement', { method: 'POST', body: JSON.stringify({ items, batch }) });
+
+/** A replaced photo that still has the name of the old file */
+export type ReplacementRename = { id: string; folder: string; from: string; to: string };
+
+export const getRenames = () => request<ReplacementRename[]>('replacement/names');
+
+export const renameReplaced = () => request<{ renamed: number }>('replacement/names', { method: 'POST' });
 
 type ListedPair = { vieja?: unknown; nueva?: unknown; principal?: unknown; matriz_vieja_a_nueva?: unknown };
 

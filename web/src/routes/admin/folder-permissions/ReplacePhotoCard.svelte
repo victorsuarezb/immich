@@ -39,6 +39,7 @@
       [text.location, preview.latitude === null ? '' : `${preview.latitude}, ${preview.longitude}`],
       [text.rating, preview.rating ? '★'.repeat(preview.rating) : ''],
       [text.tags, preview.tags.join(', ')],
+      [text.replace_name, preview.old && preview.name && `${preview.old.folder}/${preview.name}`],
       [text.replace_added_people, preview.addedPeople.join(', ')],
       [text.replace_others, preview.others.map(({ folder, name }) => `${folder}/${name}`).join(', ')],
       [text.replace_missing, preview.missing.join(', ')],

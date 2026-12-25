@@ -154,6 +154,20 @@ describe('ChangesList', () => {
     await expect.element(screen.getByRole('button', { name: 'Deshacer' })).toHaveLength(1);
   });
 
+  it('shows the old and the new name of renamed photos', async () => {
+    const renames = [{ id: 'a', from: 'Scan_1.JPG', to: 'CAM_1.jpg', fileName: 'Scan_1.JPG' }];
+    const renamed = change('2026-12-25T10:00:00.000Z', {
+      method: 'RENAME',
+      fields: ['rename'],
+      assetIds: [],
+      body: { renames, assetIds: ['a'] },
+    });
+    fetchMock.mockResolvedValue(Response.json([renamed]));
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+    await expect.element(screen.getByText('nombre cambiado: Scan_1.JPG → CAM_1.jpg')).toBeVisible();
+    await expect.element(screen.getByRole('cell', { name: '1', exact: true })).toBeVisible();
+  });
+
   it('redoes an undone change', async () => {
     const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
 

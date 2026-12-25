@@ -1,11 +1,14 @@
 <script lang="ts">
   import { newBatch } from '#lib/folder-permissions/repeats.ts';
   import {
+    getRenames,
     isDoubtful,
     parsePairList,
     previewReplacements,
+    renameReplaced,
     replacePhotos,
     type ReplacementPreview,
+    type ReplacementRename,
     type ReplacementRequest,
     type ReplacementResult,
   } from '#lib/folder-permissions/replacement.ts';
@@ -23,6 +26,8 @@
   let previews = $state.raw<ReplacementPreview[]>([]);
   let error = $state<string | null>(null);
   let progress = $state<{ kind: 'reading' | 'running'; done: number; total: number } | null>(null);
+  let renames = $state.raw<ReplacementRename[]>([]);
+  let isRenaming = $state(false);
   const checked = new SvelteSet<string>();
   const done = new SvelteSet<string>();
 
@@ -39,6 +44,29 @@
       result = result.replace(`{${key}}`, () => String(value));
     }
     return result;
+  };
+
+  const loadRenames = async () => {
+    try {
+      renames = await getRenames();
+    } catch (renamesError) {
+      error = (renamesError as Error).message;
+    }
+  };
+
+  void loadRenames();
+
+  const rename = async () => {
+    isRenaming = true;
+    try {
+      const { renamed } = await renameReplaced();
+      toastManager.success(format(text.rename_result, { count: renamed }));
+    } catch (renameError) {
+      toastManager.danger((renameError as Error).message);
+    } finally {
+      await loadRenames();
+      isRenaming = false;
+    }
   };
 
   const checkReady = () => {
@@ -139,6 +167,23 @@
 
 <Text class="mb-4" color="muted">{text.replace_help}</Text>
 
+{#if renames.length > 0}
+  <section
+    class="mb-6 rounded-xl border border-gray-200 p-4 text-sm dark:border-gray-700"
+    data-testid="replace-renames"
+  >
+    <h2 class="mb-2 font-semibold">{text.rename_title}</h2>
+    <ul class="mb-3 flex max-h-48 flex-col gap-1 overflow-y-auto wrap-anywhere">
+      {#each renames as { id, folder, from, to } (id)}
+        <li>{folder}/{from} → {to}</li>
+      {/each}
+    </ul>
+    <Button size="small" loading={isRenaming} disabled={isRenaming || progress !== null} onclick={() => void rename()}>
+      {format(text.rename_submit, { count: renames.length })}
+    </Button>
+  </section>
+{/if}
+
 <div class="mb-4 flex flex-wrap items-center gap-4">
   <input
     bind:this={input}
@@ -152,7 +197,9 @@
       currentTarget.value = '';
     }}
   />
-  <Button size="small" disabled={progress !== null} onclick={() => input?.click()}>{text.replace_choose}</Button>
+  <Button size="small" disabled={progress !== null || isRenaming} onclick={() => input?.click()}>
+    {text.replace_choose}
+  </Button>
   {#if progress}
     <Text size="small">{format(text[`replace_${progress.kind}`], { done: progress.done, total: progress.total })}</Text>
   {/if}
