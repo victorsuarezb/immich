@@ -2023,7 +2023,7 @@ export class FolderPermissionsService extends BaseService {
     );
     const files = await this.moveFolderFiles(absoluteFrom, absoluteTo);
     await this.removeEmptyFolders(absoluteFrom);
-    await this.deleteEmptyAlbums(from);
+    await this.removeEmptyAlbums();
 
     const move: MoveBody = { folder: to, source: from, moves, files, albums };
     await this.appendChange({
@@ -2064,16 +2064,6 @@ export class FolderPermissionsService extends BaseService {
       await this.movableAssetRepository.renameAlbum(album.id, name);
     }
     return renamed;
-  }
-
-  private async deleteEmptyAlbums(folder: string) {
-    for (const album of await this.movableAssetRepository.getFolderAlbums(folder)) {
-      if (album.assetCount > 0 || !this.snapshot?.units.has(album.ownerId)) {
-        continue;
-      }
-      await this.albumRepository.delete(album.id);
-      this.logger.log(`Folder permissions: delete empty album ${album.albumName} (${album.id})`);
-    }
   }
 
   private async moveFolderFiles(from: string, to: string) {
@@ -2133,7 +2123,7 @@ export class FolderPermissionsService extends BaseService {
         );
       }
       await this.removeEmptyFolders(posix.join(root, away));
-      await this.deleteEmptyAlbums(away);
+      await this.removeEmptyAlbums();
     }
     if (done.length === 0 && moves.length > 0) {
       throw new BadRequestException('The photos could not be moved back');
@@ -2661,7 +2651,30 @@ export class FolderPermissionsService extends BaseService {
         errors.push(message);
       }
     }
+
+    errors.push(...(await this.removeEmptyAlbums()));
     return errors;
+  }
+
+  /** A folder that changes account gets a new album there, and the one it had is left without photos */
+  private async removeEmptyAlbums(): Promise<string[]> {
+    try {
+      const users = await this.userRepository.getList();
+      const accountIds = users.filter(({ email }) => isUnitEmail(email)).map(({ id }) => id);
+      const albums = await this.movableAssetRepository.deleteEmptyAlbums(accountIds);
+      for (const { id, albumName } of albums) {
+        this.logger.log(`Folder permissions: delete empty album ${albumName} (${id})`);
+      }
+      if (albums.length > 0) {
+        const userIds = [...new Set(albums.flatMap((album) => album.userIds))];
+        this.resourceRepository.send({ userIds, changed: [Resource.albums()] });
+      }
+      return [];
+    } catch (error) {
+      const message = `removing empty albums failed: ${(error as Error).message}`;
+      this.logger.error(`Folder permissions: ${message}`);
+      return [message];
+    }
   }
 
   private async executeAlbumAction(ownerId: string, action: AlbumAction) {

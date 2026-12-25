@@ -35,6 +35,7 @@ describe(FolderPermissionsService.name, () => {
     sut.movableAssetRepository = {
       getForAdoption: vi.fn().mockResolvedValue([]),
       getCoverIds: vi.fn().mockResolvedValue(new Set()),
+      deleteEmptyAlbums: vi.fn().mockResolvedValue([]),
     } as any;
   });
 
@@ -255,6 +256,37 @@ describe(FolderPermissionsService.name, () => {
     ]);
     expect(mocks.albumUser.delete).toHaveBeenCalledWith({ albumId: 'album-gone', userId: 'padre' });
     expect(mocks.albumUser.delete).toHaveBeenCalledWith({ albumId: 'album-cartas', userId: 'padre' });
+  });
+
+  it('removes the albums without photos of the folder accounts only', async () => {
+    const familia = { id: 'familia', email: getUnitEmail({ path: 'Familia' }), clusterGroupId: 'cg-admin' };
+    const gone = { id: 'gone', email: getUnitEmail({ path: 'Viajes' }), clusterGroupId: 'cg-admin' };
+    mocks.user.getList.mockResolvedValue([admin, padre, familia, gone] as any);
+    mocks.library.getAll.mockResolvedValue([]);
+    mocks.partner.getAll.mockResolvedValue([]);
+    vi.mocked(sut.movableAssetRepository.deleteEmptyAlbums).mockResolvedValue([
+      { id: 'album-boda', albumName: 'Familia/Boda', userIds: ['familia', 'admin'] },
+      { id: 'album-playa', albumName: 'Familia/Playa', userIds: ['familia', 'admin', 'padre'] },
+    ]);
+
+    await expect((sut as any).syncAlbums({ root: '/mnt/nas', units: [], groups: {} })).resolves.toEqual([]);
+
+    expect(sut.movableAssetRepository.deleteEmptyAlbums).toHaveBeenCalledExactlyOnceWith(['familia', 'gone']);
+    expect(mocks.resource.send).toHaveBeenCalledExactlyOnceWith({
+      userIds: ['familia', 'admin', 'padre'],
+      changed: ['/albums'],
+    });
+  });
+
+  it('reports empty albums that could not be removed without stopping', async () => {
+    mocks.user.getList.mockResolvedValue([admin] as any);
+    mocks.library.getAll.mockResolvedValue([]);
+    mocks.partner.getAll.mockResolvedValue([]);
+    vi.mocked(sut.movableAssetRepository.deleteEmptyAlbums).mockRejectedValue(new Error('connection lost'));
+
+    await expect((sut as any).syncAlbums({ root: '/mnt/nas', units: [], groups: {} })).resolves.toEqual([
+      'removing empty albums failed: connection lost',
+    ]);
   });
 
   it('keeps the photos, people and tags of a subfolder that gets its own permissions', async () => {
@@ -1602,8 +1634,8 @@ describe(FolderPermissionsService.name, () => {
           [photoB, { path: join(cumple, 'Tarta', 'b.jpg'), ownerId: familiaId }],
         ]);
         albums = [
-          { id: 'album-cumple', albumName: 'Familia/Cumple', ownerId: familiaId, assetCount: 1 },
-          { id: 'album-tarta', albumName: 'Familia/Cumple/Tarta', ownerId: familiaId, assetCount: 1 },
+          { id: 'album-cumple', albumName: 'Familia/Cumple', ownerId: familiaId },
+          { id: 'album-tarta', albumName: 'Familia/Cumple/Tarta', ownerId: familiaId },
         ];
         assets.getIdsUnder = vi.fn((folder: string) =>
           Promise.resolve([...paths].filter(([, { path }]) => path.startsWith(`${folder}/`)).map(([id]) => id)),
@@ -1627,6 +1659,7 @@ describe(FolderPermissionsService.name, () => {
         assets.getFolderAlbums = vi.fn((folder: string) =>
           Promise.resolve(albums.filter(({ albumName }) => albumName === folder || albumName.startsWith(`${folder}/`))),
         );
+        assets.deleteEmptyAlbums = vi.fn().mockResolvedValue([]);
         assets.renameAlbum = vi.fn((id: string, name: string) => {
           albums.find((album) => album.id === id).albumName = name;
           return Promise.resolve();
@@ -1651,7 +1684,6 @@ describe(FolderPermissionsService.name, () => {
           'Familia/Eventos/Cumple',
           'Familia/Eventos/Cumple/Tarta',
         ]);
-        expect(mocks.album.delete).not.toHaveBeenCalled();
         expect(appendChange).toHaveBeenCalledWith(
           expect.objectContaining({
             method: 'MOVE',
@@ -1669,15 +1701,18 @@ describe(FolderPermissionsService.name, () => {
       });
 
       it('hands the photos to the account of another folder and removes the empty albums', async () => {
-        albums = albums.map((album) => ({ ...album, assetCount: 0 }));
+        mocks.user.getList.mockResolvedValue([
+          { id: 'admin', email: 'victor@x.com' },
+          { id: familiaId, email: getUnitEmail({ path: 'Familia' }) },
+          { id: viajesId, email: getUnitEmail({ path: 'Viajes' }) },
+        ] as any);
 
         await sut.moveFolder(admin, { source: 'Familia/Cumple', folder: 'Viajes', name: 'Cumple 2027' });
 
         expect(existsSync(join(nas, 'Viajes', 'Cumple 2027', 'Tarta', 'b.jpg'))).toBe(true);
         expect(paths.get(photoA)!.ownerId).toBe(viajesId);
         expect(assets.renameAlbum).not.toHaveBeenCalled();
-        expect(mocks.album.delete).toHaveBeenCalledWith('album-cumple');
-        expect(mocks.album.delete).toHaveBeenCalledWith('album-tarta');
+        expect(assets.deleteEmptyAlbums).toHaveBeenCalledWith([familiaId, viajesId]);
       });
 
       it('refuses folders that cannot be moved there', async () => {

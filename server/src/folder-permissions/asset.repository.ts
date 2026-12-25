@@ -16,7 +16,7 @@ export type MovableAsset = {
   livePhotoVideoId: string | null;
 };
 
-export type FolderAlbum = { id: string; albumName: string; ownerId: string; assetCount: number };
+export type FolderAlbum = { id: string; albumName: string; ownerId: string };
 
 export type AssetMove = {
   id: string;
@@ -178,27 +178,69 @@ export class FolderPermissionsAssetRepository {
   }
 
   async getFolderAlbums(folder: string): Promise<FolderAlbum[]> {
-    const albums = await this.db
+    return this.db
       .selectFrom('album')
       .innerJoin('album_user', (join) =>
         join.onRef('album_user.albumId', '=', 'album.id').on('album_user.role', '=', AlbumUserRole.Owner),
       )
-      .select((eb) => [
-        'album.id',
-        'album.albumName',
-        'album_user.userId as ownerId',
-        eb
-          .selectFrom('album_asset')
-          .select((count) => count.fn.countAll<string>().as('count'))
-          .whereRef('album_asset.albumId', '=', 'album.id')
-          .as('assetCount'),
-      ])
+      .select(['album.id', 'album.albumName', 'album_user.userId as ownerId'])
       .where((eb) =>
         eb.or([eb('album.albumName', '=', folder), sql<boolean>`starts_with(album."albumName", ${`${folder}/`})`]),
       )
       .where('album.deletedAt', 'is', null)
       .execute();
-    return albums.map((album) => ({ ...album, assetCount: Number(album.assetCount ?? 0) }));
+  }
+
+  /** Deletes the albums of these accounts that have no photos, not even in the trash, and tells who could see them */
+  async deleteEmptyAlbums(ownerIds: string[]): Promise<{ id: string; albumName: string; userIds: string[] }[]> {
+    if (ownerIds.length === 0) {
+      return [];
+    }
+    return this.db.transaction().execute(async (tx) => {
+      const albums = await tx
+        .selectFrom('album')
+        .innerJoin('album_user', (join) =>
+          join.onRef('album_user.albumId', '=', 'album.id').on('album_user.role', '=', AlbumUserRole.Owner),
+        )
+        .select(['album.id', 'album.albumName'])
+        .where('album_user.userId', 'in', ownerIds)
+        .where('album.deletedAt', 'is', null)
+        .where(({ not, exists, selectFrom }) =>
+          not(
+            exists(
+              selectFrom('album_asset').select('album_asset.assetId').whereRef('album_asset.albumId', '=', 'album.id'),
+            ),
+          ),
+        )
+        .forUpdate('album')
+        .execute();
+      if (albums.length === 0) {
+        return [];
+      }
+      const ids = albums.map(({ id }) => id);
+      const members = await tx
+        .selectFrom('album_user')
+        .select(['albumId', 'userId'])
+        .where('albumId', 'in', ids)
+        .execute();
+      // Photos may have arrived while the albums were being locked
+      const deleted = await tx
+        .deleteFrom('album')
+        .where('id', 'in', ids)
+        .where(({ not, exists, selectFrom }) =>
+          not(
+            exists(
+              selectFrom('album_asset').select('album_asset.assetId').whereRef('album_asset.albumId', '=', 'album.id'),
+            ),
+          ),
+        )
+        .returning(['id', 'albumName'])
+        .execute();
+      return deleted.map((album) => ({
+        ...album,
+        userIds: members.filter(({ albumId }) => albumId === album.id).map(({ userId }) => userId),
+      }));
+    });
   }
 
   async getCoverIds(ownerIds: string[]): Promise<Set<string>> {
