@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StorageCore } from 'src/cores/storage.core.js';
-import { AssetStatus, AssetVisibility, JobName, MetadataKey } from 'src/enum.js';
+import { AssetFileType, AssetStatus, AssetVisibility, JobName, MetadataKey } from 'src/enum.js';
 import { FolderPermissionsAssetRepository } from 'src/folder-permissions/asset.repository.js';
 import { FolderExifRepository } from 'src/folder-permissions/exif-file.repository.js';
 import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
@@ -412,6 +412,36 @@ describe(FolderReplacementService.name, () => {
       snapshot: { ...before.snapshot, description: 'En casa' },
       asset: { width: 1800 },
     });
+  });
+
+  it('only takes the date of the scan when someone corrected it', async () => {
+    const { sut, newPhoto, read } = await setup();
+    const scanned = { 'EXIF:DateTimeOriginal': '2006:03:15 18:20:30', 'EXIF:CreateDate': '2006:03:15 18:20:30' };
+    const photos = {
+      scan: scanned,
+      written: { ...scanned, 'EXIF:DateTimeOriginal': '1987:12:25 21:00:00' },
+    };
+    for (const [name, tags] of Object.entries(photos)) {
+      await newPhoto(`Navidades/${name}.jpg`, { width: 1800, height: 1200 });
+      await newPhoto(`Camera Scan/${name}.jpg`, { width: 6000, height: 4000, tags });
+    }
+    await newPhoto('Navidades/edited.jpg', { width: 1800, height: 1200 });
+    const edited = await newPhoto('Camera Scan/edited.jpg', { width: 6000, height: 4000, tags: scanned });
+    await exiftool.write(`${edited.path}.xmp`, { 'XMP-exif:DateTimeOriginal': '1990:01:01 10:00:00' });
+    await database
+      .insertInto('asset_file')
+      .values({ assetId: edited.id, type: AssetFileType.Sidecar, path: `${edited.path}.xmp` })
+      .execute();
+    await read(edited.id);
+
+    const items = ['scan', 'written', 'edited'].map((name) =>
+      toItem(`Camera Scan/${name}.jpg`, `Navidades/${name}.jpg`),
+    );
+    await expect(sut.preview({ items })).resolves.toMatchObject([
+      { hasDate: false, date: day.toISOString() },
+      { hasDate: true, date: '1987-12-25T21:00:00.000Z' },
+      { hasDate: true, date: '1990-01-01T10:00:00.000Z' },
+    ]);
   });
 
   it('uses another copy when the old photo is gone, and skips what it cannot replace', async () => {

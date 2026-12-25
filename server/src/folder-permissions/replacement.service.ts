@@ -1,4 +1,5 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { ExifDateTime } from 'exiftool-vendored';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { copyFile, mkdir, readdir, rm, stat, unlink, utimes } from 'node:fs/promises';
 import { posix } from 'node:path';
@@ -58,6 +59,8 @@ import { FolderReplacementRepository, ReplaceableAsset } from 'src/folder-permis
 import { Box } from 'src/folder-permissions/rotation.js';
 import { BaseService } from 'src/services/base.service.js';
 import { updateLockedColumns } from 'src/utils/database.js';
+
+const DAY = 24 * 60 * 60 * 1000;
 
 type OldRow = { row: RepeatRow; matrix: FrameMatrix };
 
@@ -367,15 +370,29 @@ export class FolderReplacementService extends BaseService {
     return false;
   }
 
+  /** The day of a scan is not the date of the photo, unless someone corrected it */
+  private async hasCorrectedDate({ path, sidecarPath, lockedProperties, dateTimeOriginal }: RepeatRow) {
+    if (lockedProperties?.includes('dateTimeOriginal')) {
+      return true;
+    }
+    if (sidecarPath && (await this.repeats.readHasDate(sidecarPath).catch(() => false))) {
+      return true;
+    }
+    const { CreateDate: scanned } = await this.metadataRepository.readTags(path);
+    return (
+      !!dateTimeOriginal &&
+      scanned instanceof ExifDateTime &&
+      scanned.toMillis() - new Date(dateTimeOriginal as unknown as string).getTime() > DAY
+    );
+  }
+
   /** What the photo will say. The old one counts first, and then its other copies and the new one */
   private async mergeData(old: OldRow[], fresh: RepeatRow): Promise<MergedData> {
     const [keep, ...others] = await Promise.all(
       [...old.map(({ row }) => row), fresh].map(async (row) => toFieldValues(row, await this.hasRealDate(row))),
     );
     const scan = others.at(-1)!;
-    // The day of the new scan is not the date of the photo, but it can only be earlier when someone corrected it
-    scan.hasFileDate &&=
-      !!scan.dateTimeOriginal && !!keep.dateTimeOriginal && scan.dateTimeOriginal < keep.dateTimeOriginal;
+    scan.hasFileDate &&= await this.hasCorrectedDate(fresh);
     const plan = planFields(keep, others, {});
     const values = { ...keep };
     for (const [field, id] of Object.entries(plan) as [RepeatField, string][]) {
