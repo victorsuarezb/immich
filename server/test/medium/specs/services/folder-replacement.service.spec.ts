@@ -1,0 +1,468 @@
+import { Reflector } from '@nestjs/core';
+import { Kysely } from 'kysely';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { StorageCore } from 'src/cores/storage.core.js';
+import { AssetStatus, AssetVisibility, JobName, MetadataKey } from 'src/enum.js';
+import { FolderPermissionsAssetRepository } from 'src/folder-permissions/asset.repository.js';
+import { FolderExifRepository } from 'src/folder-permissions/exif-file.repository.js';
+import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
+import { FolderMetadataRepository } from 'src/folder-permissions/file-metadata.repository.js';
+import { FolderMetadataService } from 'src/folder-permissions/file-metadata.service.js';
+import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
+import { RepeatsRepository } from 'src/folder-permissions/repeats.repository.js';
+import { RepeatsService } from 'src/folder-permissions/repeats.service.js';
+import { FolderReplacementAdminController } from 'src/folder-permissions/replacement.controller.js';
+import { FrameMatrix } from 'src/folder-permissions/replacement.js';
+import { FolderReplacementRepository } from 'src/folder-permissions/replacement.repository.js';
+import { FolderReplacementService } from 'src/folder-permissions/replacement.service.js';
+import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
+import { AlbumRepository } from 'src/repositories/album.repository.js';
+import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
+import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
+import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { CryptoRepository } from 'src/repositories/crypto.repository.js';
+import { EventRepository } from 'src/repositories/event.repository.js';
+import { JobRepository } from 'src/repositories/job.repository.js';
+import { LibraryRepository } from 'src/repositories/library.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { MetadataRepository } from 'src/repositories/metadata.repository.js';
+import { PartnerRepository } from 'src/repositories/partner.repository.js';
+import { PersonUserRepository } from 'src/repositories/person-user.repository.js';
+import { PersonRepository } from 'src/repositories/person.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
+import { StorageRepository } from 'src/repositories/storage.repository.js';
+import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
+import { TagRepository } from 'src/repositories/tag.repository.js';
+import { UserRepository } from 'src/repositories/user.repository.js';
+import { ViewRepository } from 'src/repositories/view-repository.js';
+import { DB } from 'src/schema/index.js';
+import { LibraryService } from 'src/services/library.service.js';
+import { MetadataService } from 'src/services/metadata.service.js';
+import { newMediumService } from 'test/medium.factory.js';
+import { factory } from 'test/small.factory.js';
+import { getKyselyDB } from 'test/utils.js';
+
+const env = vi.hoisted(() => {
+  const base = `/tmp/folder-replacement-${process.pid}`;
+  process.env.FOLDER_PERMISSIONS_FILE = `${base}/permissions.yaml`;
+  process.env.FOLDER_PERMISSIONS_LOG = `${base}/changes.jsonl`;
+  process.env.FOLDER_PERMISSIONS_TRASH = `${base}/trash`;
+  process.env.FOLDER_PERMISSIONS_BACKUPS = `${base}/backups`;
+  return { base };
+});
+
+const real = [
+  AlbumRepository,
+  AlbumUserRepository,
+  AssetJobRepository,
+  AssetRepository,
+  ClusterGroupRepository,
+  ConfigRepository,
+  CryptoRepository,
+  LibraryRepository,
+  MetadataRepository,
+  PartnerRepository,
+  PersonRepository,
+  PersonUserRepository,
+  StorageRepository,
+  SystemMetadataRepository,
+  TagRepository,
+  UserRepository,
+  ViewRepository,
+];
+const mock = [EventRepository, JobRepository, LoggingRepository, ResourceRepository];
+const day = new Date('2007-09-29T10:00:00.000Z');
+
+const exiftool = new FolderExifRepository();
+
+const TINY_JPEG =
+  '/9j/4AAQSkZJRgABAQAAAAAAAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/wAALCAAGAAgBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AH//Z';
+
+const newJpeg = (width: number, height: number) => {
+  const data = Buffer.from(TINY_JPEG, 'base64');
+  const position = data.indexOf(Buffer.from([0xff, 0xc0]));
+  data.writeUInt16BE(height, position + 5);
+  data.writeUInt16BE(width, position + 7);
+  return data;
+};
+
+type PhotoOptions = { width: number; height: number; tags?: Record<string, unknown> };
+
+const mirrored: FrameMatrix = [
+  [-1, 0, 1],
+  [0, 1, 0],
+];
+
+let database: Kysely<DB>;
+let root: string;
+
+const setup = async () => {
+  const options = { database, real, mock };
+  const { ctx, sut: folders } = newMediumService(FolderPermissionsService, options);
+  folders.movableAssetRepository = new FolderPermissionsAssetRepository(database);
+  folders.faceRepository = new FolderPermissionsFaceRepository(database);
+  folders.metadataFileRepository = new FolderMetadataRepository(database);
+  const { ctx: repeatsContext, sut: repeats } = newMediumService(RepeatsService, options);
+  repeats.folders = folders;
+  repeats.repeatsRepository = new RepeatsRepository(database);
+  const { ctx: writerContext, sut: writer } = newMediumService(FolderMetadataService, options);
+  writer.folder = join(env.base, 'metadata');
+  writer.metadataFileRepository = folders.metadataFileRepository;
+  writer.exifFileRepository = exiftool;
+  const { ctx: context, sut } = newMediumService(FolderReplacementService, options);
+  const replacementRepository = new FolderReplacementRepository(database);
+  Object.assign(sut, { folders, repeats, metadataWriter: writer, exifFileRepository: exiftool, replacementRepository });
+  sut.onAppBootstrap();
+  const { ctx: metadataContext, sut: metadata } = newMediumService(MetadataService, options);
+  const { ctx: libraryContext, sut: scanner } = newMediumService(LibraryService, options);
+
+  for (const item of [ctx, repeatsContext, context, metadataContext, writerContext, libraryContext]) {
+    item.getMock(EventRepository).emit.mockResolvedValue();
+    item.getMock(JobRepository).queue.mockResolvedValue();
+    item.getMock(JobRepository).queueAll.mockResolvedValue();
+    item.getMock(JobRepository).getJobCounts.mockResolvedValue({ active: 0, waiting: 0, delayed: 0 } as any);
+  }
+
+  const { user: admin } = await ctx.newUser({ isAdmin: true, name: 'Víctor' });
+  const { user: aunt } = await ctx.newUser({ clusterGroupId: admin.clusterGroupId, name: 'Carmen' });
+  for (const name of ['Camera Scan', 'Cena', 'Navidades']) {
+    await mkdir(join(root, name), { recursive: true });
+  }
+  await writeFile(
+    process.env.FOLDER_PERMISSIONS_FILE!,
+    `root: ${root}\nunits:\n  Camera Scan:\n    groups: {}\n  Cena:\n    groups: {}\n  Navidades:\n    people:\n      ${aunt.email}: view\ngroups: {}\n`,
+  );
+  await expect(folders.apply()).resolves.toMatchObject({ errors: [] });
+  const libraries = await ctx.get(LibraryRepository).getAll();
+
+  /** What Immich does by itself with a photo that changed */
+  const read = async (id: string) => {
+    const jobs = context.getMock(JobRepository);
+    const names = jobs.queue.mock.calls.map(([job]) => job.name);
+    jobs.queue.mockClear();
+    if (names.includes(JobName.SidecarWrite)) {
+      await metadata.handleSidecarWrite({ id });
+    }
+    await metadata.handleMetadataExtraction({ id, source: 'sidecar-write' });
+  };
+
+  const newPhoto = async (path: string, { width, height, tags }: PhotoOptions) => {
+    const library = libraries.find(({ importPaths }) => importPaths.includes(join(root, path.split('/', 1)[0])))!;
+    const originalPath = join(root, path);
+    await writeFile(originalPath, newJpeg(width, height));
+    if (tags) {
+      await exiftool.write(originalPath, tags);
+    }
+    await utimes(originalPath, day, day);
+    const { asset } = await ctx.newAsset({
+      ownerId: library.ownerId,
+      libraryId: library.id,
+      isExternal: true,
+      originalPath,
+      originalFileName: path.split('/').at(-1)!,
+      checksum: ctx.get(CryptoRepository).hashSha1(`path:${originalPath}`),
+      visibility: AssetVisibility.Timeline,
+      fileCreatedAt: day,
+      fileModifiedAt: day,
+      createdAt: day,
+    });
+    await ctx.newExif({ assetId: asset.id, description: '' });
+    await read(asset.id);
+    return { id: asset.id, ownerId: library.ownerId, path: originalPath };
+  };
+
+  const newFace = async (
+    { id, ownerId }: { id: string; ownerId: string },
+    name: string,
+    [x1, y1, x2, y2]: number[],
+    [imageWidth, imageHeight]: number[],
+  ) => {
+    const { result } = await ctx.newPerson({ ownerId, name });
+    const { assetFace } = await ctx.newAssetFace({
+      assetId: id,
+      personGroupId: result.personGroupId,
+      boundingBoxX1: x1,
+      boundingBoxY1: y1,
+      boundingBoxX2: x2,
+      boundingBoxY2: y2,
+      imageWidth,
+      imageHeight,
+    });
+    return { id: assetFace.id, personGroupId: result.personGroupId };
+  };
+
+  const getData = async (id: string) => {
+    const asset = await getAsset(id);
+    const [snapshot] = await folders.snapshotAssets(asset.ownerId, [id], { withTags: true });
+    const faces = await repeats.repeatsRepository.getFaces([id]);
+    const { updatedAt: _, updateId: __, ...rest } = asset;
+    return { snapshot, faces, asset: rest };
+  };
+
+  const auth = factory.auth({ user: { ...admin, isAdmin: true } as any });
+  const getAsset = (id: string) =>
+    database.selectFrom('asset').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+  const getCover = async (id: string) => {
+    const covers = await folders.movableAssetRepository.getCovers([id]);
+    return covers.get(id);
+  };
+  /** The real scan of Immich. Returns the files that it takes for new */
+  const scan = async () => {
+    const jobs = libraryContext.getMock(JobRepository);
+    jobs.queue.mockClear();
+    for (const { id } of libraries) {
+      await scanner.handleQueueSyncFiles({ id });
+    }
+    return jobs.queue.mock.calls.flatMap(([job]) =>
+      job.name === JobName.LibrarySyncFiles ? (job.data as { paths: string[] }).paths : [],
+    );
+  };
+  return { ctx, context, sut, writer, folders, auth, newPhoto, newFace, read, getAsset, getData, getCover, scan };
+};
+
+beforeAll(async () => {
+  database = await getKyselyDB();
+  StorageCore.setMediaLocation(env.base);
+});
+
+afterAll(() => exiftool.end());
+
+beforeEach(async () => {
+  await rm(env.base, { recursive: true, force: true });
+  await mkdir(env.base, { recursive: true });
+  root = await mkdtemp(join(tmpdir(), 'archive-'));
+  await database.deleteFrom('system_metadata').execute();
+  await database.deleteFrom('user').execute();
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+  await rm(env.base, { recursive: true, force: true });
+});
+
+describe(FolderReplacementService.name, () => {
+  it('is only for the administrator', () => {
+    for (const method of ['previewReplacements', 'replaceFolderAssets'] as const) {
+      const handler = FolderReplacementAdminController.prototype[method];
+      expect(new Reflector().get(MetadataKey.AuthRoute, handler)).toMatchObject({ admin: true });
+    }
+  });
+
+  it('gives an old photo a better file, with everything that its copies had, and back', async () => {
+    const { ctx, sut, writer, folders, auth, newPhoto, newFace, read, getAsset, getData, getCover, scan } =
+      await setup();
+    const old = await newPhoto('Navidades/Scan_1.JPG', {
+      width: 1800,
+      height: 1200,
+      tags: { 'EXIF:DateTimeOriginal': '1987:12:25 21:00:00', 'IFD0:ImageDescription': 'Cena de Navidad' },
+    });
+    const copy = await newPhoto('Cena/Scan10007.JPG', { width: 900, height: 600, tags: { 'XMP-xmp:Rating': 4 } });
+    const fresh = await newPhoto('Camera Scan/CAM_SCAN_1.jpg', {
+      width: 6000,
+      height: 4000,
+      tags: { 'EXIF:DateTimeOriginal': '2026:12:20 11:00:00', 'IFD0:Make': 'SONY' },
+    });
+    const luis = await newFace(old, 'Luis', [180, 120, 360, 360], [1800, 1200]);
+    const ana = await newFace(copy, 'Ana', [450, 60, 540, 180], [900, 600]);
+    const { tag } = await ctx.newTag({ userId: copy.ownerId, value: 'Navidad' });
+    await ctx.newTagAsset({ tagIds: [tag.id], assetIds: [copy.id] });
+    const { album } = await ctx.newAlbum({ ownerId: auth.user.id, albumName: 'Favoritas' }, [copy.id]);
+    await ctx.get(AlbumRepository).update(album.id, { albumThumbnailAssetId: copy.id }, auth.user.id);
+    const { album: own } = await ctx.newAlbum({ ownerId: auth.user.id, albumName: 'Años 80' }, [old.id]);
+    // The names and the data are already inside the old file, as they are after the first night
+    await expect(writer.run('nightly')).resolves.toMatchObject({ state: 'finished', failed: 0 });
+    await read(old.id);
+    await scan();
+    for (const { id } of [old, copy, fresh]) {
+      const { originalPath } = await getAsset(id);
+      const { mtime } = await stat(originalPath);
+      await database.updateTable('asset').set({ fileModifiedAt: mtime }).where('id', '=', id).execute();
+    }
+    const before = await Promise.all([old, copy, fresh].map(({ id }) => getData(id)));
+    const file = await readFile(old.path);
+
+    const items = [
+      {
+        newPath: 'Camera Scan/CAM_SCAN_1.jpg',
+        old: [
+          { path: 'Navidades/Scan_1.JPG', matrix: mirrored },
+          { path: 'Cena/Scan10007.JPG', matrix: mirrored },
+        ],
+      },
+    ];
+    const [preview] = await sut.preview({ items });
+    expect(preview).toMatchObject({
+      missing: [],
+      fresh: { folder: 'Camera Scan' },
+      old: { folder: 'Navidades', name: 'Scan_1.JPG' },
+      others: [{ folder: 'Cena' }],
+      faces: [{ name: 'Luis', before: [0.1, 0.1, 0.2, 0.3], after: [0.8, 0.1, 0.9, 0.3] }],
+      addedPeople: ['Ana'],
+      date: '1987-12-25T21:00:00.000Z',
+      hasDate: true,
+      description: 'Cena de Navidad',
+      rating: 4,
+      tags: ['Navidad'],
+    });
+    expect(preview.problem).toBeUndefined();
+
+    await expect(sut.replace(auth, { items, batch: 'test' })).resolves.toEqual({
+      replaced: [{ newPath: 'Camera Scan/CAM_SCAN_1.jpg', id: old.id }],
+      skipped: [],
+    });
+    const check = async () => {
+      const { snapshot, faces, asset } = await getData(old.id);
+      expect(snapshot).toMatchObject({ description: 'Cena de Navidad', rating: 4, tags: ['Navidad'] });
+      expect(new Date(snapshot.dateTimeOriginal!)).toEqual(new Date('1987-12-25T21:00:00.000Z'));
+      expect(asset).toMatchObject({ originalPath: old.path, width: 6000, height: 4000, status: AssetStatus.Active });
+      expect(faces.toSorted((a, b) => a.name.localeCompare(b.name))).toMatchObject([
+        { name: 'Ana', x1: 2400, y1: 400, x2: 3000, y2: 1200, imageWidth: 6000, imageHeight: 4000 },
+        { id: luis.id, name: 'Luis', x1: 4800, y1: 400, x2: 5400, y2: 1200, imageWidth: 6000, imageHeight: 4000 },
+      ]);
+    };
+    await check();
+    await read(old.id);
+    await check();
+    // The next night everything goes inside the new file, and reading it again changes nothing
+    await expect(writer.run('nightly')).resolves.toMatchObject({ state: 'finished', failed: 0 });
+    expect(existsSync(`${old.path}.xmp`)).toBe(false);
+    const written = await ctx.get(MetadataRepository).readTags(old.path);
+    expect(written).toMatchObject({
+      Make: 'SONY',
+      ImageDescription: 'Cena de Navidad',
+      ImageWidth: 6000,
+      TagsList: ['Navidad'],
+      RegionInfo: {
+        RegionList: [
+          { Name: 'Ana', Area: { X: 0.45, Y: 0.2, W: 0.1, H: 0.2 } },
+          { Name: 'Luis', Area: { X: 0.85, Y: 0.2, W: 0.1, H: 0.2 } },
+        ],
+      },
+    });
+    expect(String(written.DateTimeOriginal)).toMatch(/^1987-12-25T21:00:00/);
+    await read(old.id);
+    await check();
+
+    for (const { id, path } of [copy, fresh]) {
+      expect(existsSync(path)).toBe(false);
+      await expect(getAsset(id)).resolves.toMatchObject({ status: AssetStatus.Trashed, isOffline: true });
+    }
+    await expect(getCover(album.id)).resolves.toBe(old.id);
+    await expect(ctx.get(AlbumRepository).getAssetIds(own.id, [old.id])).resolves.toEqual(new Set([old.id]));
+    await expect(readdir(join(root, 'Navidades'))).resolves.toEqual(['Scan_1.JPG']);
+    await expect(scan()).resolves.toEqual([]);
+
+    const [change] = await folders.getChanges();
+    expect(change).toMatchObject({ fields: ['replacement'], assetIds: [old.id], undone: false });
+    await expect(folders.undoChange(auth, change.at)).resolves.toEqual({ restored: 1 });
+    await expect(readFile(old.path)).resolves.toEqual(file);
+    await read(old.id);
+    const after = await Promise.all([old, copy, fresh].map(({ id }) => getData(id)));
+    expect(after).toEqual(before);
+    await expect(getCover(album.id)).resolves.toBe(copy.id);
+    await expect(ctx.get(AlbumRepository).getAssetIds(album.id, [old.id])).resolves.toEqual(new Set());
+    await expect(repeatedFaces(ana.personGroupId)).resolves.toBe(1);
+    await expect(scan()).resolves.toEqual([]);
+    await expect(folders.redoChange(auth, change.at)).rejects.toThrow('Open the list');
+  });
+
+  it('does not give the day of the scan to a photo without a date', async () => {
+    const { sut, folders, auth, newPhoto, read, getData } = await setup();
+    const old = await newPhoto('Navidades/a.jpg', { width: 1800, height: 1200 });
+    await newPhoto('Camera Scan/b.jpg', {
+      width: 6000,
+      height: 4000,
+      tags: {
+        'EXIF:DateTimeOriginal': '2026:12:20 11:00:00',
+        'EXIF:CreateDate': '2026:12:20 11:00:00',
+        'XMP-xmp:CreateDate': '2026:12:20 11:00:00',
+        'XMP-photoshop:DateCreated': '2026:12:20 11:00:00',
+        'IPTC:DateCreated': '2026:12:20',
+      },
+    });
+    const before = await getData(old.id);
+    const items = [{ newPath: 'Camera Scan/b.jpg', old: [{ path: 'Navidades/a.jpg', matrix: mirrored }] }];
+    await expect(sut.preview({ items })).resolves.toMatchObject([{ hasDate: false }]);
+    await expect(sut.replace(auth, { items })).resolves.toMatchObject({ skipped: [] });
+    await read(old.id);
+    const { snapshot, asset } = await getData(old.id);
+    expect(snapshot.dateTimeOriginal).toEqual(before.snapshot.dateTimeOriginal);
+    expect(asset).toMatchObject({ width: 6000, localDateTime: before.asset.localDateTime });
+
+    // What someone writes afterwards stays when the replacement is undone
+    await database.updateTable('asset_exif').set({ description: 'En casa' }).where('assetId', '=', old.id).execute();
+    const [change] = await folders.getChanges();
+    await folders.undoChange(auth, change.at);
+    await read(old.id);
+    await expect(getData(old.id)).resolves.toMatchObject({
+      snapshot: { ...before.snapshot, description: 'En casa' },
+      asset: { width: 1800 },
+    });
+  });
+
+  it('uses another copy when the old photo is gone, and skips what it cannot replace', async () => {
+    const { sut, auth, newPhoto } = await setup();
+    const copy = await newPhoto('Cena/copy.jpg', { width: 1800, height: 1200 });
+    await newPhoto('Cena/large.jpg', { width: 9000, height: 6000 });
+    await newPhoto('Navidades/alone.jpg', { width: 900, height: 600 });
+    await newPhoto('Camera Scan/a.jpg', { width: 6000, height: 4000 });
+    await newPhoto('Camera Scan/b.jpg', { width: 6000, height: 4000 });
+    const items = [
+      toItem('Camera Scan/a.jpg', 'Navidades/gone.jpg', 'Cena/copy.jpg'),
+      toItem('Camera Scan/b.jpg', 'Cena/large.jpg'),
+      toItem('Camera Scan/c.jpg', 'Navidades/alone.jpg'),
+    ];
+    await expect(sut.preview({ items })).resolves.toMatchObject([
+      { missing: ['Navidades/gone.jpg'], old: { id: copy.id } },
+      { problem: 'smaller' },
+      { problem: 'missing-new' },
+    ]);
+    await expect(sut.replace(auth, { items })).resolves.toEqual({
+      replaced: [{ newPath: 'Camera Scan/a.jpg', id: copy.id }],
+      skipped: [
+        { newPath: 'Camera Scan/b.jpg', reason: 'smaller' },
+        { newPath: 'Camera Scan/c.jpg', reason: 'missing-new' },
+      ],
+    });
+    await expect(sut.replace(auth, { items: [items[0]] })).resolves.toMatchObject({
+      skipped: [{ reason: 'missing-new' }],
+    });
+  });
+
+  it('leaves everything as it was when something fails halfway', async () => {
+    const { sut, auth, newPhoto, newFace, read, getData } = await setup();
+    const old = await newPhoto('Navidades/a.jpg', { width: 1800, height: 1200 });
+    const fresh = await newPhoto('Camera Scan/b.jpg', { width: 6000, height: 4000 });
+    await newFace(old, 'Luis', [180, 120, 360, 360], [1800, 1200]);
+    const before = await Promise.all([old, fresh].map(({ id }) => getData(id)));
+    const file = await readFile(old.path);
+    vi.spyOn(sut.repeats, 'removeCopy').mockRejectedValue(new Error('Disk full'));
+    const items = [{ newPath: 'Camera Scan/b.jpg', old: [{ path: 'Navidades/a.jpg', matrix: mirrored }] }];
+    await expect(sut.replace(auth, { items })).resolves.toEqual({
+      replaced: [],
+      skipped: [{ newPath: 'Camera Scan/b.jpg', reason: 'failed' }],
+    });
+    await expect(readFile(old.path)).resolves.toEqual(file);
+    await read(old.id);
+    await expect(Promise.all([old, fresh].map(({ id }) => getData(id)))).resolves.toEqual(before);
+  });
+});
+
+const toItem = (newPath: string, ...paths: string[]) => ({
+  newPath,
+  old: paths.map((path) => ({ path, matrix: mirrored })),
+});
+
+const repeatedFaces = async (personGroupId: string) => {
+  const faces = await database
+    .selectFrom('asset_face')
+    .select('id')
+    .where('personGroupId', '=', personGroupId)
+    .where('deletedAt', 'is', null)
+    .execute();
+  return faces.length;
+};

@@ -220,6 +220,7 @@ export class FolderPermissionsService extends BaseService {
   restoreRotation?: (auth: AuthDto, change: ChangeSummary, undo?: ChangeSummary) => Promise<{ restored: number }>;
   undoRepeats?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
   undoDeletion?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
+  undoReplacement?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
 
   @Inject(FolderPermissionsFaceRepository)
   faceRepository!: FolderPermissionsFaceRepository;
@@ -1212,6 +1213,9 @@ export class FolderPermissionsService extends BaseService {
     if (change.fields.includes('deletion') && this.undoDeletion) {
       return this.undoDeletion(auth, change);
     }
+    if (change.fields.includes('replacement') && this.undoReplacement) {
+      return this.undoReplacement(auth, change);
+    }
     const wanted = change.body as { name?: string; birthDate?: string | null };
     return this.restoreChange(auth, change, {
       method: UNDO_METHOD,
@@ -1249,6 +1253,9 @@ export class FolderPermissionsService extends BaseService {
     }
     if (change.fields.includes('deletion')) {
       throw new BadRequestException('Select the photos again to delete them');
+    }
+    if (change.fields.includes('replacement')) {
+      throw new BadRequestException('Open the list of photos again to replace them');
     }
     const faceIds = (undo.body as { faceIds?: string[] }).faceIds;
     return this.restoreChange(auth, change, {

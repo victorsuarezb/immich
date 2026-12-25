@@ -3,6 +3,7 @@ import { DELETE_METHOD } from 'src/folder-permissions/deletion.js';
 import { PICTURE_METHOD } from 'src/folder-permissions/people-pictures.js';
 import { PHONE_COPY_METHOD } from 'src/folder-permissions/phone-copy.js';
 import { REPEAT_METHOD, RepeatBody } from 'src/folder-permissions/repeats.js';
+import { REPLACE_METHOD } from 'src/folder-permissions/replacement.js';
 import { ROTATE_METHOD } from 'src/folder-permissions/rotation.js';
 
 export type AssetSnapshot = {
@@ -59,7 +60,8 @@ export type UndoField =
   | 'copy'
   | 'repeat'
   | 'rotation'
-  | 'deletion';
+  | 'deletion'
+  | 'replacement';
 
 export const UNDO_METHOD = 'UNDO';
 export const REDO_METHOD = 'REDO';
@@ -112,6 +114,9 @@ export const getChangedFields = ({ method, path, body = {} }: Pick<ChangeEntry, 
   }
   if (method === DELETE_METHOD) {
     return ['deletion'] as UndoField[];
+  }
+  if (method === REPLACE_METHOD) {
+    return ['replacement'] as UndoField[];
   }
   if (method === REPEAT_METHOD) {
     const { items = [] } = body as Partial<RepeatBody>;

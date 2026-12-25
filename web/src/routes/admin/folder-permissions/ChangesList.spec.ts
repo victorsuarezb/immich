@@ -138,6 +138,22 @@ describe('ChangesList', () => {
     await expect.element(undone.getByRole('button', { name: 'Rehacer' })).not.toBeInTheDocument();
   });
 
+  it('shows the photos replaced together as a single change', async () => {
+    const replacement = (minute: number, name: string) =>
+      change(`2026-12-25T10:0${minute}:00.000Z`, {
+        method: 'REPLACE',
+        fields: ['replacement'],
+        assetIds: [name],
+        body: { batch: 'b2', assetIds: [name], items: [{ path: `/mnt/nas/Cena/${name}.JPG`, removed: [] }] },
+      });
+    fetchMock.mockResolvedValue(Response.json([replacement(2, 'Scan_2'), replacement(1, 'Scan_1')]));
+    const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
+    const names = 'fotos sustituidas por otras mejores: Cena/Scan_2.JPG, Cena/Scan_1.JPG';
+    await expect.element(screen.getByText(names)).toBeVisible();
+    await expect.element(screen.getByRole('cell', { name: '2', exact: true })).toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Deshacer' })).toHaveLength(1);
+  });
+
   it('redoes an undone change', async () => {
     const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
 

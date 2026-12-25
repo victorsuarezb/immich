@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
 import { copyFile, mkdir, readFile, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, posix } from 'node:path';
 import { OnEvent } from 'src/decorators.js';
@@ -433,6 +433,27 @@ export class FolderMetadataService extends BaseService {
   private async isLocked() {
     const info = await stat(this.lockPath).catch(() => null);
     return !!info && Date.now() - info.mtimeMs < LOCK_STALE_MS;
+  }
+
+  /**
+  Changes the files of some photos while nothing else writes in them. What was written in the previous files is
+  forgotten, so the next run writes it in the new ones
+  */
+  async replaceFiles<T>(assetIds: string[], work: () => Promise<T>): Promise<T> {
+    if (!(await this.lock())) {
+      throw new ConflictException('The data of the photos is being written into the files. Try again when it finishes');
+    }
+    try {
+      const result = await work();
+      const state = await this.readState();
+      for (const id of assetIds) {
+        delete state.assets[id];
+      }
+      await this.writeJson(this.statePath, state);
+      return result;
+    } finally {
+      await this.unlock();
+    }
   }
 
   private async readState(): Promise<MetadataState> {

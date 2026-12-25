@@ -89,6 +89,9 @@
 
   type ChangeRow = ChangeSummary & { parts: ChangeSummary[] };
 
+  /** To do them again, the photos have to be chosen again */
+  const ONCE = new Set<ChangeSummary['fields'][number]>(['repeat', 'deletion', 'replacement']);
+
   /** The changes of one batch are shown and undone as a single one */
   const toRows = (list: ChangeSummary[]): ChangeRow[] => {
     const rows: ChangeRow[] = [];
@@ -103,7 +106,7 @@
       }
       const parts = list.filter(({ body }) => body?.batch === batch);
       const ats = new Set(parts.map(({ at }) => at));
-      const repeats = parts.filter(({ fields }) => fields.includes('repeat') || fields.includes('deletion'));
+      const repeats = parts.filter(({ fields }) => fields.some((field) => ONCE.has(field)));
       const main = repeats[0] ?? change;
       rows.push({
         ...main,
@@ -190,13 +193,18 @@
                                     ? repeatText(change)
                                     : field === 'deletion'
                                       ? removedText(text.deletion, change.body?.removed ?? [])
-                                      : field === 'copy'
-                                        ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
-                                        : field === 'rotation'
-                                          ? `${text.rotation} ${change.body?.angle === 270 ? text.rotation_left : text.rotation_right}`
-                                          : field === 'faces'
-                                            ? faceText(change)
-                                            : text[field],
+                                      : field === 'replacement'
+                                        ? removedText(
+                                            text.replacement,
+                                            (change.body?.items ?? []).map(({ path = '' }) => ({ path })),
+                                          )
+                                        : field === 'copy'
+                                          ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
+                                          : field === 'rotation'
+                                            ? `${text.rotation} ${change.body?.angle === 270 ? text.rotation_left : text.rotation_right}`
+                                            : field === 'faces'
+                                              ? faceText(change)
+                                              : text[field],
                     )
                     .join(', ')}
           </td>
@@ -206,7 +214,7 @@
               <span></span>
             {:else if change.fields.includes('merge')}
               <Text size="small" color="muted">{text.cannot_undo}</Text>
-            {:else if change.undone && (change.fields.includes('repeat') || change.fields.includes('deletion'))}
+            {:else if change.undone && change.fields.some((field) => ONCE.has(field))}
               <Text size="small" color="muted">{text.undone}</Text>
             {:else if change.undone}
               <div class="flex items-center justify-end gap-2">

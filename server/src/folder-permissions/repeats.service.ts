@@ -256,12 +256,12 @@ export class RepeatsService extends BaseService {
     return known && known.size === size && known.mtime === mtimeMs ? { ...known } : { size, mtime: mtimeMs };
   }
 
-  private async readPicture(path: string) {
+  async readPicture(path: string) {
     using bitmap = await this.mediaRepository.decodeImage(path, { profile: Colorspace.Srgb, strict: false });
     return toPicture(await bitmap.pixels({ steps: [], size: 256, fit: 'inside' }));
   }
 
-  private async readHasDate(path: string) {
+  async readHasDate(path: string) {
     return !!firstDateTime(await this.metadataRepository.readTags(path));
   }
 
@@ -597,10 +597,15 @@ export class RepeatsService extends BaseService {
       await this.folders.applyTagValues(keep.ownerId, [keep.id], item.tags, []);
     }
 
-    const removedIds = removed.map(({ id }) => id);
     await this.keepFaces(keep, removed, item);
 
-    const albums = await this.repeatsRepository.getAlbums([keep.id, ...removedIds]);
+    item.albums.push(...(await this.keepAlbums(root, keep, removed)));
+  }
+
+  /** Puts the kept photo in the albums of the removed copies, except those of their folders */
+  async keepAlbums(root: string, keep: RepeatRow, removed: RepeatRow[]): Promise<string[]> {
+    const added: string[] = [];
+    const albums = await this.repeatsRepository.getAlbums([keep.id, ...removed.map(({ id }) => id)]);
     const own = new Set(albums.filter(({ assetId }) => assetId === keep.id).map(({ id }) => id));
     for (const { assetId, id, name, ownerId } of albums) {
       const source = removed.find((row) => row.id === assetId);
@@ -610,8 +615,9 @@ export class RepeatsService extends BaseService {
       }
       own.add(id);
       await this.albumRepository.addAssetIds(id, [keep.id]);
-      item.albums.push(id);
+      added.push(id);
     }
+    return added;
   }
 
   private async keepFaces(keep: RepeatRow, removed: RepeatRow[], item: RepeatItem) {
@@ -710,7 +716,7 @@ export class RepeatsService extends BaseService {
   }
 
   /** The trash may be on another volume, where moving is copying: the dates of the file have to survive */
-  private async moveFile(source: string, target: string) {
+  async moveFile(source: string, target: string) {
     const { atime, mtime } = await stat(source);
     await this.folders.moveFile(source, target);
     await utimes(target, atime, mtime);
@@ -884,7 +890,7 @@ export const parseRepeatQuery = (query: Record<string, unknown>): RepeatQuery =>
   };
 };
 
-const toFieldValues = (row: RepeatRow, hasFileDate: boolean) => ({
+export const toFieldValues = (row: RepeatRow, hasFileDate: boolean) => ({
   id: row.id,
   hasFileDate: hasFileDate || !!row.lockedProperties?.includes('dateTimeOriginal'),
   dateTimeOriginal: row.dateTimeOriginal ? new Date(row.dateTimeOriginal as unknown as string).toISOString() : null,

@@ -1,0 +1,82 @@
+import { request } from '#lib/folder-permissions/api.ts';
+
+export type FrameMatrix = number[][];
+
+/** The first old photo is the one that is replaced. The others are more copies of it */
+export type ReplacementRequest = { newPath: string; old: { path: string; matrix: FrameMatrix }[] };
+
+export type ReplacementProblem =
+  'missing-new' | 'missing-old' | 'ambiguous' | 'format' | 'edited' | 'smaller' | 'failed';
+
+export type ReplacementPhoto = {
+  id: string;
+  folder: string;
+  name: string;
+  width: number | null;
+  height: number | null;
+};
+
+export type ReplacementPreview = {
+  newPath: string;
+  oldPath: string;
+  problem?: ReplacementProblem;
+  missing: string[];
+  fresh?: ReplacementPhoto;
+  old?: ReplacementPhoto;
+  others: ReplacementPhoto[];
+  /** Left, top, right and bottom, from 0 to 1 */
+  faces: { name: string; before: number[]; after: number[] | null }[];
+  addedPeople: string[];
+  likeness: number | null;
+  date: string | null;
+  timeZone: string | null;
+  hasDate: boolean;
+  description: string | null;
+  rating: number | null;
+  latitude: number | null;
+  longitude: number | null;
+  tags: string[];
+};
+
+export type ReplacementResult = {
+  replaced: { newPath: string; id: string }[];
+  skipped: { newPath: string; reason: ReplacementProblem }[];
+};
+
+export const previewReplacements = (items: ReplacementRequest[]) =>
+  request<ReplacementPreview[]>('replacement/preview', { method: 'POST', body: JSON.stringify({ items }) });
+
+/** The requests with the same batch are undone together */
+export const replacePhotos = (items: ReplacementRequest[], batch: string) =>
+  request<ReplacementResult>('replacement', { method: 'POST', body: JSON.stringify({ items, batch }) });
+
+type ListedPair = { vieja?: unknown; nueva?: unknown; principal?: unknown; matriz_vieja_a_nueva?: unknown };
+
+/** Reads the list of pairs, with one line for each old photo */
+export const parsePairList = (text: string): ReplacementRequest[] => {
+  const content = JSON.parse(text) as ListedPair[] | { parejas?: ListedPair[] };
+  const pairs = Array.isArray(content) ? content : content.parejas;
+  if (!Array.isArray(pairs) || pairs.length === 0) {
+    throw new TypeError('Expected a list of pairs');
+  }
+  const requests = new Map<string, ReplacementRequest>();
+  for (const { vieja, nueva, principal, matriz_vieja_a_nueva: matrix } of pairs) {
+    if (typeof vieja !== 'string' || typeof nueva !== 'string' || !Array.isArray(matrix)) {
+      throw new TypeError('Expected the old photo, the new one and how to go from one to the other');
+    }
+    const { old } = requests.get(nueva) ?? { old: [] };
+    const photo = { path: vieja, matrix: matrix as FrameMatrix };
+    requests.set(nueva, { newPath: nueva, old: principal === true ? [photo, ...old] : [...old, photo] });
+  }
+  return [...requests.values()];
+};
+
+/** Under this, the two photos may not be the same */
+const MIN_LIKENESS = 0.5;
+
+export const isUnlike = ({ likeness }: ReplacementPreview) => likeness !== null && likeness < MIN_LIKENESS;
+
+export const getLostNames = ({ faces }: ReplacementPreview) =>
+  faces.filter(({ after }) => after === null).map(({ name }) => name);
+
+export const isDoubtful = (preview: ReplacementPreview) => isUnlike(preview) || getLostNames(preview).length > 0;
