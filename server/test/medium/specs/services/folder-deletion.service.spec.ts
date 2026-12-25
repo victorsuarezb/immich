@@ -1,7 +1,7 @@
 import { Reflector } from '@nestjs/core';
 import { Kysely } from 'kysely';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { StorageCore } from 'src/cores/storage.core.js';
@@ -13,6 +13,8 @@ import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.rep
 import { FolderMetadataRepository } from 'src/folder-permissions/file-metadata.repository.js';
 import { FolderMetadataService } from 'src/folder-permissions/file-metadata.service.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
+import { FolderRenameRepository } from 'src/folder-permissions/folder-rename.repository.js';
+import { FolderRenameService } from 'src/folder-permissions/folder-rename.service.js';
 import { RepeatsRepository } from 'src/folder-permissions/repeats.repository.js';
 import { RepeatsService } from 'src/folder-permissions/repeats.service.js';
 import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
@@ -86,12 +88,15 @@ const setup = async () => {
   const { ctx: context, sut } = newMediumService(FolderDeletionService, options);
   Object.assign(sut, { folders, repeats, metadataWriter: writer });
   sut.onAppBootstrap();
+  const { ctx: renameContext, sut: renamer } = newMediumService(FolderRenameService, options);
+  Object.assign(renamer, { folders, metadataWriter: writer, renameRepository: new FolderRenameRepository(database) });
   const { ctx: libraryContext, sut: scanner } = newMediumService(LibraryService, options);
 
-  for (const item of [ctx, repeatsContext, context, libraryContext]) {
+  for (const item of [ctx, repeatsContext, context, renameContext, libraryContext]) {
     item.getMock(EventRepository).emit.mockResolvedValue();
     item.getMock(JobRepository).queue.mockResolvedValue();
     item.getMock(JobRepository).queueAll.mockResolvedValue();
+    item.getMock(JobRepository).getJobCounts.mockResolvedValue({ active: 0, waiting: 0, delayed: 0 } as any);
   }
 
   const { user: admin } = await ctx.newUser({ isAdmin: true, name: 'Víctor' });
@@ -146,7 +151,7 @@ const setup = async () => {
       job.name === JobName.LibrarySyncFiles ? (job.data as { paths: string[] }).paths : [],
     );
   };
-  return { ctx, context, sut, repeats, writer, folders, auth, newPhoto, getAsset, getCover, scan };
+  return { ctx, context, sut, renamer, repeats, writer, folders, auth, newPhoto, getAsset, getCover, scan };
 };
 
 beforeAll(async () => {
@@ -229,6 +234,27 @@ describe(FolderDeletionService.name, () => {
     await expect(getAsset(photo.id)).resolves.toMatchObject({ status: AssetStatus.Active, deletedAt: null });
     await expect(folders.undoChange(auth, change.at)).rejects.toThrow('already undone');
     await expect(folders.redoChange(auth, change.at)).rejects.toThrow('Select the photos again');
+  });
+
+  it('brings a photo back to its folder when the folder has another name now', async () => {
+    const { ctx, sut, renamer, folders, auth, newPhoto, getAsset, scan } = await setup();
+    const photo = await newPhoto('Navidades/Casa/a.jpg');
+    const other = await newPhoto('Navidades/Casa/b.jpg');
+    await writeFile(`${photo.path}.xmp`, 'sidecar');
+    await ctx.newAssetFile({ assetId: photo.id, type: AssetFileType.Sidecar, path: `${photo.path}.xmp` });
+    await sut.delete(auth, { assetIds: [photo.id] });
+    const [change] = await folders.getChanges();
+    await renamer.rename(auth, { folder: 'Navidades/Casa', name: 'Casa del a\u{F1}o 90' });
+
+    await expect(folders.undoChange(auth, change.at)).resolves.toEqual({ restored: 1 });
+
+    const folder = join(root, 'Navidades/Casa del a\u{F1}o 90');
+    await expect(getAsset(photo.id)).resolves.toMatchObject({ originalPath: join(folder, 'a.jpg'), deletedAt: null });
+    await expect(getAsset(other.id)).resolves.toMatchObject({ originalPath: join(folder, 'b.jpg') });
+    const files = await readdir(folder);
+    expect(files.toSorted()).toEqual(['a.jpg', 'a.jpg.xmp', 'b.jpg']);
+    expect(existsSync(join(root, 'Navidades/Casa'))).toBe(false);
+    await expect(scan()).resolves.toEqual([]);
   });
 
   it('tells about the RAW files with the same name and leaves them, with their .xmp', async () => {

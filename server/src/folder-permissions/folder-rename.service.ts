@@ -6,7 +6,7 @@ import { AuthDto } from 'src/dtos/auth.dto.js';
 import { ImmichWorker, QueueName } from 'src/enum.js';
 import { isUnitEmail } from 'src/folder-permissions/applier-plan.js';
 import { ChangeEntry, REDO_METHOD, UNDO_METHOD } from 'src/folder-permissions/change-log.js';
-import { cleanFolderName, toRelativeFolder } from 'src/folder-permissions/contributions.js';
+import { cleanWrittenName, toRelativeFolder } from 'src/folder-permissions/contributions.js';
 import { FolderMetadataService } from 'src/folder-permissions/file-metadata.service.js';
 import {
   FOLDER_RIGHTS_RESOURCE,
@@ -62,7 +62,7 @@ export class FolderRenameService extends BaseService {
   async rename(auth: AuthDto, body: unknown) {
     const { folder, name } = (body ?? {}) as Record<string, unknown>;
     const from = typeof folder === 'string' ? toRelativeFolder(folder) : '';
-    const wanted = typeof name === 'string' ? cleanFolderName(name) : '';
+    const wanted = typeof name === 'string' ? cleanWrittenName(name) : '';
     if (!from || !wanted) {
       throw new BadRequestException(RenameProblem.Invalid);
     }

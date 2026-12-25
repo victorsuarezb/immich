@@ -22,12 +22,17 @@ export type ContributionBody = { folder: string; files: string[] };
 
 const removeAccents = (value: string) => value.normalize('NFD').replaceAll(/\p{Diacritic}/gu, '');
 
-export const cleanFolderName = (value: string) =>
-  removeAccents(value)
+const cleanName = (value: string) =>
+  value
     .replaceAll(/[\\/:*?"<>|\p{Cc}]/gu, ' ')
     .replaceAll(/\s+/g, ' ')
     .replace(/^[\s.]+/, '')
     .replace(/[\s.]+$/, '');
+
+export const cleanFolderName = (value: string) => cleanName(removeAccents(value));
+
+/** The name that someone wrote for a folder of the archive, with its accents */
+export const cleanWrittenName = (value: string) => cleanName(value.normalize('NFC'));
 
 export const toFolderName = (name: string, email: string) =>
   cleanFolderName(name) || cleanFolderName(email.split('@', 1)[0]) || 'Familia';

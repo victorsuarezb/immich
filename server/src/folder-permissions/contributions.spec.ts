@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addInboxUnits,
+  cleanWrittenName,
   getFreeFileName,
   isSafeFileName,
   toFileName,
@@ -15,6 +16,11 @@ describe('contributions', () => {
     expect(toFolderName('  Pepe / "El Tío"  ', 'x@x.com')).toBe('Pepe El Tio');
     expect(toFolderName('', 'tia.carmen@x.com')).toBe('tia.carmen');
     expect(toFolderName('..', '@x.com')).toBe('Familia');
+  });
+
+  it('keeps the accents of the names that someone writes for a folder', () => {
+    expect(cleanWrittenName(' 1994  Cumplean\u{303}os / Se\u{301}tif. ')).toBe('1994 Cumplea\u{F1}os S\u{E9}tif');
+    expect(cleanWrittenName('../')).toBe('');
   });
 
   it('keeps only the file name that was sent', () => {

@@ -80,6 +80,7 @@ import {
   MoveStep,
   addInboxUnits,
   cleanFolderName,
+  cleanWrittenName,
   fromFolderViewPath,
   getFreeFileName,
   getInboxPath,
@@ -1996,7 +1997,7 @@ export class FolderPermissionsService extends BaseService {
     }
     const from = toRelativeFolder(source);
     const parent = toRelativeFolder(folder);
-    const folderName = cleanFolderName(name?.trim() || posix.basename(from));
+    const folderName = name?.trim() ? cleanWrittenName(name) : posix.basename(from);
     if (!from || !parent || !folderName) {
       throw new BadRequestException('Choose a folder inside the archive');
     }

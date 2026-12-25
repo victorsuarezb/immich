@@ -12,6 +12,8 @@ import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.rep
 import { FolderMetadataRepository } from 'src/folder-permissions/file-metadata.repository.js';
 import { FolderMetadataService } from 'src/folder-permissions/file-metadata.service.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
+import { FolderRenameRepository } from 'src/folder-permissions/folder-rename.repository.js';
+import { FolderRenameService } from 'src/folder-permissions/folder-rename.service.js';
 import { RepeatsRepository } from 'src/folder-permissions/repeats.repository.js';
 import { RepeatsService } from 'src/folder-permissions/repeats.service.js';
 import { FolderReplacementAdminController } from 'src/folder-permissions/replacement.controller.js';
@@ -117,10 +119,12 @@ const setup = async () => {
   const replacementRepository = new FolderReplacementRepository(database);
   Object.assign(sut, { folders, repeats, metadataWriter: writer, exifFileRepository: exiftool, replacementRepository });
   sut.onAppBootstrap();
+  const { ctx: renameContext, sut: renamer } = newMediumService(FolderRenameService, options);
+  Object.assign(renamer, { folders, metadataWriter: writer, renameRepository: new FolderRenameRepository(database) });
   const { ctx: metadataContext, sut: metadata } = newMediumService(MetadataService, options);
   const { ctx: libraryContext, sut: scanner } = newMediumService(LibraryService, options);
 
-  for (const item of [ctx, repeatsContext, context, metadataContext, writerContext, libraryContext]) {
+  for (const item of [ctx, repeatsContext, context, renameContext, metadataContext, writerContext, libraryContext]) {
     item.getMock(EventRepository).emit.mockResolvedValue();
     item.getMock(JobRepository).queue.mockResolvedValue();
     item.getMock(JobRepository).queueAll.mockResolvedValue();
@@ -221,7 +225,22 @@ const setup = async () => {
       job.name === JobName.LibrarySyncFiles ? (job.data as { paths: string[] }).paths : [],
     );
   };
-  return { ctx, context, sut, writer, folders, auth, newPhoto, newFace, read, getAsset, getData, getCover, scan };
+  return {
+    ctx,
+    context,
+    sut,
+    renamer,
+    writer,
+    folders,
+    auth,
+    newPhoto,
+    newFace,
+    read,
+    getAsset,
+    getData,
+    getCover,
+    scan,
+  };
 };
 
 beforeAll(async () => {
@@ -378,6 +397,51 @@ describe(FolderReplacementService.name, () => {
     await expect(repeatedFaces(ana.personGroupId)).resolves.toBe(1);
     await expect(scan()).resolves.toEqual([]);
     await expect(folders.redoChange(auth, change.at)).rejects.toThrow('Open the list');
+  });
+
+  it('puts the old photos back when their folders have other names now', async () => {
+    const { sut, renamer, folders, auth, newPhoto, getAsset, scan } = await setup();
+    for (const name of ['Navidades/Casa', 'Cena/Copias', 'Camera Scan/Rollo']) {
+      await mkdir(join(root, name));
+    }
+    const old = await newPhoto('Navidades/Casa/Scan_1.JPG', { width: 1800, height: 1200 });
+    const copy = await newPhoto('Cena/Copias/Scan10007.JPG', { width: 900, height: 600 });
+    const fresh = await newPhoto('Camera Scan/Rollo/CAM_SCAN_1.jpg', { width: 6000, height: 4000 });
+    await newPhoto('Cena/Copias/otra.jpg', { width: 900, height: 600 });
+    await newPhoto('Camera Scan/Rollo/otra.jpg', { width: 900, height: 600 });
+    const file = await readFile(old.path);
+    const { replaced } = await sut.replace(auth, {
+      items: [
+        {
+          newPath: 'Camera Scan/Rollo/CAM_SCAN_1.jpg',
+          old: [
+            { path: 'Navidades/Casa/Scan_1.JPG', matrix: mirrored },
+            { path: 'Cena/Copias/Scan10007.JPG', matrix: mirrored },
+          ],
+        },
+      ],
+    });
+    expect(replaced).toHaveLength(1);
+    const [change] = await folders.getChanges();
+    await renamer.rename(auth, { folder: 'Navidades/Casa', name: 'Casa 2' });
+    await renamer.rename(auth, { folder: 'Cena/Copias', name: 'Copias 2' });
+    await renamer.rename(auth, { folder: 'Camera Scan/Rollo', name: 'Rollo 2' });
+
+    await expect(folders.undoChange(auth, change.at)).resolves.toEqual({ restored: 1 });
+
+    await expect(readFile(join(root, 'Navidades/Casa 2/Scan_1.JPG'))).resolves.toEqual(file);
+    for (const [id, path] of [
+      [old.id, 'Navidades/Casa 2/Scan_1.JPG'],
+      [copy.id, 'Cena/Copias 2/Scan10007.JPG'],
+      [fresh.id, 'Camera Scan/Rollo 2/CAM_SCAN_1.jpg'],
+    ]) {
+      await expect(getAsset(id)).resolves.toMatchObject({ originalPath: join(root, path), deletedAt: null });
+      expect(existsSync(join(root, path))).toBe(true);
+    }
+    for (const path of ['Navidades/Casa', 'Cena/Copias', 'Camera Scan/Rollo']) {
+      expect(existsSync(join(root, path))).toBe(false);
+    }
+    await expect(scan()).resolves.toEqual([]);
   });
 
   it('does not give the day of the scan to a photo without a date', async () => {
