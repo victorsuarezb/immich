@@ -109,6 +109,7 @@
     <ActionButton action={Actions.Edit} />
     <ActionButton action={Actions.RotateLeft} />
     <ActionButton action={Actions.RotateRight} />
+    <ActionButton action={Actions.Mirror} />
     <ActionButton action={Actions.Trash} />
     <ActionButton action={Actions.DeleteFromFolder} />
     <ActionButton action={Actions.PermanentlyDelete} />

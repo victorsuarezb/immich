@@ -65,12 +65,16 @@ describe('ChangesList', () => {
   it('says which way the photos were rotated and how many', async () => {
     const body = { angle: 270, assetIds: ['a', 'b', 'c'] };
     const rotation = { method: 'ROTATE', fields: ['rotation'], assetIds: [], body };
-    fetchMock.mockResolvedValue(Response.json([change('2026-12-10T10:00:00.000Z', rotation)]));
+    const mirror = { ...rotation, body: { mirror: true, assetIds: ['a', 'b'] } };
+    fetchMock.mockResolvedValue(
+      Response.json([change('2026-12-10T10:00:00.000Z', rotation), change('2026-12-10T09:00:00.000Z', mirror)]),
+    );
     const screen = await render(ChangesList, { text: getFolderPermissionsText('es') });
 
     await expect.element(screen.getByText('fotos giradas a la izquierda')).toBeVisible();
+    await expect.element(screen.getByText('fotos volteadas (espejo)')).toBeVisible();
     await expect.element(screen.getByRole('cell', { name: '3', exact: true })).toBeVisible();
-    await expect.element(screen.getByRole('button', { name: 'Deshacer' })).toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Deshacer' }).first()).toBeVisible();
   });
 
   it('names the repeated copies that were removed and does not offer to redo it', async () => {

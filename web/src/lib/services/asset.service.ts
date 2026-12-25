@@ -3,7 +3,7 @@ import FolderTagModal from '#lib/folder-permissions/FolderTagModal.svelte';
 import MoveToFolderModal from '#lib/folder-permissions/MoveToFolderModal.svelte';
 import { deleteFromFolders, getDeletable } from '#lib/folder-permissions/deletion.ts';
 import { handleMovedAssets } from '#lib/folder-permissions/moved-assets.ts';
-import { canRotate, rotateAssets, type RotationAngle } from '#lib/folder-permissions/rotation.ts';
+import { canRotate, rotateAssets, type PhotoTurn } from '#lib/folder-permissions/rotation.ts';
 import { getFolderPermissionsText } from '#lib/folder-permissions/text.ts';
 import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
 import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
@@ -64,6 +64,7 @@ import {
   mdiDownload,
   mdiDownloadBox,
   mdiFaceRecognition,
+  mdiFlipHorizontal,
   mdiFolderMoveOutline,
   mdiHeadSyncOutline,
   mdiHeart,
@@ -95,11 +96,13 @@ import { DateTime } from 'luxon';
 import { locale, type MessageFormatter } from 'svelte-i18n';
 import { get } from 'svelte/store';
 
-const getRotationLabel = (angle: RotationAngle) => {
+const getRotationLabel = (turn: PhotoTurn) => {
   const text = getFolderPermissionsText(get(locale));
-  return angle === 270
-    ? { title: text.rotate_left, icon: mdiRotateLeft }
-    : { title: text.rotate_right, icon: mdiRotateRight };
+  return {
+    90: { title: text.rotate_right, icon: mdiRotateRight },
+    270: { title: text.rotate_left, icon: mdiRotateLeft },
+    mirror: { title: text.mirror, icon: mdiFlipHorizontal },
+  }[turn];
 };
 
 export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseDto) => {
@@ -240,11 +243,14 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
     },
   };
 
-  const getRotateAction = (angle: RotationAngle): ActionItem => ({
-    ...getRotationLabel(angle),
-    $if: () => authManager.authenticated && canRotate(assetMultiSelectManager.assets, authManager.user.id),
+  const getRotateAction = (turn: PhotoTurn): ActionItem => ({
+    ...getRotationLabel(turn),
+    $if: () =>
+      authManager.authenticated &&
+      canRotate(assetMultiSelectManager.assets, authManager.user.id) &&
+      (turn !== 'mirror' || assetMultiSelectManager.assets.some(({ isImage }) => isImage)),
     onAction: async () => {
-      if (await rotateAssets(assetIds, angle)) {
+      if (await rotateAssets(assetIds, turn)) {
         assetMultiSelectManager.clear();
       }
     },
@@ -303,6 +309,7 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
     MoveToFolder,
     RotateLeft: getRotateAction(270),
     RotateRight: getRotateAction(90),
+    Mirror: getRotateAction('mirror'),
     DeleteFromFolder,
     Unarchive,
     Unfavorite,
@@ -500,11 +507,16 @@ export const getAssetActions = (
     shortcuts: [{ key: 'e' }],
   };
 
-  const getRotateAction = (angle: RotationAngle): ActionItem => ({
-    ...getRotationLabel(angle),
-    $if: () => !!authUser && !sharedLink && !asset.isTrashed && canRotate([asset], authUser.id),
+  const getRotateAction = (turn: PhotoTurn): ActionItem => ({
+    ...getRotationLabel(turn),
+    $if: () =>
+      !!authUser &&
+      !sharedLink &&
+      !asset.isTrashed &&
+      canRotate([asset], authUser.id) &&
+      (turn !== 'mirror' || asset.type === AssetTypeEnum.Image),
     onAction: async () => {
-      await rotateAssets([asset.id], angle);
+      await rotateAssets([asset.id], turn);
     },
   });
 
@@ -640,6 +652,7 @@ export const getAssetActions = (
     Edit,
     RotateLeft: getRotateAction(270),
     RotateRight: getRotateAction(90),
+    Mirror: getRotateAction('mirror'),
     Trash,
     DeleteFromFolder,
     PermanentlyDelete,

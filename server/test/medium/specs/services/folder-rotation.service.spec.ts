@@ -2,7 +2,7 @@ import { Kysely } from 'kysely';
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { AssetFileType, AssetType, AssetVisibility, JobName } from 'src/enum.js';
+import { AssetFileType, AssetType, AssetVisibility, ExifOrientation, JobName } from 'src/enum.js';
 import { FolderPermissionsAssetRepository } from 'src/folder-permissions/asset.repository.js';
 import { FolderExifRepository } from 'src/folder-permissions/exif-file.repository.js';
 import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
@@ -10,6 +10,7 @@ import { FolderMetadataRepository } from 'src/folder-permissions/file-metadata.r
 import { FolderMetadataService } from 'src/folder-permissions/file-metadata.service.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
 import { hashImageContent } from 'src/folder-permissions/image-content.js';
+import { Box, rotateBox } from 'src/folder-permissions/rotation.js';
 import { FolderRotationRepository } from 'src/folder-permissions/rotation.repository.js';
 import { FolderRotationService } from 'src/folder-permissions/rotation.service.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
@@ -293,6 +294,68 @@ describe(FolderRotationService.name, () => {
     await expect(folders.redoChange(admin, change.at)).resolves.toEqual({ restored: 1 });
     await expect(readOrientation(path)).resolves.toBe(6);
     await expect(getAsset(id)).resolves.toMatchObject({ width: 600, height: 800, orientation: '6' });
+  });
+
+  it('mirrors a slide scanned backwards, and undoes each change without losing the later ones', async () => {
+    const { sut, folders, editor, admin, newFile, newFace, getAsset, getFaces, scan, writer } = await setup();
+    const { id, path } = await newFile('slide.jpg', jpeg);
+    await newFace(id, 'Abuela');
+    const pixels = await hashImageContent(path);
+    await expect(writer.run('manual')).resolves.toMatchObject({ failed: 0 });
+    const getState = async () => {
+      const [{ width, height, orientation }, [face]] = await Promise.all([getAsset(id), getFaces(id)]);
+      const { boundingBoxX1: x1, boundingBoxY1: y1, boundingBoxX2: x2, boundingBoxY2: y2 } = face;
+      expect(Number(orientation)).toBe(await readOrientation(path));
+      return { orientation: Number(orientation), size: [width, height], face: [x1, y1, x2, y2] };
+    };
+
+    await expect(sut.rotate(editor, { assetIds: [id], mirror: true })).resolves.toMatchObject({ rotated: 1 });
+    const mirrored = { orientation: 2, size: [800, 600], face: [600, 50, 700, 170] };
+    await expect(getState()).resolves.toEqual(mirrored);
+    await expect(hashImageContent(path)).resolves.toEqual(pixels);
+
+    await sut.rotate(editor, { assetIds: [id], angle: 90 });
+    await expect(getState()).resolves.toEqual({ orientation: 7, size: [600, 800], face: [430, 600, 550, 700] });
+    await expect(writer.run('nightly')).resolves.toMatchObject({ written: 0, failed: 0 });
+    await expect(scan()).resolves.toEqual([]);
+
+    const [rotation, mirror] = await folders.getChanges();
+    expect(mirror).toMatchObject({ method: 'ROTATE', fields: ['rotation'], body: { mirror: true, assetIds: [id] } });
+    await folders.undoChange(admin, mirror.at);
+    await expect(getState()).resolves.toEqual({ orientation: 6, size: [600, 800], face: [430, 100, 550, 200] });
+    await folders.redoChange(admin, mirror.at);
+    await expect(getState()).resolves.toMatchObject({ orientation: 7 });
+    await folders.undoChange(admin, rotation.at);
+    await expect(getState()).resolves.toEqual(mirrored);
+  });
+
+  it('turns the faces in the database as in the code', async () => {
+    const { sut, newFile, newFace, getFaces } = await setup();
+    const { id } = await newFile('a.jpg', jpeg);
+    await newFace(id, 'Abuela');
+    let box: Box = { x1: 100, y1: 50, x2: 200, y2: 170, imageWidth: 800, imageHeight: 600 };
+    for (const orientation of [2, 3, 4, 5, 6, 7, 8] as ExifOrientation[]) {
+      await sut.rotationRepository.saveRotation(id, orientation, { orientation, size: 1, modifiedAt: new Date() });
+      box = rotateBox(box, orientation);
+      const [face] = await getFaces(id);
+      expect({ ...box }).toEqual({
+        x1: face.boundingBoxX1,
+        y1: face.boundingBoxY1,
+        x2: face.boundingBoxX2,
+        y2: face.boundingBoxY2,
+        imageWidth: face.imageWidth,
+        imageHeight: face.imageHeight,
+      });
+    }
+  });
+
+  it('does not mirror videos', async () => {
+    const { sut, editor, newFile } = await setup();
+    const { id, path } = await newFile('v.mp4', video, { type: AssetType.Video });
+    const skipped = [{ id, reason: 'format' }];
+    await expect(sut.rotate(editor, { assetIds: [id], mirror: true })).resolves.toMatchObject({ rotated: 0, skipped });
+    await expect(readFile(path)).resolves.toEqual(video);
+    await expect(sut.rotate(editor, { assetIds: [id], mirror: true, angle: 90 })).rejects.toThrow('mirror');
   });
 
   it('leaves nothing to write at night, and the names in the file stay on their faces', async () => {

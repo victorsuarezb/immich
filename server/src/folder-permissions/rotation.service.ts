@@ -3,8 +3,8 @@ import { stat, utimes } from 'node:fs/promises';
 import { OnEvent } from 'src/decorators.js';
 import { mapAsset } from 'src/dtos/asset-response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
-import { AssetType, AssetVisibility, ImmichWorker, JobName } from 'src/enum.js';
-import { ChangeSummary, REDO_METHOD, UNDO_METHOD } from 'src/folder-permissions/change-log.js';
+import { AssetType, AssetVisibility, ExifOrientation, ImmichWorker, JobName } from 'src/enum.js';
+import { ChangeSummary, REDO_METHOD, UNDO_METHOD, summarizeChanges } from 'src/folder-permissions/change-log.js';
 import { FolderExifRepository } from 'src/folder-permissions/exif-file.repository.js';
 import { FolderMetadataService } from 'src/folder-permissions/file-metadata.service.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
@@ -13,16 +13,17 @@ import {
   Box,
   ROTATE_METHOD,
   ROTATION_TAGS,
-  RotationAngle,
   RotationBody,
   RotationSkipReason,
   UnsupportedRotationError,
-  getOppositeAngle,
+  getOppositeTurn,
   getOverlap,
+  getTurnBelow,
   isRotationAngle,
   planImageRotation,
   rotateOrientation,
   rotateVideoFile,
+  toTurn,
 } from 'src/folder-permissions/rotation.js';
 import { FolderRotationRepository, RotatedFile, RotationAsset } from 'src/folder-permissions/rotation.repository.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
@@ -75,17 +76,19 @@ export class FolderRotationService extends BaseService {
   }
 
   async rotate(auth: AuthDto, body: unknown): Promise<RotationResult> {
-    const { assetIds, angle } = (body ?? {}) as Record<string, unknown>;
+    const { assetIds, angle, mirror } = (body ?? {}) as Record<string, unknown>;
     if (
-      !isRotationAngle(angle) ||
+      (mirror === true ? angle !== undefined : mirror !== undefined || !isRotationAngle(angle)) ||
       !Array.isArray(assetIds) ||
       assetIds.length === 0 ||
       assetIds.length > 1000 ||
       assetIds.some((id) => typeof id !== 'string' || !UUID.test(id))
     ) {
-      throw new BadRequestException('Expected up to 1000 photos and an angle of 90, 180 or 270');
+      throw new BadRequestException('Expected up to 1000 photos and an angle of 90, 180 or 270, or to mirror them');
     }
 
+    const change = (mirror ? { mirror } : { angle }) as Omit<RotationBody, 'assetIds'>;
+    const turn = toTurn(change);
     const ids = [...new Set(assetIds as string[])];
     const assets = await this.rotationRepository.getAssets(ids);
     const editable = await this.folders.getEditableOwnerIds(auth.user.id);
@@ -99,7 +102,7 @@ export class FolderRotationService extends BaseService {
     for (const id of ids) {
       const reason = await this.getSkipReason(
         assets.find((asset) => asset.id === id),
-        angle,
+        turn,
       );
       if (reason) {
         skipped.push({ id, reason });
@@ -112,10 +115,9 @@ export class FolderRotationService extends BaseService {
     }
 
     const work = this.enqueue(async () => {
-      const { rotatedIds, failedIds } = await this.rotateAssets(rotatable, angle);
+      const { rotatedIds, failedIds } = await this.rotateAssets(rotatable, () => turn);
       if (rotatedIds.length > 0) {
         const rotated = new Set(rotatedIds);
-        const change: RotationBody = { angle, assetIds: rotatedIds };
         await this.folders.appendChange({
           at: new Date().toISOString(),
           userId: auth.user.id,
@@ -123,7 +125,7 @@ export class FolderRotationService extends BaseService {
           ownerId: assets.find(({ id }) => rotated.has(id))!.ownerId,
           method: ROTATE_METHOD,
           path: '',
-          body: change,
+          body: { ...change, assetIds: rotatedIds },
           before: [],
         });
       }
@@ -138,7 +140,7 @@ export class FolderRotationService extends BaseService {
 
   /** Undoes a rotation or, when it was undone, does it again. Later rotations of the same photos stay */
   async restore(auth: AuthDto, change: ChangeSummary, undo?: ChangeSummary): Promise<{ restored: number }> {
-    const { angle } = change.body as RotationBody;
+    const { angle, mirror } = change.body as RotationBody;
     const { assetIds } = (undo ?? change).body as RotationBody;
     if (this.restoring.has(change.at)) {
       throw new ConflictException('This change is still being undone');
@@ -146,11 +148,15 @@ export class FolderRotationService extends BaseService {
     await this.requireIdleFiles();
     this.restoring.add(change.at);
     const work = this.enqueue(async () => {
-      const { rotatedIds } = await this.rotateAssets(assetIds, undo ? angle : getOppositeAngle(angle));
+      const turn = toTurn({ angle, mirror });
+      const later = await this.getLaterTurns(change.at);
+      const { rotatedIds } = await this.rotateAssets(assetIds, (id) =>
+        getTurnBelow(undo ? turn : getOppositeTurn(turn), later.get(id) ?? []),
+      );
       if (rotatedIds.length === 0) {
         throw new BadRequestException('The photos could not be rotated, see the server log');
       }
-      const body: RotationBody = { angle, assetIds: rotatedIds };
+      const body: RotationBody = { ...(mirror ? { mirror } : { angle }), assetIds: rotatedIds };
       await this.folders.appendChange({
         at: new Date().toISOString(),
         userId: auth.user.id,
@@ -165,6 +171,22 @@ export class FolderRotationService extends BaseService {
       return { restored: rotatedIds.length };
     }).finally(() => this.restoring.delete(change.at));
     return this.waitFor(work, { restored: assetIds.length });
+  }
+
+  /** The rotations after a change that are still there, by photo */
+  private async getLaterTurns(at: string) {
+    const changes = summarizeChanges(await this.folders.readChanges());
+    const later = new Map<string, ExifOrientation[]>();
+    for (const { fields, undone, body } of changes.slice(changes.findIndex((change) => change.at === at) + 1)) {
+      if (undone || !fields.includes('rotation')) {
+        continue;
+      }
+      const { assetIds, ...change } = body as RotationBody;
+      for (const id of assetIds) {
+        later.set(id, [...(later.get(id) ?? []), toTurn(change)]);
+      }
+    }
+    return later;
   }
 
   private async requireIdleFiles() {
@@ -196,7 +218,7 @@ export class FolderRotationService extends BaseService {
 
   private async getSkipReason(
     asset: RotationAsset | undefined,
-    angle: RotationAngle,
+    turn: ExifOrientation,
   ): Promise<RotationSkipReason | undefined> {
     if (!asset) {
       return 'missing';
@@ -208,7 +230,7 @@ export class FolderRotationService extends BaseService {
       return 'edited';
     }
     try {
-      await this.rotateFile(asset, angle, { dryRun: true });
+      await this.rotateFile(asset, turn, { dryRun: true });
     } catch (error) {
       if (error instanceof UnsupportedRotationError) {
         return 'format';
@@ -221,21 +243,22 @@ export class FolderRotationService extends BaseService {
     }
   }
 
-  private async rotateAssets(ids: string[], angle: RotationAngle) {
+  private async rotateAssets(ids: string[], getTurn: (id: string) => ExifOrientation) {
     const assets = await this.rotationRepository.getAssets(ids);
     const rotatedIds: string[] = [];
     const ownerIds = new Set<string>();
     for (const asset of assets) {
+      const turn = getTurn(asset.id);
       try {
         await this.requireIdleFiles();
-        await this.rotateAsset(asset, angle);
+        await this.rotateAsset(asset, turn);
       } catch (error) {
         this.logger.error(`Folder rotation: could not rotate ${asset.originalPath}: ${(error as Error).message}`);
         continue;
       }
       rotatedIds.push(asset.id);
       ownerIds.add(asset.ownerId);
-      await this.rotateMotion(asset, angle);
+      await this.rotateMotion(asset, turn);
       await this.jobRepository.queue({ name: JobName.AssetGenerateThumbnails, data: { id: asset.id, source: 'edit' } });
     }
     this.resourceRepository.send({ userIds: [...ownerIds], changed: [Resource.faces()] });
@@ -243,36 +266,36 @@ export class FolderRotationService extends BaseService {
     return { rotatedIds, failedIds: ids.filter((id) => !done.has(id)) };
   }
 
-  private async rotateAsset(asset: RotationAsset, angle: RotationAngle) {
+  private async rotateAsset(asset: RotationAsset, turn: ExifOrientation) {
     const { atime, mtime } = await stat(asset.originalPath);
-    const { orientation } = await this.rotateFile(asset, angle);
+    const { orientation } = await this.rotateFile(asset, turn);
     try {
       await this.rotateSidecar(asset, orientation);
       // A second later: backups notice the change, and photos without a date stay where they were
       await utimes(asset.originalPath, atime, new Date(mtime.getTime() + 1000));
       const { size, mtime: modifiedAt } = await stat(asset.originalPath);
       const rotated: RotatedFile = { orientation, size, modifiedAt };
-      await this.rotationRepository.saveRotation(asset.id, angle, rotated);
+      await this.rotationRepository.saveRotation(asset.id, turn, rotated);
     } catch (error) {
-      const previous = await this.rotateFile(asset, getOppositeAngle(angle));
+      const previous = await this.rotateFile(asset, getOppositeTurn(turn));
       await this.rotateSidecar(asset, previous.orientation);
       await utimes(asset.originalPath, atime, mtime);
       throw error;
     }
-    await this.rotateEncodedVideo(asset, angle);
+    await this.rotateEncodedVideo(asset, turn);
   }
 
-  private async rotateFile(asset: RotationAsset, angle: RotationAngle, options: { dryRun?: boolean } = {}) {
+  private async rotateFile(asset: RotationAsset, turn: ExifOrientation, options: { dryRun?: boolean } = {}) {
     if (asset.type === AssetType.Video) {
-      const { orientation } = await rotateVideoFile(asset.originalPath, angle, options);
-      return { orientation: orientation ?? rotateOrientation(asset.orientation, angle) };
+      const { orientation } = await rotateVideoFile(asset.originalPath, turn, options);
+      return { orientation: orientation ?? rotateOrientation(asset.orientation, turn) };
     }
 
     await stat(asset.originalPath);
     if (isRawFile(asset.originalPath)) {
       throw new UnsupportedRotationError('RAW files are never changed');
     }
-    const plan = planImageRotation(await this.exifFileRepository.read(asset.originalPath, ROTATION_TAGS), angle);
+    const plan = planImageRotation(await this.exifFileRepository.read(asset.originalPath, ROTATION_TAGS), turn);
     if (!options.dryRun) {
       await this.exifFileRepository.write(asset.originalPath, plan.tags);
       const written = await this.exifFileRepository.read(asset.originalPath, ROTATION_TAGS);
@@ -296,19 +319,19 @@ export class FolderRotationService extends BaseService {
     }
   }
 
-  private async rotateEncodedVideo({ id, encodedVideoPath }: RotationAsset, angle: RotationAngle) {
+  private async rotateEncodedVideo({ id, encodedVideoPath }: RotationAsset, turn: ExifOrientation) {
     if (!encodedVideoPath) {
       return;
     }
     try {
-      await rotateVideoFile(encodedVideoPath, angle);
+      await rotateVideoFile(encodedVideoPath, turn);
     } catch (error) {
       this.logger.warn(`Folder rotation: ${encodedVideoPath} is made again: ${(error as Error).message}`);
       await this.jobRepository.queue({ name: JobName.AssetEncodeVideo, data: { id } });
     }
   }
 
-  private async rotateMotion({ livePhotoVideoId }: RotationAsset, angle: RotationAngle) {
+  private async rotateMotion({ livePhotoVideoId }: RotationAsset, turn: ExifOrientation) {
     if (!livePhotoVideoId) {
       return;
     }
@@ -317,7 +340,7 @@ export class FolderRotationService extends BaseService {
       return;
     }
     try {
-      await this.rotateAsset(motion, angle);
+      await this.rotateAsset(motion, turn);
     } catch (error) {
       this.logger.warn(`Folder rotation: could not rotate ${motion.originalPath}: ${(error as Error).message}`);
     }

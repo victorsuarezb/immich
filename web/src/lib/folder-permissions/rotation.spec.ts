@@ -39,6 +39,20 @@ describe('rotation', () => {
     expect(warning).toHaveBeenCalledWith(expect.stringContaining('(2)'), expect.anything());
   });
 
+  it('mirrors photos', async () => {
+    const skipped = [{ id: 'b', reason: 'format' }];
+    const fetchMock = vi.fn(() => Promise.resolve(Response.json({ running: false, rotated: 1, skipped })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(rotateAssets(['a', 'b'], 'mirror')).resolves.toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ body: JSON.stringify({ assetIds: ['a', 'b'], mirror: true }) }),
+    );
+    expect(success).toHaveBeenCalledWith(expect.stringContaining('Flipped: 1'));
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('TIFF'), expect.anything());
+  });
+
   it('shows the error of the server', async () => {
     vi.stubGlobal(
       'fetch',

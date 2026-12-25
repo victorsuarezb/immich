@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import { AssetFileType, AssetType } from 'src/enum.js';
-import { Box, RotationAngle } from 'src/folder-permissions/rotation.js';
+import { AssetFileType, AssetType, ExifOrientation } from 'src/enum.js';
+import { Box, getQuarters, isMirrored } from 'src/folder-permissions/rotation.js';
 import { DB } from 'src/schema/index.js';
 
 export type RotationAsset = {
@@ -59,14 +59,14 @@ export class FolderRotationRepository {
   }
 
   /** Turns everything that is relative to the photo as it is shown, together with what was read from the file */
-  async saveRotation(assetId: string, angle: RotationAngle, { orientation, size, modifiedAt }: RotatedFile) {
-    const isSideways = angle !== 180;
+  async saveRotation(assetId: string, turn: ExifOrientation, { orientation, size, modifiedAt }: RotatedFile) {
+    const swapsSides = getQuarters(turn) % 2 === 1;
     await this.db.transaction().execute(async (tx) => {
       await tx
         .updateTable('asset')
         .set((eb) => ({
           fileModifiedAt: modifiedAt,
-          ...(isSideways && { width: eb.ref('asset.height'), height: eb.ref('asset.width') }),
+          ...(swapsSides && { width: eb.ref('asset.height'), height: eb.ref('asset.width') }),
         }))
         .where('id', '=', assetId)
         .execute();
@@ -75,7 +75,7 @@ export class FolderRotationRepository {
         .set({ orientation: String(orientation), fileSizeInByte: size, modifyDate: modifiedAt })
         .where('assetId', '=', assetId)
         .execute();
-      const [x1, y1, x2, y2, width, height] = [
+      const [left, top, right, bottom, width, height] = [
         sql<number>`"boundingBoxX1"`,
         sql<number>`"boundingBoxY1"`,
         sql<number>`"boundingBoxX2"`,
@@ -83,16 +83,15 @@ export class FolderRotationRepository {
         sql<number>`"imageWidth"`,
         sql<number>`"imageHeight"`,
       ];
-      const turned = {
-        90: [sql<number>`${height} - ${y2}`, x1, sql<number>`${height} - ${y1}`, x2],
-        180: [
-          sql<number>`${width} - ${x2}`,
-          sql<number>`${height} - ${y2}`,
-          sql<number>`${width} - ${x1}`,
-          sql<number>`${height} - ${y1}`,
-        ],
-        270: [y1, sql<number>`${width} - ${x2}`, y2, sql<number>`${width} - ${x1}`],
-      }[angle];
+      const minus = (size: typeof left, value: typeof left) => sql<number>`${size} - (${value})`;
+      const [x1, x2] = isMirrored(turn) ? [minus(width, right), minus(width, left)] : [left, right];
+      const [y1, y2] = [top, bottom];
+      const turned = [
+        [x1, y1, x2, y2],
+        [minus(height, y2), x1, minus(height, y1), x2],
+        [minus(width, x2), minus(height, y2), minus(width, x1), minus(height, y1)],
+        [y1, minus(width, x2), y2, minus(width, x1)],
+      ][getQuarters(turn)];
       await tx
         .updateTable('asset_face')
         .set({
@@ -100,7 +99,7 @@ export class FolderRotationRepository {
           boundingBoxY1: turned[1],
           boundingBoxX2: turned[2],
           boundingBoxY2: turned[3],
-          ...(isSideways && { imageWidth: height, imageHeight: width }),
+          ...(swapsSides && { imageWidth: height, imageHeight: width }),
         })
         .where('assetId', '=', assetId)
         .execute();

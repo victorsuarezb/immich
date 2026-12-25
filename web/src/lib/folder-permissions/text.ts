@@ -286,6 +286,13 @@ const es = {
   rotate_skip_own: 'no está en una carpeta del archivo; muévela antes a su carpeta',
   rotate_skip_missing: 'no se encuentra el archivo',
   rotate_skip_failed: 'hubo un error; está en el registro del servidor',
+  mirror: 'Voltear (espejo)',
+  mirrored: 'fotos volteadas (espejo)',
+  mirror_done: 'Volteadas: {count}. Se verán bien en unos segundos.',
+  mirror_running:
+    'Volteando {count}. Con muchas tarda un poco: irán apareciendo volteadas, aunque cierres esta página.',
+  mirror_skipped: 'Sin voltear',
+  mirror_skip_format: 'solo se pueden voltear fotos JPG, PNG y TIFF',
   replacement: 'fotos sustituidas por otras mejores',
   replace_help:
     'Pone un escaneo mejor en el sitio de uno antiguo. La foto se queda en la misma carpeta, con el nombre de la buena, y conserva las caras, la fecha, la descripción, las etiquetas y los álbumes. Los archivos que se quitan se guardan aparte en el NAS y todo se puede deshacer en Cambios.',
@@ -628,6 +635,12 @@ const en: typeof es = {
   rotate_skip_own: 'it is not in a folder of the archive; move it to its folder first',
   rotate_skip_missing: 'the file cannot be found',
   rotate_skip_failed: 'there was an error; see the server log',
+  mirror: 'Flip (mirror)',
+  mirrored: 'photos flipped (mirror)',
+  mirror_done: 'Flipped: {count}. They will look right in a few seconds.',
+  mirror_running: 'Flipping {count}. Many take a while: they will show up flipped, even if you close this page.',
+  mirror_skipped: 'Not flipped',
+  mirror_skip_format: 'only JPG, PNG and TIFF photos can be flipped',
   replacement: 'photos replaced with better ones',
   replace_help:
     'Puts a better scan in the place of an old one. The photo stays in the same folder, with the name of the better one, and keeps the faces, the date, the description, the tags and the albums. The files that are removed are kept apart on the server, and everything can be undone in Changes.',

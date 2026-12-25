@@ -40,6 +40,9 @@
 
   const folderName = (change: ChangeSummary) => change.ownerName?.replace(/^Carpeta: /, '') ?? change.ownerId;
 
+  const rotationText = ({ body }: ChangeSummary) =>
+    body?.mirror ? text.mirrored : `${text.rotation} ${body?.angle === 270 ? text.rotation_left : text.rotation_right}`;
+
   const faceText = (change: ChangeSummary) =>
     change.method === 'PUT'
       ? text.face_assigned
@@ -208,7 +211,7 @@
                                           : field === 'copy'
                                             ? `${text.copied_from_phone}: ${change.body?.folder ?? ''}`
                                             : field === 'rotation'
-                                              ? `${text.rotation} ${change.body?.angle === 270 ? text.rotation_left : text.rotation_right}`
+                                              ? rotationText(change)
                                               : field === 'faces'
                                                 ? faceText(change)
                                                 : text[field],

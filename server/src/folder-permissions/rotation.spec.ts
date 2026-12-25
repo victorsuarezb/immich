@@ -8,10 +8,10 @@ import { toStoredRegion } from 'src/folder-permissions/file-metadata.js';
 import { hashImageContent } from 'src/folder-permissions/image-content.js';
 import {
   ROTATION_TAGS,
-  RotationAngle,
   UnsupportedRotationError,
-  getOppositeAngle,
+  getOppositeTurn,
   getOverlap,
+  getTurnBelow,
   planImageRotation,
   rotateBox,
   rotateOrientation,
@@ -19,41 +19,73 @@ import {
 } from 'src/folder-permissions/rotation.js';
 import { TINY_JPEG, TINY_MP4 } from 'test/fixtures/folder-rotation.stub.js';
 
-const angles: RotationAngle[] = [90, 180, 270];
 const orientations = [1, 2, 3, 4, 5, 6, 7, 8] as ExifOrientation[];
+const { Rotate90CW: right, Rotate180: half, Rotate270CW: left, MirrorHorizontal: mirror } = ExifOrientation;
 const box = { x1: 10, y1: 20, x2: 40, y2: 60, imageWidth: 400, imageHeight: 300 };
 
 const toStored = ({ x1, y1, x2, y2, imageWidth: w, imageHeight: h }: typeof box, orientation: number) =>
   toStoredRegion({ x: (x1 + x2) / 2 / w, y: (y1 + y2) / 2 / h, w: (x2 - x1) / w, h: (y2 - y1) / h }, orientation);
 
+const show = (turns: ExifOrientation[]) => {
+  let shown = ExifOrientation.Horizontal;
+  for (const turn of turns) {
+    shown = rotateOrientation(shown, turn);
+  }
+  return shown;
+};
+
 describe('rotateOrientation', () => {
   it('turns the photo as it is shown', () => {
-    expect(orientations.map((value) => rotateOrientation(value, 90))).toEqual([6, 7, 8, 5, 2, 3, 4, 1]);
-    expect(rotateOrientation(null, 270)).toBe(ExifOrientation.Rotate270CW);
-    expect(rotateOrientation('6', 90)).toBe(ExifOrientation.Rotate180);
+    expect(orientations.map((value) => rotateOrientation(value, right))).toEqual([6, 7, 8, 5, 2, 3, 4, 1]);
+    expect(rotateOrientation(null, left)).toBe(ExifOrientation.Rotate270CW);
+    expect(rotateOrientation('6', right)).toBe(ExifOrientation.Rotate180);
+  });
+
+  it('mirrors the photo as it is shown', () => {
+    expect(orientations.map((value) => rotateOrientation(value, mirror))).toEqual([2, 1, 4, 3, 6, 5, 8, 7]);
   });
 
   it('comes back when it is undone', () => {
     for (const orientation of orientations) {
-      for (const angle of angles) {
-        expect(rotateOrientation(rotateOrientation(orientation, angle), getOppositeAngle(angle))).toBe(orientation);
+      for (const turn of orientations) {
+        expect(rotateOrientation(rotateOrientation(orientation, turn), getOppositeTurn(turn))).toBe(orientation);
+      }
+    }
+  });
+});
+
+describe('getTurnBelow', () => {
+  it('undoes and redoes a change below others, which stay', () => {
+    expect(getTurnBelow(left, [mirror])).toBe(right);
+    expect(getTurnBelow(mirror, [right])).toBe(ExifOrientation.MirrorVertical);
+    for (const turn of orientations) {
+      for (const first of orientations) {
+        for (const second of orientations) {
+          const [all, without] = [show([turn, first, second]), show([first, second])];
+          expect(rotateOrientation(all, getTurnBelow(getOppositeTurn(turn), [first, second]))).toBe(without);
+          expect(rotateOrientation(without, getTurnBelow(turn, [first, second]))).toBe(all);
+        }
       }
     }
   });
 });
 
 describe('rotateBox', () => {
+  it('mirrors a face with its photo', () => {
+    expect(rotateBox(box, mirror)).toEqual({ ...box, x1: 360, x2: 390 });
+  });
+
   it('turns a face with its photo', () => {
-    expect(rotateBox(box, 90)).toEqual({ x1: 240, y1: 10, x2: 280, y2: 40, imageWidth: 300, imageHeight: 400 });
-    expect(rotateBox(box, 270)).toEqual({ x1: 20, y1: 360, x2: 60, y2: 390, imageWidth: 300, imageHeight: 400 });
-    expect(rotateBox(rotateBox(box, 90), 270)).toEqual(box);
+    expect(rotateBox(box, right)).toEqual({ x1: 240, y1: 10, x2: 280, y2: 40, imageWidth: 300, imageHeight: 400 });
+    expect(rotateBox(box, left)).toEqual({ x1: 20, y1: 360, x2: 60, y2: 390, imageWidth: 300, imageHeight: 400 });
+    expect(rotateBox(rotateBox(box, right), left)).toEqual(box);
   });
 
   it('leaves the faces written in the file where they were, whatever the orientation', () => {
     for (const orientation of orientations) {
       const before = toStored(box, orientation);
-      for (const angle of angles) {
-        const after = toStored(rotateBox(box, angle), rotateOrientation(orientation, angle));
+      for (const turn of orientations) {
+        const after = toStored(rotateBox(box, turn), rotateOrientation(orientation, turn));
         for (const key of ['x', 'y', 'w', 'h'] as const) {
           expect(after[key]).toBeCloseTo(before[key], 9);
         }
@@ -73,11 +105,11 @@ describe('getOverlap', () => {
 describe('planImageRotation', () => {
   it('changes both marks of a HEIC file only when they said the same', () => {
     const heic = { 'File:FileType': 'HEIC', 'QuickTime:Rotation': [3, 3] };
-    expect(planImageRotation({ ...heic, 'IFD0:Orientation': 6 }, 90)).toEqual({
+    expect(planImageRotation({ ...heic, 'IFD0:Orientation': 6 }, right)).toEqual({
       orientation: 3,
       tags: { 'QuickTime:Rotation#': 2, 'IFD0:Orientation#': 3 },
     });
-    expect(planImageRotation({ ...heic, 'IFD0:Orientation': 1 }, 270)).toEqual({
+    expect(planImageRotation({ ...heic, 'IFD0:Orientation': 1 }, left)).toEqual({
       orientation: 1,
       tags: { 'QuickTime:Rotation#': 0 },
     });
@@ -93,7 +125,7 @@ describe('planImageRotation', () => {
       { 'File:FileType': 'GIF' },
       { 'File:FileType': 'JPEG', 'XMP-GPano:ProjectionType': 'equirectangular' },
     ]) {
-      expect(() => planImageRotation(tags, 90)).toThrow(UnsupportedRotationError);
+      expect(() => planImageRotation(tags, right)).toThrow(UnsupportedRotationError);
     }
   });
 });
@@ -116,7 +148,7 @@ describe('files', () => {
     await writeFile(file, Buffer.from(TINY_JPEG, 'base64'));
     const image = await hashImageContent(file);
     const rotate = async () => {
-      const plan = planImageRotation(await exif.read(file, ROTATION_TAGS), 90);
+      const plan = planImageRotation(await exif.read(file, ROTATION_TAGS), right);
       await exif.write(file, plan.tags);
       return exif.read(file, ROTATION_TAGS);
     };
@@ -136,18 +168,18 @@ describe('files', () => {
       return tags['Track1:MatrixStructure'];
     };
 
-    await expect(rotateVideoFile(file, 90, { dryRun: true })).resolves.toEqual({ orientation: 6 });
+    await expect(rotateVideoFile(file, right, { dryRun: true })).resolves.toEqual({ orientation: 6 });
     await expect(readFile(file)).resolves.toEqual(original);
 
-    await expect(rotateVideoFile(file, 90)).resolves.toEqual({ orientation: 6 });
+    await expect(rotateVideoFile(file, right)).resolves.toEqual({ orientation: 6 });
     await expect(matrix()).resolves.toBe('0 1 0 -1 0 0 16 0 1');
     const rotated = await readFile(file);
     expect(rotated.length).toBe(original.length);
     expect(rotated.filter((byte, index) => byte !== original[index]).length).toBeLessThanOrEqual(36);
 
-    await expect(rotateVideoFile(file, 90)).resolves.toEqual({ orientation: 3 });
+    await expect(rotateVideoFile(file, right)).resolves.toEqual({ orientation: 3 });
     await expect(matrix()).resolves.toBe('-1 0 0 0 -1 0 16 16 1');
-    await expect(rotateVideoFile(file, 180)).resolves.toEqual({ orientation: 1 });
+    await expect(rotateVideoFile(file, half)).resolves.toEqual({ orientation: 1 });
     await expect(readFile(file)).resolves.toEqual(original);
   });
 
@@ -156,10 +188,10 @@ describe('files', () => {
     await writeFile(file, 'RIFF....AVI LIST');
     const copy = join(folder, 'copy.avi');
     await copyFile(file, copy);
-    await expect(rotateVideoFile(file, 90)).rejects.toThrow(UnsupportedRotationError);
+    await expect(rotateVideoFile(file, right)).rejects.toThrow(UnsupportedRotationError);
     await expect(readFile(file)).resolves.toEqual(await readFile(copy));
     await writeFile(file, '');
-    await expect(rotateVideoFile(file, 90)).rejects.toThrow(UnsupportedRotationError);
+    await expect(rotateVideoFile(file, right)).rejects.toThrow(UnsupportedRotationError);
     await expect(stat(file)).resolves.toMatchObject({ size: 0 });
   });
 });

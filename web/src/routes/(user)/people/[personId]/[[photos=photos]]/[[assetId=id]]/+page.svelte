@@ -512,6 +512,7 @@
         <ActionMenuItem action={Actions.Tag} />
         <ActionMenuItem action={Actions.RotateLeft} />
         <ActionMenuItem action={Actions.RotateRight} />
+        <ActionMenuItem action={Actions.Mirror} />
         <ActionMenuItem action={Actions.DeleteFromFolder} />
         <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
         <DeleteAssetsAction

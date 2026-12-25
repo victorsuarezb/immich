@@ -368,6 +368,7 @@
               <ActionMenuItem action={Actions.Tag} />
               <ActionMenuItem action={Actions.RotateLeft} />
               <ActionMenuItem action={Actions.RotateRight} />
+              <ActionMenuItem action={Actions.Mirror} />
               <ActionMenuItem action={Actions.MoveToFolder} />
               <ActionMenuItem action={Actions.DeleteFromFolder} />
 
@@ -387,6 +388,7 @@
               <ActionMenuItem action={Actions.Tag} />
               <ActionMenuItem action={Actions.RotateLeft} />
               <ActionMenuItem action={Actions.RotateRight} />
+              <ActionMenuItem action={Actions.Mirror} />
               <ActionMenuItem action={Actions.MoveToFolder} />
               <ActionMenuItem action={Actions.DeleteFromFolder} />
             </ButtonContextMenu>

@@ -64,6 +64,7 @@ export type ChangeSummary = {
     source?: string;
     batch?: string;
     angle?: number;
+    mirror?: boolean;
     assetIds?: string[];
     items?: { path?: string; removed: { path: string }[] }[];
     removed?: { path: string }[];

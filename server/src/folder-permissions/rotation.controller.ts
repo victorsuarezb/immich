@@ -14,9 +14,9 @@ export class FolderRotationController {
   @Authenticated()
   @HttpCode(HttpStatus.OK)
   @Endpoint({
-    summary: 'Rotate photos and videos',
+    summary: 'Rotate or mirror photos and videos',
     description:
-      'Rotate photos and videos of the shared folders that the current user can edit, in their files and without loss.',
+      'Rotate or mirror photos and videos of the shared folders that the current user can edit, in their files and without loss.',
     history: new HistoryBuilder().added('v4'),
   })
   rotateFolderAssets(@Auth() auth: AuthDto, @Body() body: unknown) {

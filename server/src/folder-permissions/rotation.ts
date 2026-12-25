@@ -5,7 +5,8 @@ export const ROTATE_METHOD = 'ROTATE';
 
 export type RotationAngle = 90 | 180 | 270;
 
-export type RotationBody = { angle: RotationAngle; assetIds: string[] };
+/** Either turned clockwise or mirrored from left to right */
+export type RotationBody = { angle?: RotationAngle; mirror?: true; assetIds: string[] };
 
 export type RotationSkipReason = 'format' | 'edited' | 'own' | 'missing' | 'failed';
 
@@ -17,15 +18,16 @@ type ImageTags = Record<string, unknown>;
 
 type Matrix = [a: number, b: number, c: number, d: number, x: number, y: number];
 
-const CLOCKWISE: Record<number, ExifOrientation> = {
-  [ExifOrientation.Horizontal]: ExifOrientation.Rotate90CW,
-  [ExifOrientation.Rotate90CW]: ExifOrientation.Rotate180,
-  [ExifOrientation.Rotate180]: ExifOrientation.Rotate270CW,
-  [ExifOrientation.Rotate270CW]: ExifOrientation.Horizontal,
-  [ExifOrientation.MirrorHorizontal]: ExifOrientation.MirrorHorizontalRotate90CW,
-  [ExifOrientation.MirrorHorizontalRotate90CW]: ExifOrientation.MirrorVertical,
-  [ExifOrientation.MirrorVertical]: ExifOrientation.MirrorHorizontalRotate270CW,
-  [ExifOrientation.MirrorHorizontalRotate270CW]: ExifOrientation.MirrorHorizontal,
+/** Every way of showing a photo: mirrored first, when it is, and then turned clockwise this many quarters */
+const TURNS: Record<number, { mirrored: boolean; quarters: number }> = {
+  [ExifOrientation.Horizontal]: { mirrored: false, quarters: 0 },
+  [ExifOrientation.Rotate90CW]: { mirrored: false, quarters: 1 },
+  [ExifOrientation.Rotate180]: { mirrored: false, quarters: 2 },
+  [ExifOrientation.Rotate270CW]: { mirrored: false, quarters: 3 },
+  [ExifOrientation.MirrorHorizontal]: { mirrored: true, quarters: 0 },
+  [ExifOrientation.MirrorHorizontalRotate90CW]: { mirrored: true, quarters: 1 },
+  [ExifOrientation.MirrorVertical]: { mirrored: true, quarters: 2 },
+  [ExifOrientation.MirrorHorizontalRotate270CW]: { mirrored: true, quarters: 3 },
 };
 
 /** HEIF counts quarter turns anticlockwise */
@@ -41,14 +43,45 @@ const MAX_MOVIE_BOX = 512 * 1024 * 1024;
 
 export const isRotationAngle = (value: unknown): value is RotationAngle => [90, 180, 270].includes(value as number);
 
-export const getOppositeAngle = (angle: RotationAngle) => (360 - angle) as RotationAngle;
+const getTurn = (turn: unknown) => TURNS[Number(turn)] ?? TURNS[ExifOrientation.Horizontal];
 
-export const rotateOrientation = (orientation: unknown, angle: RotationAngle): ExifOrientation => {
-  let result: ExifOrientation = CLOCKWISE[Number(orientation)] ? Number(orientation) : ExifOrientation.Horizontal;
-  for (let turned = 0; turned < angle; turned += 90) {
-    result = CLOCKWISE[result];
+const toOrientation = (mirrored: boolean, quarters: number): ExifOrientation => {
+  const turned = ((quarters % 4) + 4) % 4;
+  const found = Object.entries(TURNS).find(([, turn]) => turn.mirrored === mirrored && turn.quarters === turned);
+  return Number(found![0]);
+};
+
+/** What one change does to the photo as it is shown, with the numbers of the EXIF orientation */
+export const toTurn = ({ angle, mirror }: Pick<RotationBody, 'angle' | 'mirror'>): ExifOrientation =>
+  mirror ? ExifOrientation.MirrorHorizontal : toOrientation(false, (angle ?? 0) / 90);
+
+/** Quarters clockwise, after mirroring it if it has to */
+export const getQuarters = (turn: ExifOrientation) => getTurn(turn).quarters;
+
+export const isMirrored = (turn: ExifOrientation) => getTurn(turn).mirrored;
+
+/** The orientation of a photo after turning it as it is shown */
+export const rotateOrientation = (orientation: unknown, turn: ExifOrientation): ExifOrientation => {
+  const [first, second] = [getTurn(orientation), getTurn(turn)];
+  const quarters = second.mirrored ? second.quarters - first.quarters : second.quarters + first.quarters;
+  return toOrientation(first.mirrored !== second.mirrored, quarters);
+};
+
+export const getOppositeTurn = (turn: ExifOrientation): ExifOrientation => {
+  const { mirrored, quarters } = getTurn(turn);
+  return toOrientation(mirrored, mirrored ? quarters : -quarters);
+};
+
+/**
+What to do now to a photo so that it looks as if an earlier change had not been made, or had, and the later ones stay.
+The order matters: a photo turned right and then mirrored has to turn right again to undo the first.
+*/
+export const getTurnBelow = (turn: ExifOrientation, later: ExifOrientation[]): ExifOrientation => {
+  let above = ExifOrientation.Horizontal;
+  for (const next of later) {
+    above = rotateOrientation(above, next);
   }
-  return result;
+  return rotateOrientation(rotateOrientation(getOppositeTurn(above), turn), above);
 };
 
 /** The tags to read before rotating a photo */
@@ -66,7 +99,7 @@ const toArray = (value: unknown): unknown[] =>
   value === undefined || value === null ? [] : Array.isArray(value) ? value : [value];
 
 /** Which tags of a photo change, and how it is shown afterwards. The image itself is never compressed again */
-export const planImageRotation = (tags: ImageTags, angle: RotationAngle) => {
+export const planImageRotation = (tags: ImageTags, turn: ExifOrientation) => {
   if (tags['XMP-GPano:ProjectionType']) {
     throw new UnsupportedRotationError('Panoramas cannot be rotated');
   }
@@ -75,7 +108,7 @@ export const planImageRotation = (tags: ImageTags, angle: RotationAngle) => {
     case 'TIFF':
     case 'PNG': {
       const before = tags['IFD0:Orientation'] ?? tags['XMP-tiff:Orientation'];
-      const orientation = rotateOrientation(before, angle);
+      const orientation = rotateOrientation(before, turn);
       return {
         orientation,
         tags: {
@@ -92,7 +125,10 @@ export const planImageRotation = (tags: ImageTags, angle: RotationAngle) => {
       if (turns.length !== 1 || !before || tags['QuickTime:Mirroring'] !== undefined) {
         throw new UnsupportedRotationError('This HEIC file does not say how it is rotated');
       }
-      const orientation = rotateOrientation(before, angle);
+      if (isMirrored(turn)) {
+        throw new UnsupportedRotationError('HEIC files cannot be mirrored without loss');
+      }
+      const orientation = rotateOrientation(before, turn);
       return {
         orientation,
         tags: {
@@ -110,9 +146,10 @@ export const planImageRotation = (tags: ImageTags, angle: RotationAngle) => {
 };
 
 /** Boxes are relative to the photo as it is shown, so they turn with it */
-export const rotateBox = (box: Box, angle: RotationAngle): Box => {
-  let result = box;
-  for (let turned = 0; turned < angle; turned += 90) {
+export const rotateBox = (box: Box, turn: ExifOrientation): Box => {
+  const { mirrored, quarters } = getTurn(turn);
+  let result = mirrored ? { ...box, x1: box.imageWidth - box.x2, x2: box.imageWidth - box.x1 } : box;
+  for (let turned = 0; turned < quarters; turned++) {
     const { x1, y1, x2, y2, imageWidth, imageHeight } = result;
     result = {
       x1: imageHeight - y2,
@@ -236,9 +273,9 @@ const findTrackMatrices = (movie: Buffer): TrackMatrix[] => {
   return matrices;
 };
 
-const rotateMatrix = ({ matrix, width, height }: TrackMatrix, angle: RotationAngle): Matrix => {
+const rotateMatrix = ({ matrix, width, height }: TrackMatrix, turn: ExifOrientation): Matrix => {
   let [a, b, c, d] = matrix;
-  for (let turned = 0; turned < angle; turned += 90) {
+  for (let turned = 0; turned < getTurn(turn).quarters; turned++) {
     [a, b, c, d] = [-b, a, -d, c];
   }
   // The picture has to start at the corner again
@@ -264,7 +301,10 @@ const getMatrixOrientation = ([a, b, c, d]: Matrix) => {
 MP4, MOV and similar videos say how to show each track in 36 bytes that always take the same room, so they change in
 place: the rest of the file stays as it was, whatever its size.
 */
-export const rotateVideoFile = async (path: string, angle: RotationAngle, options: { dryRun?: boolean } = {}) => {
+export const rotateVideoFile = async (path: string, turn: ExifOrientation, options: { dryRun?: boolean } = {}) => {
+  if (isMirrored(turn)) {
+    throw new UnsupportedRotationError('Not every program shows a mirrored video as such');
+  }
   const file = await open(path, options.dryRun ? 'r' : 'r+');
   try {
     const movie = await findMovie(file);
@@ -272,7 +312,7 @@ export const rotateVideoFile = async (path: string, angle: RotationAngle, option
     if (!movie || tracks.length === 0) {
       throw new UnsupportedRotationError('This kind of video cannot be rotated without compressing it again');
     }
-    const rotated = tracks.map((track) => ({ track, matrix: rotateMatrix(track, angle) }));
+    const rotated = tracks.map((track) => ({ track, matrix: rotateMatrix(track, turn) }));
     if (!options.dryRun) {
       for (const { track, matrix } of rotated) {
         const data = Buffer.from(movie.data.subarray(track.position, track.position + 36));
