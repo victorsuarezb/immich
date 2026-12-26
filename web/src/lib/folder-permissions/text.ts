@@ -44,8 +44,10 @@ const es = {
   delete_group: 'Borrar grupo',
   folders: 'Carpetas',
   folders_help:
-    'Marca "Permisos propios" en las carpetas que se comparten por separado. Las demás siguen a la carpeta de arriba. Al marcarla, cada grupo empieza "igual que" la carpeta de arriba (borde discontinuo) y cambia con ella; cambia solo los grupos que quieras distintos. Si en una carpeta dejas todo en "Nada", solo la ven los administradores. Pulsa la flecha de un grupo para ver a sus personas y dar a alguien un permiso distinto en una carpeta. Lo que pongas a una persona manda sobre todos sus grupos. Los administradores siempre pueden ver y editar todo.',
+    'Pulsa el nombre de una carpeta para ver sus fotos en otra pestaña. Marca "Permisos propios" en las carpetas que se comparten por separado. Las demás siguen a la carpeta de arriba. Al marcarla, cada grupo empieza "igual que" la carpeta de arriba (borde discontinuo) y cambia con ella; cambia solo los grupos que quieras distintos. Si en una carpeta dejas todo en "Nada", solo la ven los administradores. Pulsa la flecha de un grupo para ver a sus personas y dar a alguien un permiso distinto en una carpeta. Lo que pongas a una persona manda sobre todos sus grupos. Los administradores siempre pueden ver y editar todo.',
   folder: 'Carpeta',
+  open_folder: 'Ver sus fotos en otra pestaña',
+  folder_without_photos: 'Immich no tiene fotos de esta carpeta',
   search: 'Buscar carpeta',
   only_shared: 'Solo carpetas con permisos propios',
   show_people: 'Ver personas de',
@@ -456,8 +458,10 @@ const en: typeof es = {
   delete_group: 'Delete group',
   folders: 'Folders',
   folders_help:
-    'Tick "Own permissions" on folders that are shared on their own. Other folders follow the folder above. When you tick it, each group starts "same as" the folder above (dashed border) and changes with it; change only the groups you want to be different. If you leave everyone on "None", only admins see the folder. Click the arrow of a group to see its people and give someone a different permission on a folder. A setting for a person overrides all their groups. Admins can always view and edit everything.',
+    'Click the name of a folder to see its photos in another tab. Tick "Own permissions" on folders that are shared on their own. Other folders follow the folder above. When you tick it, each group starts "same as" the folder above (dashed border) and changes with it; change only the groups you want to be different. If you leave everyone on "None", only admins see the folder. Click the arrow of a group to see its people and give someone a different permission on a folder. A setting for a person overrides all their groups. Admins can always view and edit everything.',
   folder: 'Folder',
+  open_folder: 'See its photos in another tab',
+  folder_without_photos: 'Immich has no photos of this folder',
   search: 'Search folders',
   only_shared: 'Only folders with own permissions',
   show_people: 'Show people of',

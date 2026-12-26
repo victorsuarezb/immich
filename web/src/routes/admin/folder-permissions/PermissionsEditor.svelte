@@ -18,10 +18,13 @@
     type PermissionTable,
     type SaveStatus,
   } from '#lib/folder-permissions/api.ts';
+  import { getFolderViewPaths, getFolderViewTarget } from '#lib/folder-permissions/folder-view.ts';
   import { createUnit, getSubgroups, isSubgroup } from '#lib/folder-permissions/groups.ts';
   import type { FolderPermissionsText } from '#lib/folder-permissions/text.ts';
+  import { Route } from '#lib/route.ts';
+  import { TreeNode } from '#lib/utils/tree-utils.ts';
   import { Button, Heading, Icon, LoadingSpinner, Text, toastManager } from '@immich/ui';
-  import { mdiChevronDown, mdiChevronRight } from '@mdi/js';
+  import { mdiChevronDown, mdiChevronRight, mdiOpenInNew } from '@mdi/js';
   import { onDestroy } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import AppearanceAccess from './AppearanceAccess.svelte';
@@ -42,6 +45,7 @@
   let query = $state('');
   let onlyShared = $state(false);
   let checkEmail = $state('');
+  let photoTree = $state.raw<TreeNode | null>(null);
   const expanded = new SvelteSet<string>();
   const openGroups = new SvelteSet<string>();
 
@@ -58,6 +62,14 @@
       loadError = null;
     } catch (error) {
       loadError = (error as Error).message;
+    }
+  };
+
+  const loadPhotoTree = async () => {
+    try {
+      photoTree = TreeNode.fromPaths(await getFolderViewPaths());
+    } catch {
+      photoTree = null;
     }
   };
 
@@ -83,7 +95,7 @@
     } else {
       toastManager.success(text.saved);
     }
-    await load();
+    await Promise.all([load(), loadPhotoTree()]);
   };
 
   const resume = async () => {
@@ -98,6 +110,7 @@
 
   onDestroy(() => (closed = true));
   void load();
+  void loadPhotoTree();
   void resume();
 
   const plain = $derived($state.snapshot(table) as PermissionTable | null);
@@ -300,6 +313,29 @@
   </select>
 {/snippet}
 
+{#snippet folderName(path: string, name: string)}
+  {const target = $derived(photoTree ? getFolderViewTarget(photoTree, path) : path)}
+  {#if target === null}
+    <span title="{path} · {text.folder_without_photos}">{name}</span>
+  {:else}
+    <a
+      class="group/folder underline-offset-2 hover:underline focus-visible:underline"
+      href={Route.folders({ path: target })}
+      target="_blank"
+      rel="noreferrer"
+      title="{path} · {text.open_folder}"
+    >
+      {name}
+      <Icon
+        icon={mdiOpenInNew}
+        size="14"
+        class="inline opacity-0 group-hover/folder:opacity-60 group-focus-visible/folder:opacity-60"
+        aria-hidden
+      />
+    </a>
+  {/if}
+{/snippet}
+
 {#if loadError}
   <Text color="danger">{text.load_error}: {loadError}</Text>
 {:else if !panel || !table || !plain}
@@ -411,7 +447,7 @@
                   title={path}
                 >
                   {#if flat}
-                    {path}
+                    {@render folderName(path, path)}
                   {:else}
                     <span class="inline-flex items-center gap-1">
                       {#if parents.has(path)}
@@ -425,7 +461,7 @@
                       {:else}
                         <span class="inline-block w-[18px] shrink-0"></span>
                       {/if}
-                      {leaf(path)}
+                      {@render folderName(path, leaf(path))}
                     </span>
                   {/if}
                 </td>

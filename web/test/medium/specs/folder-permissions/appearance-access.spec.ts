@@ -28,6 +28,9 @@ test('gives someone access to the folders where they appear, and saves it', asyn
     route.fulfill({ json: [{ name: 'Sara Navarro', personIds: ['s1'] }] }),
   );
   await page.route('**/api/admin/folder-permissions/people/folders', (route) => route.fulfill({ json: folders }));
+  await page.route('**/api/folder-permissions/view/paths', (route) =>
+    route.fulfill({ json: folders.map(({ path }) => path) }),
+  );
   await page.route('**/api/admin/folder-permissions/table/status', (route) =>
     route.fulfill({ json: { running: false } }),
   );

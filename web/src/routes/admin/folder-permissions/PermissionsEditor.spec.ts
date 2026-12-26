@@ -269,4 +269,31 @@ describe('PermissionsEditor', () => {
     await table.getByRole('button', { name: /Ocultar personas de cercana/ }).click();
     await expect.element(familia.getByRole('button', { name: '1 excepción' })).toHaveAttribute('title', 'primos');
   });
+
+  it('opens the photos of a folder in another tab', async () => {
+    const data = structuredClone(panel);
+    data.folders.push('Familia/Vacía');
+    const answer = (url: string) => {
+      if (url.endsWith('/view/paths')) {
+        return ['Familia/Viajes/Roma', 'Personal/Boda'];
+      }
+      return url.endsWith('/table/status') ? { running: false } : structuredClone(data);
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => Promise.resolve(Response.json(answer(url)))),
+    );
+
+    const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
+    await screen.getByRole('button', { name: 'Desplegar Familia' }).click();
+
+    const viajes = screen.getByRole('link', { name: 'Viajes', exact: true });
+    await expect.element(viajes).toHaveAttribute('target', '_blank');
+    await expect.element(viajes).toHaveAttribute('href', `/folders?path=${encodeURIComponent('Familia/Viajes/Roma')}`);
+    await expect.element(screen.getByText('Vacía', { exact: true })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Vacía' }).elements()).toHaveLength(0);
+
+    await screen.getByPlaceholder('Buscar carpeta').fill('boda');
+    await expect.element(screen.getByRole('link', { name: 'Personal/Boda' })).toBeVisible();
+  });
 });
