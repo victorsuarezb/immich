@@ -1469,6 +1469,18 @@ export class FolderPermissionsService extends BaseService {
     return folders.toSorted((a, b) => a.path.localeCompare(b.path));
   }
 
+  async getUserIdsWithAccess(): Promise<Set<string>> {
+    await this.getEditableOwnerIds('');
+    const { visible, units } = this.snapshot!;
+    const isSharedFolder = (ownerId: string) => {
+      const path = units.get(ownerId);
+      return !!path && !isInboxPath(path);
+    };
+    return new Set(
+      [...visible].filter(([, ownerIds]) => [...ownerIds].some((ownerId) => isSharedFolder(ownerId))).map(([id]) => id),
+    );
+  }
+
   async getContributionFolders(auth: AuthDto) {
     const folders: { ownerId: string; path: string; albums: string[] }[] = [];
     for (const { ownerId, path } of await this.getEditableFolders(auth)) {

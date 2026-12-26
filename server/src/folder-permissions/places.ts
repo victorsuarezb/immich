@@ -1,3 +1,5 @@
+import type { PermissionTable } from 'src/folder-permissions/permission-table.js';
+
 export type FoundPlace = { name: string; detail: string; latitude: number; longitude: number };
 
 export type SavedPlace = {
@@ -6,7 +8,10 @@ export type SavedPlace = {
   latitude: number;
   longitude: number;
   createdBy: string;
+  everyone?: boolean;
   folders: string[];
+  groups?: string[];
+  people?: string[];
 };
 
 export type NominatimPlace = {
@@ -208,10 +213,31 @@ export const mergePlaces = (places: (FoundPlace | undefined)[], limit = 8): Foun
   return merged.values().take(limit).toArray();
 };
 
-export type PlaceViewer = { userId: string; isAdmin: boolean; editable: Set<string> };
+export type PlaceViewer = {
+  userId: string;
+  isAdmin: boolean;
+  hasAccess: boolean;
+  editable: Set<string>;
+  groups: Set<string>;
+};
 
-export const canUsePlace = ({ createdBy, folders }: SavedPlace, { userId, isAdmin, editable }: PlaceViewer) =>
-  createdBy === userId || folders.some((ownerId) => isAdmin || editable.has(ownerId));
+export const getGroupsOf = ({ groups, parents = {} }: PermissionTable, email: string) => {
+  const own = Object.keys(groups).filter((name) => groups[name].includes(email.trim().toLowerCase()));
+  return new Set([...own, ...own.map((name) => parents[name]).filter(Boolean)]);
+};
+
+export const isShared = ({ everyone, folders, groups = [], people = [] }: SavedPlace) =>
+  !!everyone || folders.length > 0 || groups.length > 0 || people.length > 0;
+
+export const canUsePlace = (place: SavedPlace, { userId, isAdmin, hasAccess, editable, groups }: PlaceViewer) =>
+  place.createdBy === userId ||
+  (isShared(place) &&
+    (isAdmin ||
+      (hasAccess &&
+        (!!place.everyone ||
+          place.folders.some((ownerId) => editable.has(ownerId)) ||
+          (place.groups ?? []).some((name) => groups.has(name)) ||
+          (place.people ?? []).includes(userId)))));
 
 export const canManagePlace = (place: SavedPlace, viewer: PlaceViewer) =>
   place.createdBy === viewer.userId || (viewer.isAdmin && canUsePlace(place, viewer));

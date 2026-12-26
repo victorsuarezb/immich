@@ -19,6 +19,8 @@ import {
   fromCartoCiudad,
   fromNominatim,
   fromPhoton,
+  getGroupsOf,
+  isShared,
   looksLikeAddress,
   mergePlaces,
   normalizeText,
@@ -31,11 +33,22 @@ export const FOLDER_PERMISSIONS_PLACES =
 
 const STREETS_LIMIT = 4;
 
+export enum PlaceSharing {
+  Me = 'me',
+  Everyone = 'everyone',
+  Some = 'some',
+}
+
+type PlaceAudience = { groups: { name: string; parent: string | null }[]; people: { id: string; name: string }[] };
+
 const PlaceSchema = z.object({
   name: z.string().trim().min(1).max(100),
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
+  sharing: z.enum(PlaceSharing).optional(),
   folders: z.array(z.string()).max(1000).default([]),
+  groups: z.array(z.string()).max(1000).default([]),
+  people: z.array(z.string()).max(1000).default([]),
 });
 
 @Injectable()
@@ -76,10 +89,12 @@ export class FolderPlacesService extends BaseService {
   }
 
   async getAll(auth: AuthDto) {
-    const { viewer, editable } = await this.getViewer(auth);
+    const { viewer, editable, audience } = await this.getViewer(auth);
     const places = await this.read();
     return {
       folders: editable,
+      canShare: viewer.hasAccess,
+      audience: viewer.isAdmin ? audience : null,
       places: places
         .filter((place) => canUsePlace(place, viewer))
         .map((place) => this.map(place, viewer))
@@ -88,21 +103,17 @@ export class FolderPlacesService extends BaseService {
   }
 
   async create(auth: AuthDto, body: unknown) {
-    const { viewer } = await this.getViewer(auth);
-    const input = this.parse(body, viewer);
-    const place: SavedPlace = { id: randomUUID(), createdBy: auth.user.id, ...input };
+    const { viewer, audience } = await this.getViewer(auth);
+    const place = this.parse(body, viewer, audience, { id: randomUUID(), createdBy: auth.user.id });
     await this.change((places) => [...places, place]);
     return this.map(place, viewer);
   }
 
   async update(auth: AuthDto, id: string, body: unknown) {
-    const { viewer } = await this.getViewer(auth);
-    const input = this.parse(body, viewer);
+    const { viewer, audience } = await this.getViewer(auth);
     let updated: SavedPlace | undefined;
     await this.change((places) => {
-      const place = this.getManageable(places, id, viewer);
-      const hidden = viewer.isAdmin ? [] : place.folders.filter((ownerId) => !viewer.editable.has(ownerId));
-      updated = { ...place, ...input, folders: [...input.folders, ...hidden] };
+      updated = this.parse(body, viewer, audience, this.getManageable(places, id, viewer));
       return places.map((other) => (other.id === id ? updated! : other));
     });
     return this.map(updated!, viewer);
@@ -167,12 +178,28 @@ export class FolderPlacesService extends BaseService {
 
   private async getViewer(auth: AuthDto) {
     const editable = await this.folders.getEditableFolders(auth);
+    const withAccess = await this.folders.getUserIdsWithAccess();
+    const table = await this.folders.readTable().catch(() => null);
     const viewer: PlaceViewer = {
       userId: auth.user.id,
       isAdmin: auth.user.isAdmin,
+      hasAccess: withAccess.has(auth.user.id),
       editable: new Set(editable.map(({ ownerId }) => ownerId)),
+      groups: table ? getGroupsOf(table, auth.user.email) : new Set(),
     };
-    return { viewer, editable };
+    const audience: PlaceAudience = { groups: [], people: [] };
+    if (viewer.isAdmin) {
+      audience.groups = Object.keys(table?.groups ?? {}).map((name) => ({
+        name,
+        parent: table?.parents?.[name] ?? null,
+      }));
+      const users = await this.userRepository.getList();
+      audience.people = users
+        .filter(({ id, isAdmin }) => withAccess.has(id) && !isAdmin)
+        .map(({ id, name, email }) => ({ id, name: name || email }))
+        .toSorted((a, b) => a.name.localeCompare(b.name));
+    }
+    return { viewer, editable, audience };
   }
 
   private getManageable(places: SavedPlace[], id: string, viewer: PlaceViewer) {
@@ -187,27 +214,68 @@ export class FolderPlacesService extends BaseService {
   }
 
   private map(place: SavedPlace, viewer: PlaceViewer) {
-    const { id, name, latitude, longitude, folders } = place;
-    const canManage = canManagePlace(place, viewer);
+    const { id, name, latitude, longitude, everyone, folders, groups = [], people = [] } = place;
+    if (!canManagePlace(place, viewer)) {
+      return { id, name, latitude, longitude, canManage: false };
+    }
+    const shownFolders = folders.filter((ownerId) => viewer.editable.has(ownerId));
     return {
       id,
       name,
       latitude,
       longitude,
-      canManage,
-      folders: canManage ? folders.filter((ownerId) => viewer.editable.has(ownerId)) : [],
+      canManage: true,
+      sharing: this.getSharing(place),
+      folders: shownFolders,
+      groups: viewer.isAdmin ? groups : [],
+      people: viewer.isAdmin ? people : [],
+      hasOthers:
+        !everyone &&
+        (shownFolders.length < folders.length || (!viewer.isAdmin && (groups.length > 0 || people.length > 0))),
     };
   }
 
-  private parse(body: unknown, { editable }: PlaceViewer) {
+  private getSharing(place: SavedPlace) {
+    if (place.everyone) {
+      return PlaceSharing.Everyone;
+    }
+    return isShared(place) ? PlaceSharing.Some : PlaceSharing.Me;
+  }
+
+  private parse(
+    body: unknown,
+    viewer: PlaceViewer,
+    audience: PlaceAudience,
+    current: Pick<SavedPlace, 'id' | 'createdBy'> & Partial<SavedPlace>,
+  ): SavedPlace {
     const { data, success } = PlaceSchema.safeParse(body);
     if (!success) {
       throw new BadRequestException('A place needs a name and its coordinates');
     }
-    if (data.folders.some((ownerId) => !editable.has(ownerId))) {
-      throw new ForbiddenException('You can only share a place with folders that you can edit');
+    const { name, latitude, longitude, folders, groups, people } = data;
+    const sharing = data.sharing ?? (folders.length > 0 ? PlaceSharing.Some : PlaceSharing.Me);
+    if (sharing !== PlaceSharing.Me && !viewer.hasAccess) {
+      throw new ForbiddenException('Only who can see a shared folder can share places');
     }
-    return { ...data, folders: [...new Set(data.folders)] };
+    const place = { id: current.id, createdBy: current.createdBy, name, latitude, longitude };
+    if (sharing !== PlaceSharing.Some) {
+      return { ...place, everyone: sharing === PlaceSharing.Everyone, folders: [], groups: [], people: [] };
+    }
+
+    const choose = (chosen: string[], earlier: string[] = [], offered: Set<string>) => {
+      if (chosen.some((value) => !offered.has(value) && !(viewer.isAdmin && earlier.includes(value)))) {
+        throw new ForbiddenException('You can only share a place with those you were offered');
+      }
+      const hidden = viewer.isAdmin ? [] : earlier.filter((value) => !offered.has(value));
+      return [...new Set([...chosen, ...hidden])];
+    };
+    return {
+      ...place,
+      everyone: false,
+      folders: choose(folders, current.folders, viewer.editable),
+      groups: choose(groups, current.groups, new Set(audience.groups.map(({ name }) => name))),
+      people: choose(people, current.people, new Set(audience.people.map(({ id }) => id))),
+    };
   }
 
   private async read(): Promise<SavedPlace[]> {

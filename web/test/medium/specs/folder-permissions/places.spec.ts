@@ -29,6 +29,14 @@ test('a precise place is found, chosen and saved for later', async ({ page, data
     await route.fulfill({
       json: {
         places,
+        canShare: true,
+        audience: {
+          groups: [
+            { name: 'Familia', parent: null },
+            { name: 'Suárez', parent: 'Familia' },
+          ],
+          people: [{ id: 'tia', name: 'Tía Carmen' }],
+        },
         folders: [
           { ownerId: 'familia', path: 'Familia' },
           { ownerId: 'viajes', path: 'Viajes' },
@@ -49,6 +57,7 @@ test('a precise place is found, chosen and saved for later', async ({ page, data
   await dialog.getByRole('textbox', { name: 'search_places' }).press('Enter');
   await dialog.getByRole('button', { name: 'Piazza di Trevi' }).click();
   await dialog.getByRole('button', { name: 'Save this place' }).click();
+  await dialog.getByRole('radio', { name: 'Only the groups and people' }).check();
   await dialog.getByRole('checkbox', { name: 'Familia' }).check();
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(dialog.getByRole('button', { name: 'Fontana di Trevi', exact: true })).toBeVisible();

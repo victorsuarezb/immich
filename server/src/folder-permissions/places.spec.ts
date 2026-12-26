@@ -12,7 +12,7 @@ import {
   pickAddresses,
 } from 'src/folder-permissions/places.js';
 import { FolderPlacesService } from 'src/folder-permissions/places.service.js';
-import { newTestService } from 'test/utils.js';
+import { ServiceMocks, newTestService } from 'test/utils.js';
 
 const directory = await vi.hoisted(async () => {
   const [{ mkdtemp }, { tmpdir }, { join }] = await Promise.all([
@@ -118,19 +118,20 @@ describe('places', () => {
   });
 });
 
-const as = (id: string, isAdmin = false) => ({ user: { id, isAdmin } }) as any;
+const as = (id: string, isAdmin = false) => ({ user: { id, isAdmin, email: `${id}@x.com` } }) as any;
 
 describe(FolderPlacesService.name, () => {
   const home = { name: 'Casa de los abuelos', latitude: 39.4, longitude: -0.4 };
   const rights: Record<string, string[]> = { admin: ['familia', 'amigos'], tia: ['familia'], amiga: ['amigos'] };
   let sut: FolderPlacesService;
+  let mocks: ServiceMocks;
   let geocoder: Record<
     'searchNominatim' | 'searchPhoton' | 'searchCartoCiudad' | 'findCartoCiudad',
     ReturnType<typeof vi.fn>
   >;
 
   beforeEach(() => {
-    ({ sut } = newTestService(FolderPlacesService));
+    ({ sut, mocks } = newTestService(FolderPlacesService));
     sut.searchIntervalMs = 0;
     geocoder = {
       searchNominatim: vi.fn().mockResolvedValue([trevi]),
@@ -139,7 +140,21 @@ describe(FolderPlacesService.name, () => {
       findCartoCiudad: vi.fn(),
     };
     sut.geocoder = geocoder as any;
+    const tableUsers = ['admin', 'tia', 'prima', 'amiga', 'madre'].map((id) => ({
+      id,
+      name: id,
+      email: `${id}@x.com`,
+    }));
+    mocks.user.getList.mockResolvedValue([...tableUsers, { id: 'extraño', name: 'extraño', email: 'e@x.com' }] as any);
     sut.folders = {
+      getUserIdsWithAccess: () => Promise.resolve(new Set(tableUsers.map(({ id }) => id))),
+      readTable: () =>
+        Promise.resolve({
+          root: '/nas',
+          units: [],
+          groups: { Suarez: ['tia@x.com'], Cercana: ['madre@x.com'], Todos: [] },
+          parents: { Suarez: 'Todos' },
+        }),
       getEditableFolders: ({ user }: any) =>
         Promise.resolve((rights[user.id] ?? []).map((ownerId) => ({ ownerId, path: ownerId }))),
     } as any;
@@ -215,7 +230,7 @@ describe(FolderPlacesService.name, () => {
     await expect(namesFor('amiga')).resolves.toEqual([]);
     await expect(namesFor('madre')).resolves.toEqual([]);
     const { places } = await sut.getAll(as('tia'));
-    expect(places[0]).toMatchObject({ canManage: false, folders: [] });
+    expect(places[0]).toEqual({ ...home, id: places[0].id, canManage: false });
   });
 
   it('keeps a place without folders for who saved it, also from the administrator', async () => {
@@ -223,6 +238,60 @@ describe(FolderPlacesService.name, () => {
     await expect(namesFor('tia')).resolves.toEqual([home.name]);
     await expect(namesFor('admin', true)).resolves.toEqual([]);
     await expect(sut.remove(as('admin', true), id)).rejects.toThrow('gone');
+  });
+
+  it('gives a place to everyone with access, and to nobody else', async () => {
+    await sut.create(as('admin', true), { ...home, sharing: 'everyone' });
+    for (const id of ['tia', 'amiga', 'madre']) {
+      await expect(namesFor(id)).resolves.toEqual([home.name]);
+    }
+    await expect(namesFor('extraño')).resolves.toEqual([]);
+    await expect(sut.create(as('extraño'), { ...home, sharing: 'everyone' })).rejects.toThrow('Only who can see');
+  });
+
+  it('gives a place to the chosen groups, with those inside them, and people', async () => {
+    const { id } = await sut.create(as('admin', true), { ...home, sharing: 'some', groups: ['Todos'] });
+    await expect(namesFor('tia')).resolves.toEqual([home.name]);
+    await expect(namesFor('madre')).resolves.toEqual([]);
+    await sut.update(as('admin', true), id, { ...home, sharing: 'some', people: ['madre'] });
+    await expect(namesFor('tia')).resolves.toEqual([]);
+    await expect(namesFor('madre')).resolves.toEqual([home.name]);
+    await sut.update(as('admin', true), id, { ...home, sharing: 'me' });
+    await expect(namesFor('madre')).resolves.toEqual([]);
+  });
+
+  it('tells the groups and the people only to the administrator', async () => {
+    const { audience } = await sut.getAll(as('admin', true));
+    expect(audience?.groups).toContainEqual({ name: 'Suarez', parent: 'Todos' });
+    expect(audience?.people.map(({ id }) => id)).not.toContain('extraño');
+    await expect(sut.getAll(as('tia'))).resolves.toMatchObject({ audience: null });
+    await expect(sut.create(as('tia'), { ...home, sharing: 'some', people: ['madre'] })).rejects.toThrow('only share');
+  });
+
+  it('keeps what the administrator shared when who saved the place changes it, unless it is made private', async () => {
+    const { id } = await sut.create(as('tia'), { ...home, sharing: 'some', folders: ['familia'] });
+    await sut.update(as('admin', true), id, { ...home, sharing: 'some', folders: ['familia'], people: ['amiga'] });
+    const { places } = await sut.getAll(as('tia'));
+    expect(places[0]).toMatchObject({ sharing: 'some', people: [], hasOthers: true });
+    await sut.update(as('tia'), id, { ...home, name: 'Casa', sharing: 'some', folders: [] });
+    await expect(namesFor('amiga')).resolves.toEqual(['Casa']);
+    await sut.update(as('tia'), id, { ...home, sharing: 'me' });
+    await expect(namesFor('amiga')).resolves.toEqual([]);
+  });
+
+  it('opens nothing that was saved before one could choose who sees it', async () => {
+    const saved = { ...home, createdBy: 'admin' };
+    await sut.create(as('admin', true), home);
+    await writeFile(
+      file,
+      JSON.stringify([
+        { ...saved, id: '1', name: 'mine', folders: [] },
+        { ...saved, id: '2', name: 'shared', folders: ['familia'] },
+      ]),
+    );
+    await expect(namesFor('admin', true)).resolves.toEqual(['mine', 'shared']);
+    await expect(namesFor('tia')).resolves.toEqual(['shared']);
+    await expect(namesFor('madre')).resolves.toEqual([]);
   });
 
   it('refuses to share with a folder that one cannot edit', async () => {

@@ -2,16 +2,32 @@ import { getBaseUrl } from '@immich/sdk';
 
 export type FoundPlace = { name: string; detail: string; latitude: number; longitude: number };
 
+export type PlaceSharing = 'me' | 'everyone' | 'some';
+
 export type SavedPlace = {
   id: string;
   name: string;
   latitude: number;
   longitude: number;
   canManage: boolean;
-  folders: string[];
+  sharing?: PlaceSharing;
+  folders?: string[];
+  groups?: string[];
+  people?: string[];
+  hasOthers?: boolean;
 };
 
-export type SavedPlaceInput = Pick<SavedPlace, 'name' | 'latitude' | 'longitude' | 'folders'>;
+export type SavedPlaceInput = Pick<SavedPlace, 'name' | 'latitude' | 'longitude'> & {
+  sharing: PlaceSharing;
+  folders: string[];
+  groups: string[];
+  people: string[];
+};
+
+export type PlaceAudience = {
+  groups: { name: string; parent: string | null }[];
+  people: { id: string; name: string }[];
+};
 
 export type PlaceFolder = { ownerId: string; path: string };
 
@@ -54,11 +70,20 @@ export const normalizePlaceName = (name: string) =>
 class SavedPlacesManager {
   places = $state<SavedPlace[]>([]);
   folders = $state<PlaceFolder[]>([]);
+  audience = $state<PlaceAudience | null>(null);
+  canShare = $state(false);
 
   async load() {
-    const { places, folders } = await request<{ places: SavedPlace[]; folders: PlaceFolder[] }>('');
+    const { places, folders, audience, canShare } = await request<{
+      places: SavedPlace[];
+      folders: PlaceFolder[];
+      audience: PlaceAudience | null;
+      canShare: boolean;
+    }>('');
     this.places = places;
     this.folders = folders;
+    this.audience = audience;
+    this.canShare = canShare;
   }
 
   async save(input: SavedPlaceInput, id?: string) {

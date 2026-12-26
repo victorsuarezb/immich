@@ -50,6 +50,23 @@ describe(FolderPermissionsService.name, () => {
     expect(mocks.user.getList).not.toHaveBeenCalled();
   });
 
+  it('does not take the own contributions folder for access to a shared one', async () => {
+    (sut as any).snapshot = {
+      loadedAt: Date.now(),
+      active: true,
+      editable: new Map(),
+      visible: new Map([
+        ['padre', new Set(['familia'])],
+        ['nueva', new Set(['inbox'])],
+      ]),
+      units: new Map([
+        ['familia', 'Familia'],
+        ['inbox', 'Aportaciones/Nueva'],
+      ]),
+    };
+    await expect(sut.getUserIdsWithAccess()).resolves.toEqual(new Set(['padre']));
+  });
+
   describe('saveTable', () => {
     const input = { root: '/mnt/nas', units: { Familia: {} }, groups: {} };
     const result = { applied: true, actions: [], warnings: [], errors: [] };
