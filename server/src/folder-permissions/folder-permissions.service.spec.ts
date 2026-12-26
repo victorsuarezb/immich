@@ -31,6 +31,7 @@ describe(FolderPermissionsService.name, () => {
   beforeEach(() => {
     ({ sut, mocks } = newTestService(FolderPermissionsService));
     mocks.person.getAll.mockImplementation(() => makeStream([]));
+    mocks.album.getMetadataForIds.mockResolvedValue([]);
     mocks.personUser.searchPeopleUsers.mockResolvedValue([]);
     sut.movableAssetRepository = {
       getForAdoption: vi.fn().mockResolvedValue([]),

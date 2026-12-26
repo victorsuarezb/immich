@@ -279,6 +279,28 @@ describe(FolderDeletionService.name, () => {
     expect(existsSync(join(root, 'Cena/IMG_1.xmp'))).toBe(true);
   });
 
+  it('hides the album of a folder while all its photos are in the trash', async () => {
+    const { ctx, sut, folders, auth, newPhoto } = await setup();
+    const photo = await newPhoto('Navidades/Casa/a.jpg');
+    await folders.apply();
+    await ctx.get(AlbumRepository).updateThumbnails();
+    const getSeen = async () => {
+      const albums = await ctx.get(AlbumRepository).getAll(auth.user.id, { isOwned: false });
+      return albums.map(({ id, albumName, albumThumbnailAssetId }) => ({ id, albumName, albumThumbnailAssetId }));
+    };
+    const before = await getSeen();
+    expect(before).toEqual([expect.objectContaining({ albumName: 'Navidades/Casa', albumThumbnailAssetId: photo.id })]);
+
+    await sut.delete(auth, { assetIds: [photo.id] });
+
+    await expect(getSeen()).resolves.toEqual([]);
+
+    const [change] = await folders.getChanges();
+    await folders.undoChange(auth, change.at);
+
+    await expect(getSeen()).resolves.toEqual(before);
+  });
+
   it('takes the video of a motion photo with it, and back', async () => {
     const { sut, folders, auth, newPhoto, getAsset } = await setup();
     const motion = await newPhoto('Cena/IMG_1.mov', { visibility: AssetVisibility.Hidden });

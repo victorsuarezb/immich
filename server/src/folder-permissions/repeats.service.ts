@@ -723,6 +723,7 @@ export class RepeatsService extends BaseService {
   }
 
   async notify(auth: AuthDto, owners: Set<string>) {
+    await this.folders.refreshAlbums();
     const viewers = await this.folders.getViewers();
     const userIds = new Set([auth.user.id, ...owners]);
     for (const ownerId of owners) {

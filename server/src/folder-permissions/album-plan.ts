@@ -1,7 +1,14 @@
 import { posix } from 'node:path';
 
 export type FolderAssets = { directory: string; assetIds: string[] };
-export type ExistingAlbum = { id: string; name: string; assetIds: Set<string>; viewerIds: Set<string> };
+export type ExistingAlbum = {
+  id: string;
+  name: string;
+  assetIds: Set<string>;
+  viewerIds: Set<string>;
+  /** Whether Immich shows any photo in it. Those in the trash stay in their album, but are not shown */
+  hasPhotos: boolean;
+};
 
 export type AlbumAction =
   | { type: 'create-album'; name: string; assetIds: string[]; viewerIds: string[]; coverId?: string }
@@ -27,6 +34,7 @@ export const planAlbums = (
   const actions: AlbumAction[] = [];
   const albumsByName = new Map(albums.map((album) => [album.name, album]));
   const viewers = new Set(viewerIds);
+  const filled = new Set<string>();
 
   for (const folder of folders) {
     const name = getAlbumName(root, folder.directory);
@@ -47,6 +55,7 @@ export const planAlbums = (
       continue;
     }
 
+    filled.add(album.id);
     const missing = folder.assetIds.filter((id) => !album.assetIds.has(id));
     if (missing.length > 0) {
       const isEmpty = album.assetIds.size === 0;
@@ -67,7 +76,7 @@ export const planAlbums = (
 
   for (const album of albums) {
     for (const userId of [...album.viewerIds].sort()) {
-      if (!viewers.has(userId)) {
+      if (!viewers.has(userId) || (!album.hasPhotos && !filled.has(album.id))) {
         actions.push({ type: 'remove-album-viewer', albumId: album.id, userId });
       }
     }

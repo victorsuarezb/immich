@@ -2654,6 +2654,18 @@ export class FolderPermissionsService extends BaseService {
     return this.movableAssetRepository.getCoverIds(users.filter(({ email }) => isUnitEmail(email)).map(({ id }) => id));
   }
 
+  /** After photos went to the trash or came back, so that no album is shown without photos */
+  async refreshAlbums() {
+    try {
+      const errors = await this.syncAlbums(await this.loadTable());
+      for (const error of errors) {
+        this.logger.warn(`Folder permissions: ${error}`);
+      }
+    } catch (error) {
+      this.logger.warn(`Folder permissions: albums not updated: ${(error as Error).message}`);
+    }
+  }
+
   /** Photos change album when the permissions of a folder do, so the covers from before are used again */
   private async syncAlbums(table: PermissionTable, covers = new Set<string>()): Promise<string[]> {
     const errors: string[] = [];
@@ -2676,7 +2688,10 @@ export class FolderPermissionsService extends BaseService {
           folders.map((folder) => [getAlbumName(table.root, folder.directory), folder.assetIds]),
         );
         const albums: ExistingAlbum[] = [];
-        for (const album of await this.albumRepository.getAll(ownerId, { isOwned: true })) {
+        const owned = await this.albumRepository.getAll(ownerId, { isOwned: true });
+        const counts = await this.albumRepository.getMetadataForIds(owned.map(({ id }) => id));
+        const shown = new Set(counts.map(({ albumId }) => albumId));
+        for (const album of owned) {
           albums.push({
             id: album.id,
             name: album.albumName,
@@ -2684,6 +2699,7 @@ export class FolderPermissionsService extends BaseService {
             viewerIds: new Set(
               (album.albumUsers ?? []).filter(({ role }) => role !== AlbumUserRole.Owner).map(({ user }) => user.id),
             ),
+            hasPhotos: shown.has(album.id),
           });
         }
 
