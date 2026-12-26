@@ -222,6 +222,7 @@ export class FolderPermissionsService extends BaseService {
   private saving?: SaveStatus;
   private albumSyncTimer?: NodeJS.Timeout;
   private peopleSyncTimer?: NodeJS.Timeout;
+  albumRefreshDelayMs = 3000;
   restoreRotation?: (auth: AuthDto, change: ChangeSummary, undo?: ChangeSummary) => Promise<{ restored: number }>;
   undoRepeats?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
   undoDeletion?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
@@ -2654,8 +2655,17 @@ export class FolderPermissionsService extends BaseService {
     return this.movableAssetRepository.getCoverIds(users.filter(({ email }) => isUnitEmail(email)).map(({ id }) => id));
   }
 
-  /** After photos went to the trash or came back, so that no album is shown without photos */
-  async refreshAlbums() {
+  /**
+  After photos went to the trash or came back, so that no album is shown without photos. Going through all the folders
+  takes a while, so it is done once for many photos and nobody waits for it
+  */
+  scheduleAlbumRefresh() {
+    clearTimeout(this.albumSyncTimer);
+    this.albumSyncTimer = setTimeout(() => void this.refreshAlbums(), this.albumRefreshDelayMs);
+    this.albumSyncTimer.unref();
+  }
+
+  private async refreshAlbums() {
     try {
       const errors = await this.syncAlbums(await this.loadTable());
       for (const error of errors) {

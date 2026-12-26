@@ -107,6 +107,7 @@ const setup = async () => {
   const { ctx, sut: folders } = newMediumService(FolderPermissionsService, options);
   folders.movableAssetRepository = new FolderPermissionsAssetRepository(database);
   folders.faceRepository = new FolderPermissionsFaceRepository(database);
+  folders.albumRefreshDelayMs = 60_000;
   folders.metadataFileRepository = new FolderMetadataRepository(database);
   const { ctx: repeatsContext, sut: repeats } = newMediumService(RepeatsService, options);
   repeats.folders = folders;

@@ -79,6 +79,7 @@ const setup = async () => {
   const { ctx, sut: folders } = newMediumService(FolderPermissionsService, options);
   folders.movableAssetRepository = new FolderPermissionsAssetRepository(database);
   folders.faceRepository = new FolderPermissionsFaceRepository(database);
+  folders.albumRefreshDelayMs = 60_000;
   folders.metadataFileRepository = new FolderMetadataRepository(database);
   const { ctx: repeatsContext, sut: repeats } = newMediumService(RepeatsService, options);
   repeats.folders = folders;
@@ -283,6 +284,7 @@ describe(FolderDeletionService.name, () => {
     const { ctx, sut, folders, auth, newPhoto } = await setup();
     const photo = await newPhoto('Navidades/Casa/a.jpg');
     await folders.apply();
+    folders.albumRefreshDelayMs = 0;
     await ctx.get(AlbumRepository).updateThumbnails();
     const getSeen = async () => {
       const albums = await ctx.get(AlbumRepository).getAll(auth.user.id, { isOwned: false });
@@ -293,12 +295,12 @@ describe(FolderDeletionService.name, () => {
 
     await sut.delete(auth, { assetIds: [photo.id] });
 
-    await expect(getSeen()).resolves.toEqual([]);
+    await vi.waitFor(() => expect(getSeen()).resolves.toEqual([]), 5000);
 
     const [change] = await folders.getChanges();
     await folders.undoChange(auth, change.at);
 
-    await expect(getSeen()).resolves.toEqual(before);
+    await vi.waitFor(() => expect(getSeen()).resolves.toEqual(before), 5000);
   });
 
   it('takes the video of a motion photo with it, and back', async () => {
