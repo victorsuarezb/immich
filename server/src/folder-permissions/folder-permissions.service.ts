@@ -1458,19 +1458,23 @@ export class FolderPermissionsService extends BaseService {
     return this.snapshot.units.keys().toArray();
   }
 
-  async getContributionFolders(auth: AuthDto) {
-    const editable = await this.getEditableOwnerIds(auth.user.id);
-    const folders: { ownerId: string; path: string; albums: string[] }[] = [];
-    for (const ownerId of editable) {
+  async getEditableFolders(auth: AuthDto) {
+    const folders: { ownerId: string; path: string }[] = [];
+    for (const ownerId of await this.getEditableOwnerIds(auth.user.id)) {
       const path = this.snapshot?.units.get(ownerId);
       if (path && !isInboxPath(path)) {
-        folders.push({ ownerId, path, albums: await this.getContributionAlbums(ownerId, path) });
+        folders.push({ ownerId, path });
       }
     }
-    return {
-      inbox: this.canUseInbox(auth) ? getInboxPath(auth.user) : null,
-      folders: folders.toSorted((a, b) => a.path.localeCompare(b.path)),
-    };
+    return folders.toSorted((a, b) => a.path.localeCompare(b.path));
+  }
+
+  async getContributionFolders(auth: AuthDto) {
+    const folders: { ownerId: string; path: string; albums: string[] }[] = [];
+    for (const { ownerId, path } of await this.getEditableFolders(auth)) {
+      folders.push({ ownerId, path, albums: await this.getContributionAlbums(ownerId, path) });
+    }
+    return { inbox: this.canUseInbox(auth) ? getInboxPath(auth.user) : null, folders };
   }
 
   async contribute(

@@ -6,6 +6,8 @@
   import type Map from '#lib/components/shared-components/map/Map.svelte';
   import { timeDebounceOnSearch, timeToLoadTheMap } from '#lib/constants.ts';
   import SearchBar from '#lib/elements/SearchBar.svelte';
+  import PlaceResults from '#lib/folder-permissions/PlaceResults.svelte';
+  import SavedPlaces from '#lib/folder-permissions/SavedPlaces.svelte';
   import { geolocationManager } from '#lib/managers/geolocation.manager.svelte.ts';
   import { queryClient } from '#lib/queries/client.ts';
   import { searchPlacesQuery } from '#lib/queries/search.query.ts';
@@ -32,6 +34,8 @@
   let showLoadingSpinner = $state(false);
   let suggestionContainer: HTMLDivElement | undefined = $state();
   let hideSuggestion = $state(false);
+  let placeResults = $state<ReturnType<typeof PlaceResults>>();
+  let placeName = $state('');
   let mapElement = $state<ReturnType<typeof Map>>();
 
   let assetPoint = $derived.by<LatLng | undefined>(() => {
@@ -136,6 +140,20 @@
     mapElement?.addClipMapMarker(longitude, latitude);
   };
 
+  const handleUsePlace = ({ name, latitude, longitude }: { name: string; latitude: number; longitude: number }) => {
+    placeName = name;
+    zoom = 16;
+    handleUseSuggested(latitude, longitude);
+  };
+
+  const stopSearchingTowns = () => {
+    clearTimeout(latestSearchTimeout);
+    latestSearchTimeout = 0;
+    places = [];
+    showLoadingSpinner = false;
+    hideSuggestion = false;
+  };
+
   const onUpdate = (lat: number, lng: number) => {
     point = { lat, lng };
     mapElement?.addClipMapMarker(lng, lat);
@@ -160,8 +178,8 @@
                 bind:name={searchWord}
                 {showLoadingSpinner}
                 onReset={() => (suggestedPlaces = [])}
-                onSearch={handleSearchPlaces}
-                roundedBottom={suggestedPlaces.length === 0 || hideSuggestion}
+                onSearch={({ force }) => (force && placeResults?.search()) || handleSearchPlaces()}
+                roundedBottom={!searchWord || hideSuggestion}
               />
             </button>
           </div>
@@ -173,6 +191,12 @@
           bind:this={suggestionContainer}
         >
           {#if !hideSuggestion}
+            <PlaceResults
+              bind:this={placeResults}
+              name={searchWord}
+              onSelect={handleUsePlace}
+              onSearch={stopSearchingTowns}
+            />
             {#each suggestedPlaces as place (place.latitude + place.longitude)}
               <button
                 type="button"
@@ -187,6 +211,8 @@
           {/if}
         </div>
       </div>
+
+      <SavedPlaces {point} suggestedName={placeName} onSelect={handleUsePlace} />
 
       <span>{$t('pick_a_location')}</span>
       <div class="z-0 h-125 min-h-75 w-full">

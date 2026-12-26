@@ -383,6 +383,26 @@ const es = {
   delete_done: 'Borradas: {count}. Puedes recuperarlas en Cambios.',
   delete_running: 'Se están borrando. Irán desapareciendo, aunque cierres esta página.',
   delete_failed: 'No se han podido borrar: {count}. El motivo está en el registro del servidor.',
+  places: 'Lugares guardados',
+  place_search: 'Buscar calles y sitios: «{query}»',
+  place_searching: 'Buscando calles y sitios…',
+  place_nothing: 'No se ha encontrado nada. Prueba con la calle y el pueblo, por ejemplo: Calle Mayor 3, Cuenca.',
+  place_failed: 'El buscador no responde. Prueba dentro de un rato o marca el sitio en el mapa.',
+  place_partial: 'Uno de los buscadores no ha respondido, así que puede faltar algún resultado.',
+  place_add: 'Guardar este lugar',
+  place_edit: 'Cambiar',
+  place_name: 'Nombre del lugar',
+  place_name_example: 'Por ejemplo: Casa de los abuelos',
+  place_share: 'Quién más lo puede usar',
+  place_share_help:
+    'Le saldrá a quien puede editar alguna de las carpetas que marques. Si no marcas ninguna, solo te sale a ti.',
+  place_move_help: 'Si mueves el punto en el mapa, se guarda en el sitio nuevo. Las fotos que ya lo tenían no cambian.',
+  place_save: 'Guardar',
+  place_cancel: 'Cancelar',
+  place_remove: 'Quitar de la lista',
+  place_saved: 'Lugar guardado',
+  place_removed: 'Lugar quitado de la lista',
+  place_load_error: 'No se han podido cargar los lugares guardados',
 };
 
 const en: typeof es = {
@@ -768,6 +788,26 @@ const en: typeof es = {
   delete_done: 'Deleted: {count}. You can get them back in Changes.',
   delete_running: 'They are being deleted. They will disappear little by little, even if you close this page.',
   delete_failed: 'Could not be deleted: {count}. The reason is in the server log.',
+  places: 'Saved places',
+  place_search: 'Search streets and sights: “{query}”',
+  place_searching: 'Searching streets and sights…',
+  place_nothing: 'Nothing was found. Try the street and the town, for example: Calle Mayor 3, Cuenca.',
+  place_failed: 'The search service does not answer. Try again later or choose the place on the map.',
+  place_partial: 'One of the search services did not answer, so some results may be missing.',
+  place_add: 'Save this place',
+  place_edit: 'Change',
+  place_name: 'Name of the place',
+  place_name_example: 'For example: Home of the grandparents',
+  place_share: 'Who else can use it',
+  place_share_help:
+    'Whoever can edit one of the folders you check will see it. If you check none, only you will see it.',
+  place_move_help: 'If you move the point on the map, the new position is saved. Photos that had it do not change.',
+  place_save: 'Save',
+  place_cancel: 'Cancel',
+  place_remove: 'Remove from the list',
+  place_saved: 'Place saved',
+  place_removed: 'Place removed from the list',
+  place_load_error: 'The saved places could not be loaded',
 };
 
 export type FolderPermissionsText = typeof es;

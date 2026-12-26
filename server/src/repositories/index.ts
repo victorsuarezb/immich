@@ -3,6 +3,7 @@ import { FolderExifRepository } from 'src/folder-permissions/exif-file.repositor
 import { FolderPermissionsFaceRepository } from 'src/folder-permissions/face.repository.js';
 import { FolderMetadataRepository } from 'src/folder-permissions/file-metadata.repository.js';
 import { FolderRenameRepository } from 'src/folder-permissions/folder-rename.repository.js';
+import { FolderGeocoderRepository } from 'src/folder-permissions/geocoder.repository.js';
 import { RepeatsRepository } from 'src/folder-permissions/repeats.repository.js';
 import { FolderReplacementRepository } from 'src/folder-permissions/replacement.repository.js';
 import { FolderRotationRepository } from 'src/folder-permissions/rotation.repository.js';
@@ -72,6 +73,7 @@ import { WorkflowRepository } from 'src/repositories/workflow.repository.js';
 
 export const repositories = [
   FolderExifRepository,
+  FolderGeocoderRepository,
   FolderMetadataRepository,
   RepeatsRepository,
   FolderPermissionsAssetRepository,
