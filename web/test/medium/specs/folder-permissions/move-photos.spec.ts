@@ -37,7 +37,9 @@ const mockFolders = async (page: Page, data: MockData, onMove?: (ids: string[]) 
 
 const moveSelectedToPlaya = async (page: Page) => {
   await page.getByLabel('menu', { exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Move to folder' }).click();
+  const option = page.getByRole('menuitem', { name: 'Move to folder' });
+  await expect(option, 'the menu has finished opening').toBeInViewport({ ratio: 1 });
+  await option.click();
   const modal = page.getByRole('dialog');
   await modal.getByPlaceholder('Search folder').fill('Playa');
   await modal.getByRole('button', { name: 'Familia/Playa' }).click();

@@ -33,7 +33,9 @@ const mockFolders = async (page: Page, data: MockData, raws: string[] = []) => {
 
 const openDialog = async (page: Page) => {
   await page.getByLabel('menu', { exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Delete from folder' }).click();
+  const option = page.getByRole('menuitem', { name: 'Delete from folder' });
+  await expect(option, 'the menu has finished opening').toBeInViewport({ ratio: 1 });
+  await option.click();
 };
 
 test.describe('deleting photos of a folder', () => {
