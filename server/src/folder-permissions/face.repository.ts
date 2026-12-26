@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Kysely } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { AssetVisibility } from 'src/enum.js';
 import { FaceSnapshot } from 'src/folder-permissions/change-log.js';
@@ -161,5 +161,55 @@ export class FolderPermissionsFaceRepository {
 
   async remove(faceId: string) {
     await this.db.updateTable('asset_face').set({ deletedAt: new Date() }).where('id', '=', faceId).execute();
+  }
+
+  async getNamedPeople(ownerIds: string[]) {
+    if (ownerIds.length === 0) {
+      return [];
+    }
+    return this.db
+      .selectFrom('person')
+      .select(['person.ownerId', 'person.personGroupId as personId', 'person.name'])
+      .where('person.ownerId', 'in', ownerIds)
+      .where('person.name', '!=', '')
+      .orderBy('person.personGroupId')
+      .orderBy('person.ownerId')
+      .execute();
+  }
+
+  /** Every folder with photos of these accounts, and in how many of its photos any of these people appears */
+  async getFoldersOfPeople(ownerIds: string[], personIds: string[]) {
+    if (ownerIds.length === 0 || personIds.length === 0) {
+      return [];
+    }
+    const rows = await this.db
+      .selectFrom('asset')
+      .select(sql<string>`regexp_replace(asset."originalPath", '/[^/]*$', '')`.as('folder'))
+      .select((eb) => eb.fn.countAll<string>().as('total'))
+      .select((eb) =>
+        eb.fn
+          .countAll<string>()
+          .filterWhere((eb) =>
+            eb.exists(
+              eb
+                .selectFrom('asset_face')
+                .select('asset_face.id')
+                .whereRef('asset_face.assetId', '=', 'asset.id')
+                .where('asset_face.personGroupId', 'in', personIds)
+                .where('asset_face.deletedAt', 'is', null)
+                .where('asset_face.isVisible', 'is', true),
+            ),
+          )
+          .as('photos'),
+      )
+      .where('asset.ownerId', 'in', ownerIds)
+      .where('asset.libraryId', 'is not', null)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.isOffline', '=', false)
+      .where('asset.visibility', 'in', [AssetVisibility.Timeline, AssetVisibility.Archive])
+      .groupBy('folder')
+      .orderBy('folder')
+      .execute();
+    return rows.map(({ folder, total, photos }) => ({ folder, total: Number(total), photos: Number(photos) }));
   }
 }

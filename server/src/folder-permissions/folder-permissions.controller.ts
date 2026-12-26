@@ -247,6 +247,29 @@ export class FolderPermissionsAdminController {
     return this.service.getDuplicatePeople(auth);
   }
 
+  @Get('people')
+  @Authenticated({ admin: true })
+  @Endpoint({
+    summary: 'List the people of shared folders',
+    description: 'List the names given to people in the photos of the shared folders.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getFolderPermissionsPeople(@Auth() auth: AuthDto) {
+    return this.service.getPeopleNames(auth);
+  }
+
+  @Post('people/folders')
+  @Authenticated({ admin: true })
+  @HttpCode(HttpStatus.OK)
+  @Endpoint({
+    summary: 'Find the folders where people appear',
+    description: 'Count, in every folder with photos, how many there are and in how many the given people appear.',
+    history: new HistoryBuilder().added('v4'),
+  })
+  getFolderPermissionsPeopleFolders(@Body() body: unknown) {
+    return this.service.getPeopleFolders(body);
+  }
+
   @Post('changes/undo')
   @Authenticated({ admin: true })
   @HttpCode(HttpStatus.OK)

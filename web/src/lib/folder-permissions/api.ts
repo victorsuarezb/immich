@@ -113,6 +113,16 @@ export type DuplicatePeople = { name: string; people: { id: string; name: string
 
 export const getDuplicatePeople = () => request<DuplicatePeople[]>('people/duplicates');
 
+export type NamedPeople = { name: string; personIds: string[] };
+
+export const getPeopleNames = () => request<NamedPeople[]>('people');
+
+/** Photos directly inside a folder, and in how many of them someone appears */
+export type FolderAppearances = { path: string; photos: number; total: number };
+
+export const getPeopleFolders = (personIds: string[]) =>
+  request<FolderAppearances[]>('people/folders', { method: 'POST', body: JSON.stringify({ personIds }) });
+
 export const undoChange = (at: string) =>
   request<{ restored: number }>('changes/undo', { method: 'POST', body: JSON.stringify({ at }) });
 

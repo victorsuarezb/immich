@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findDuplicateNames, normalizeName } from 'src/folder-permissions/people.js';
+import { findDuplicateNames, groupPeopleByName, normalizeName } from 'src/folder-permissions/people.js';
 
 describe('findDuplicateNames', () => {
   it('ignores accents, case and extra spaces', () => {
@@ -40,5 +40,24 @@ describe('findDuplicateNames', () => {
       'admin',
     );
     expect(duplicates[0].people.map(({ name }) => name)).toEqual(['Ana Pérez', 'Ana Perez']);
+  });
+});
+
+describe('groupPeopleByName', () => {
+  it('gathers the halves of someone under one name and prefers the name the administrator gave', () => {
+    const people = groupPeopleByName(
+      [
+        { ownerId: 'unit', personId: 'p1', name: 'Sarita' },
+        { ownerId: 'admin', personId: 'p1', name: 'Sara Navarro' },
+        { ownerId: 'unit', personId: 'p2', name: 'sara  navarro' },
+        { ownerId: 'unit', personId: 'p3', name: 'Carmen' },
+        { ownerId: 'unit', personId: 'p4', name: ' ' },
+      ],
+      'admin',
+    );
+    expect(people).toEqual([
+      { name: 'Carmen', personIds: ['p3'] },
+      { name: 'Sara Navarro', personIds: ['p1', 'p2'] },
+    ]);
   });
 });

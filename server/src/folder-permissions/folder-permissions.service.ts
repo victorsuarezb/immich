@@ -127,7 +127,7 @@ import {
   parsePictureChoices,
   planPictures,
 } from 'src/folder-permissions/people-pictures.js';
-import { findDuplicateNames } from 'src/folder-permissions/people.js';
+import { findDuplicateNames, groupPeopleByName } from 'src/folder-permissions/people.js';
 import {
   AccessLevel,
   PermissionTable,
@@ -189,6 +189,9 @@ export const FOLDER_PERMISSIONS_CRON = process.env.FOLDER_PERMISSIONS_CRON ?? '3
 
 export const SAVE_WAIT_MS = 15_000;
 const DOWNLOAD_KEY_LIFETIME = 24 * 60 * 60 * 1000;
+
+const isId = (id: unknown) =>
+  typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 type PreparedDownload = { userId: string; assetIds: string[]; expiresAt: number };
 
@@ -1053,13 +1056,7 @@ export class FolderPermissionsService extends BaseService {
 
   private parseAssetIds(body: unknown) {
     const value = body && typeof body === 'object' ? (body as Record<string, unknown>).assetIds : undefined;
-    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (
-      !Array.isArray(value) ||
-      value.length === 0 ||
-      value.length > 1000 ||
-      value.some((id) => typeof id !== 'string' || !uuid.test(id))
-    ) {
+    if (!Array.isArray(value) || value.length === 0 || value.length > 1000 || value.some((id) => !isId(id))) {
       throw new BadRequestException('assetIds must be a list of up to 1000 asset ids');
     }
     return [...new Set(value as string[])];
@@ -1432,6 +1429,32 @@ export class FolderPermissionsService extends BaseService {
       people.push({ ownerId: person.ownerId, personId: person.personGroupId, name: person.name });
     }
     return findDuplicateNames(people, auth.user.id);
+  }
+
+  /** The people who can be looked for in the shared folders. Names given in the accounts of relatives stay out */
+  async getPeopleNames(auth: AuthDto) {
+    const ownerIds = [auth.user.id, ...(await this.getUnitOwnerIds())];
+    return groupPeopleByName(await this.faceRepository.getNamedPeople(ownerIds), auth.user.id);
+  }
+
+  async getPeopleFolders(body: unknown) {
+    const personIds = (body as { personIds?: unknown } | undefined)?.personIds;
+    if (!Array.isArray(personIds) || personIds.length === 0 || personIds.some((id) => !isId(id))) {
+      throw new BadRequestException('personIds must be a list of ids');
+    }
+    const { root } = await this.readTable();
+    const folders = await this.faceRepository.getFoldersOfPeople(await this.getUnitOwnerIds(), personIds);
+    return folders
+      .map(({ folder, ...counts }) => ({ path: posix.relative(root, folder), ...counts }))
+      .filter(({ path }) => path && !path.startsWith('..') && !isInboxPath(path));
+  }
+
+  private async getUnitOwnerIds() {
+    await this.getEditableOwnerIds('');
+    if (!this.snapshot?.active) {
+      throw new BadRequestException('The permission table could not be read');
+    }
+    return this.snapshot.units.keys().toArray();
   }
 
   async getContributionFolders(auth: AuthDto) {

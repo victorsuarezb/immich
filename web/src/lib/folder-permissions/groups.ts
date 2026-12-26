@@ -1,6 +1,8 @@
 import {
+  findUnit,
   getEffectiveLevel,
   isSameOrBelow,
+  parentOf,
   type LevelSetting,
   type PermissionTable,
   type PermissionUnit,
@@ -68,6 +70,22 @@ export const deleteGroup = (table: PermissionTable, group: string): PermissionTa
       ...unit,
       groups: Object.fromEntries(Object.entries(unit.groups).filter(([name]) => name !== group)),
     })),
+  };
+};
+
+/** Gives a folder its own permissions without changing what anybody sees */
+export const createUnit = (table: PermissionTable, path: string, emails: string[]): PermissionUnit => {
+  const names = Object.keys(table.groups).sort((a, b) => a.localeCompare(b));
+  const above = findUnit(table, parentOf(path));
+  if (!above) {
+    const subgroups = names.filter((group) => isSubgroup(table, group));
+    return { path, groups: Object.fromEntries(subgroups.map((group) => [group, 'inherit'])), people: {} };
+  }
+  const ungrouped = emails.filter((email) => names.every((group) => !table.groups[group].includes(email)));
+  return {
+    path,
+    groups: Object.fromEntries(names.map((group) => [group, 'inherit'])),
+    people: Object.fromEntries([...Object.keys(above.people), ...ungrouped].map((email) => [email, 'inherit'])),
   };
 };
 

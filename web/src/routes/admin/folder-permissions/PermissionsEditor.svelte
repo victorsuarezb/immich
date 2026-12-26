@@ -18,12 +18,13 @@
     type PermissionTable,
     type SaveStatus,
   } from '#lib/folder-permissions/api.ts';
-  import { getSubgroups, isSubgroup } from '#lib/folder-permissions/groups.ts';
+  import { createUnit, getSubgroups, isSubgroup } from '#lib/folder-permissions/groups.ts';
   import type { FolderPermissionsText } from '#lib/folder-permissions/text.ts';
   import { Button, Heading, Icon, LoadingSpinner, Text, toastManager } from '@immich/ui';
   import { mdiChevronDown, mdiChevronRight } from '@mdi/js';
   import { onDestroy } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
+  import AppearanceAccess from './AppearanceAccess.svelte';
   import CopyPermissions from './CopyPermissions.svelte';
   import GroupCard from './GroupCard.svelte';
 
@@ -222,23 +223,8 @@
       table.units = table.units.filter((unit) => unit.path.toLowerCase() !== path.toLowerCase());
       return;
     }
-    const above = findUnit(table, parentOf(path));
-    if (!above) {
-      const current = table;
-      const subgroups = groupNames.filter((group) => isSubgroup(current, group));
-      table.units.push({
-        path,
-        groups: Object.fromEntries(subgroups.map((group) => [group, 'inherit'])),
-        people: {},
-      });
-      return;
-    }
-    const emails = [...Object.keys(above.people), ...membersOf(NO_GROUP).map((user) => user.email.toLowerCase())];
-    table.units.push({
-      path,
-      groups: Object.fromEntries(groupNames.map((group) => [group, 'inherit'])),
-      people: Object.fromEntries(emails.map((email) => [email, 'inherit'])),
-    });
+    const emails = people.map((user) => user.email.toLowerCase());
+    table.units.push(createUnit(table, path, emails));
   };
 
   const BY_GROUP = 'by_group';
@@ -339,6 +325,8 @@
       </div>
 
       <CopyPermissions {text} table={plain} {people} {levelText} onCopy={(copied) => (table = copied)} />
+
+      <AppearanceAccess {text} table={plain} {people} onGive={(given) => (table = given)} />
     </div>
   </section>
 

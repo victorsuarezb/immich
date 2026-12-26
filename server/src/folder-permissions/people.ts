@@ -38,3 +38,26 @@ export const findDuplicateNames = (people: NamedPerson[], adminId: string): Dupl
     .toArray()
     .toSorted((a, b) => a.name.localeCompare(b.name));
 };
+
+export type NamedPeople = { name: string; personIds: string[] };
+
+/** People with a name, one entry per name even if recognition split someone in two */
+export const groupPeopleByName = (people: NamedPerson[], adminId: string): NamedPeople[] => {
+  const names = new Map<string, string>();
+  for (const { ownerId, personId, name } of people) {
+    if (normalizeName(name) && (ownerId === adminId || !names.has(personId))) {
+      names.set(personId, name);
+    }
+  }
+  const groups = new Map<string, NamedPeople>();
+  for (const [personId, name] of names) {
+    const key = normalizeName(name);
+    const group = groups.get(key) ?? { name, personIds: [] };
+    group.personIds.push(personId);
+    groups.set(key, group);
+  }
+  return groups
+    .values()
+    .toArray()
+    .toSorted((a, b) => a.name.localeCompare(b.name));
+};
