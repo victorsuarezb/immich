@@ -246,7 +246,7 @@
 </script>
 
 <svelte:window bind:scrollY />
-<OnEvents {onAlbumAddAssets} {onAssetsArchive} {onAssetsUnarchive} {onAssetsUpdate} />
+<OnEvents onAssetsDelete={removeResults} {onAlbumAddAssets} {onAssetsArchive} {onAssetsUnarchive} {onAssetsUpdate} />
 
 {#if searchTermKeys.length > 0}
   <section id="search-chips" class="mx-auto mt-24 w-full max-w-7xl px-4 sm:px-8 lg:px-12">

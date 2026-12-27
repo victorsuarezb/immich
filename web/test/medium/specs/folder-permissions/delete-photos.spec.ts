@@ -20,6 +20,13 @@ const mockFolders = async (page: Page, data: MockData, raws: string[] = []) => {
     const assets = data.assetsByOriginalPath(new URL(request.url()).searchParams.get('path')!);
     return route.fulfill({ json: assets.filter(({ id }) => !data.getAsset(id)?.isTrashed) });
   });
+  // Nobody reads a photo of a shared folder that is in the trash
+  await page.route('**/api/assets/*', (route, request) => {
+    const asset = data.getAsset(new URL(request.url()).pathname.split('/').at(-1)!);
+    return request.method() === 'GET' && asset?.isTrashed && asset.ownerId === folderOwner.id
+      ? route.fulfill({ status: 400, json: { message: 'Not found or no asset.read access', statusCode: 400 } })
+      : route.fallback();
+  });
   await page.route('**/api/admin/folder-permissions/deletion/preview', (route, request) => {
     const { assetIds } = request.postDataJSON() as { assetIds: string[] };
     return route.fulfill({ json: { count: assetIds.length, skipped: 0, raws, days: 30 } });
@@ -74,6 +81,50 @@ test.describe('deleting photos of a folder', () => {
     await page.getByRole('button', { name: 'Delete from folder' }).click();
     await app.dialogButton('Delete 1').click();
     await app.viewer.waitForAsset(second);
+  });
+
+  test('going back to a deleted photo shows the folder', async ({ page, data, app, logger }) => {
+    const [first, second] = [newPhoto('a.jpg'), newPhoto('b.jpg')];
+    data.addAssets([first, second]);
+    await mockFolders(page, data);
+    await page.goto(Route.folders({ path: '/Familia/Boda' }));
+    await app.timeline.thumbnail(first).click();
+    await app.viewer.waitForAsset(first);
+    await page.getByRole('button', { name: 'Delete from folder' }).click();
+    await app.dialogButton('Delete 1').click();
+    await app.viewer.waitForAsset(second);
+
+    await page.goBack();
+    expect(logger.error).toHaveBeenCalledWith(/status of 400/);
+    await expect(page).toHaveURL(Route.folders({ path: '/Familia/Boda' }));
+    await expect(app.timeline.thumbnail(second)).toBeVisible();
+    await expect(app.timeline.thumbnail(first)).toHaveCount(0);
+  });
+
+  test('they leave the search results when selected', async ({ page, data, app }) => {
+    const [deleted, kept] = [newPhoto('a.jpg'), newPhoto('b.jpg')];
+    data.addAssets([deleted, kept]);
+    await mockFolders(page, data);
+    await page.goto(Route.search({ originalFileName: 'jpg' }));
+    await app.timeline.select(deleted);
+    await openDialog(page);
+    await app.dialogButton('Delete 1').click();
+    await expect(app.timeline.thumbnail(deleted)).toHaveCount(0);
+    await expect(app.timeline.thumbnail(kept)).toBeVisible();
+  });
+
+  test('the viewer closes after the last search result', async ({ page, data, app }) => {
+    const only = newPhoto('a.jpg');
+    data.addAssets([only]);
+    await mockFolders(page, data);
+    await page.goto(Route.search({ originalFileName: 'jpg' }));
+    await app.timeline.thumbnail(only).click();
+    await app.viewer.waitForAsset(only);
+    await page.getByRole('button', { name: 'Delete from folder' }).click();
+    await app.dialogButton('Delete 1').click();
+    await expect(page).toHaveURL(/\/search\?/);
+    await expect(app.timeline.thumbnail(only)).toHaveCount(0);
+    await expect(page.getByText('no_results', { exact: true })).toBeVisible();
   });
 
   test('own photos keep the delete button of Immich', async ({ page, data, app }) => {
