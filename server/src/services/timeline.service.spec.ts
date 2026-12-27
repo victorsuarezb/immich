@@ -47,6 +47,17 @@ describe(TimelineService.name, () => {
         authStub.admin,
       );
     });
+
+    it('should only include assets of shared albums that are in the timeline', async () => {
+      mocks.asset.getTimeBuckets.mockResolvedValue([]);
+
+      await sut.getTimeBuckets(authStub.admin, { withSharedAlbums: true });
+
+      expect(mocks.asset.getTimeBuckets).toHaveBeenCalledWith(
+        { userIds: [authStub.admin.user.id], visibility: AssetVisibility.Timeline, withSharedAlbums: true },
+        authStub.admin,
+      );
+    });
   });
 
   describe('getTimeBucket', () => {

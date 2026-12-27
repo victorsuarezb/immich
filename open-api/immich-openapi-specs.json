@@ -17347,6 +17347,15 @@
             }
           },
           {
+            "description": "Include assets in albums shared with the user",
+            "in": "query",
+            "name": "withSharedAlbums",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Include stacked assets in the response. When true, only primary assets from stacks are returned.",
             "in": "query",
             "name": "withStacked",
@@ -17539,6 +17548,15 @@
             "description": "Include assets shared by partners",
             "in": "query",
             "name": "withPartners",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Include assets in albums shared with the user",
+            "in": "query",
+            "name": "withSharedAlbums",
             "required": false,
             "schema": {
               "type": "boolean"

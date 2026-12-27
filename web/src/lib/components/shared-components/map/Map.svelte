@@ -16,7 +16,7 @@
   import { getPublicConfigQuery } from '#lib/queries/config-public.query.ts';
   import { getMapMarkersQuery } from '#lib/queries/map.query.ts';
   import { QueryKeys } from '#lib/queries/query-keys.ts';
-  import { mapSettings } from '#lib/stores/preferences.store.ts';
+  import { getSharedAssetOptions, mapSettings } from '#lib/stores/preferences.store.ts';
   import { getAssetMediaUrl, handlePromiseError } from '#lib/utils.ts';
   import type { MapMarkerResponseDto } from '@immich/sdk';
   import { Alert, Container, Icon, Text, Theme, modalManager, themeManager } from '@immich/ui';
@@ -235,7 +235,7 @@
   async function loadMapMarkers() {
     await queryClient.cancelQueries({ queryKey: QueryKeys.mapMarkers() });
 
-    const { includeArchived, onlyFavorites, withPartners, withSharedAlbums } = $mapSettings;
+    const { includeArchived, onlyFavorites } = $mapSettings;
     const { fileCreatedAfter, fileCreatedBefore } = getFileCreatedDates();
 
     return queryClient.query(
@@ -244,8 +244,7 @@
         isFavorite: onlyFavorites || undefined,
         fileCreatedAfter,
         fileCreatedBefore,
-        withPartners: withPartners || undefined,
-        withSharedAlbums: withSharedAlbums || undefined,
+        ...getSharedAssetOptions($mapSettings),
       }),
     );
   }

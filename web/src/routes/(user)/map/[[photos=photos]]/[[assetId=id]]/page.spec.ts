@@ -49,6 +49,36 @@ describe('map page', () => {
     });
   });
 
+  test('asset panel asks for the photos of shared albums when the map shows them', async ({ render, api }) => {
+    mapSettings.set({ ...defaultSettings, showAssetPanel: true, withSharedAlbums: true });
+
+    await render(Page, load);
+
+    await expect.poll(() => api.getTimeBuckets.calls.length).toBeGreaterThan(0);
+    expect(api.getMapMarkers).toHaveBeenCalledWith({ params: { withSharedAlbums: true } });
+    expect(api.getTimeBuckets).toHaveBeenCalledWith({
+      params: expect.objectContaining({ visibility: 'timeline', withSharedAlbums: true }),
+    });
+  });
+
+  test('map and asset panel only ask for own photos when showing favorites', async ({ render, api }) => {
+    mapSettings.set({
+      ...defaultSettings,
+      showAssetPanel: true,
+      onlyFavorites: true,
+      withPartners: true,
+      withSharedAlbums: true,
+    });
+
+    await render(Page, load);
+
+    await expect.poll(() => api.getTimeBuckets.calls.length).toBeGreaterThan(0);
+    expect(api.getMapMarkers).toHaveBeenCalledWith({ params: { isFavorite: true } });
+    expect(api.getTimeBuckets).toHaveBeenCalledWith({
+      params: expect.not.objectContaining({ withPartners: true, withSharedAlbums: true }),
+    });
+  });
+
   test('asset panel asks for timeline visibility when partner assets are included', async ({ render, api }) => {
     mapSettings.set({ ...defaultSettings, showAssetPanel: true, includeArchived: true, withPartners: true });
 

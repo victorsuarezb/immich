@@ -55,6 +55,11 @@ const persistedObject = <T>(key: string, defaults: T) =>
 
 export const mapSettings = persistedObject<MapSettings>('map-settings', defaultMapSettings);
 
+export const getSharedAssetOptions = ({ onlyFavorites, withPartners, withSharedAlbums }: MapSettings) => ({
+  withPartners: (!onlyFavorites && withPartners) || undefined,
+  withSharedAlbums: (!onlyFavorites && withSharedAlbums) || undefined,
+});
+
 export interface AlbumViewSettings {
   view: string;
   filter: string;

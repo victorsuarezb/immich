@@ -23,6 +23,12 @@ const setup = (db?: Kysely<DB>) => {
   });
 };
 
+const newPlacedAsset = async (ctx: ReturnType<typeof setup>['ctx'], ownerId: string, visibility?: AssetVisibility) => {
+  const { asset } = await ctx.newAsset({ ownerId, localDateTime: new Date('1970-01-01'), visibility });
+  await ctx.newExif({ assetId: asset.id, latitude: 39.4699, longitude: -0.3763 });
+  return asset;
+};
+
 beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
 });
@@ -60,6 +66,45 @@ describe(TimelineService.name, () => {
 
       const response = sut.getTimeBuckets(auth, { hasCoordinates });
       await expect(response).resolves.toEqual([{ count, timeBucket: '1970-01-01' }]);
+    });
+
+    describe('with a bounding box', () => {
+      const bbox = { west: -0.3763, south: 39.4699, east: -0.3763, north: 39.4699 };
+
+      it('should only include the photos of shared albums on request', async () => {
+        const { sut, ctx } = setup();
+        const { user } = await ctx.newUser();
+        const { user: owner } = await ctx.newUser();
+        const auth = factory.auth({ user });
+        const shared = await newPlacedAsset(ctx, owner.id);
+        const archived = await newPlacedAsset(ctx, owner.id, AssetVisibility.Archive);
+        await newPlacedAsset(ctx, owner.id);
+        const { album } = await ctx.newAlbum({ ownerId: owner.id }, [shared.id, archived.id]);
+        await ctx.newAlbumUser({ albumId: album.id, userId: user.id });
+
+        await expect(sut.getTimeBuckets(auth, { bbox })).resolves.toEqual([]);
+        await expect(sut.getTimeBuckets(auth, { bbox, withSharedAlbums: true })).resolves.toEqual([
+          { count: 1, timeBucket: '1970-01-01' },
+        ]);
+        const bucket = JSON.parse(
+          await sut.getTimeBucket(auth, { bbox, withSharedAlbums: true, timeBucket: '1970-01-01' }),
+        );
+        expect(bucket.id).toEqual([shared.id]);
+      });
+
+      it('should include partners that are hidden from the timeline', async () => {
+        const { sut, ctx } = setup();
+        const { user } = await ctx.newUser();
+        const { user: partner } = await ctx.newUser();
+        const auth = factory.auth({ user });
+        await ctx.newPartner({ sharedById: partner.id, sharedWithId: user.id, inTimeline: false });
+        await newPlacedAsset(ctx, partner.id);
+
+        await expect(sut.getTimeBuckets(auth, { withPartners: true })).resolves.toEqual([]);
+        await expect(sut.getTimeBuckets(auth, { bbox, withPartners: true })).resolves.toEqual([
+          { count: 1, timeBucket: '1970-01-01' },
+        ]);
+      });
     });
 
     it('should return error if time bucket is requested with partners asset and archived', async () => {

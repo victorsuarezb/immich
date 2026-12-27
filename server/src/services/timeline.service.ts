@@ -35,7 +35,7 @@ export class TimelineService extends BaseService {
         const partnerIds = await getMyPartnerIds({
           userId: auth.user.id,
           repository: this.partnerRepository,
-          timelineEnabled: !options.personId || undefined,
+          timelineEnabled: !(options.personId || options.bbox) || undefined,
         });
         userIds.push(...partnerIds);
       }
@@ -59,7 +59,7 @@ export class TimelineService extends BaseService {
       await this.requireAccess({ auth, permission: Permission.TimelineRead, ids: [dto.userId] });
     }
 
-    const includesOtherUsers = dto.withPartners || (dto.userId && dto.userId !== auth.user.id);
+    const includesOtherUsers = dto.withPartners || dto.withSharedAlbums || (dto.userId && dto.userId !== auth.user.id);
     if (includesOtherUsers) {
       dto.visibility ??= AssetVisibility.Timeline;
       if (dto.visibility !== AssetVisibility.Timeline || dto.isTrashed || dto.isFavorite !== undefined) {

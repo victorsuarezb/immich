@@ -14,7 +14,7 @@
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import { getStackBulkActions } from '#lib/services/stack.service.ts';
-  import { mapSettings } from '#lib/stores/preferences.store.ts';
+  import { getSharedAssetOptions, mapSettings } from '#lib/stores/preferences.store.ts';
   import { type OnLink, type OnUnlink } from '#lib/utils/actions.ts';
   import { AssetVisibility } from '@immich/sdk';
   import { ActionButton, CloseButton, CommandPaletteDefaultProvider, Icon } from '@immich/ui';
@@ -62,11 +62,16 @@
     `${floor(bbox.west, 6)},${floor(bbox.south, 6)},${ceil(bbox.east, 6)},${ceil(bbox.north, 6)}`,
   );
 
+  const sharedAssets = $derived(getSharedAssetOptions($mapSettings));
+
   const timelineOptions = $derived({
     bbox: timelineBoundingBox,
-    visibility: $mapSettings.withPartners || !$mapSettings.includeArchived ? AssetVisibility.Timeline : undefined,
+    visibility:
+      sharedAssets.withPartners || sharedAssets.withSharedAlbums || !$mapSettings.includeArchived
+        ? AssetVisibility.Timeline
+        : undefined,
     isFavorite: $mapSettings.onlyFavorites || undefined,
-    withPartners: $mapSettings.withPartners || undefined,
+    ...sharedAssets,
     withStacked: true,
     assetFilter: selectedClusterIds,
   });
