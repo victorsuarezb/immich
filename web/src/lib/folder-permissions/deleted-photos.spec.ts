@@ -44,7 +44,11 @@ describe('deleted photos', () => {
     eventManager.emit('AssetsDelete', [inFolder.id, own.id]);
     expect(getOpenDeletedPhoto(inFolder.id)).toEqual(inFolder);
     expect(getOpenDeletedPhoto('other')).toBeUndefined();
+    // Restored and opened again
+    open.mockReturnValue({ asset: { ...inFolder } });
+    expect(getOpenDeletedPhoto(inFolder.id)).toBeUndefined();
     open.mockReturnValue({ asset: own });
+    eventManager.emit('AssetsDelete', [own.id]);
     expect(getOpenDeletedPhoto(own.id)).toBeUndefined();
   });
 });
