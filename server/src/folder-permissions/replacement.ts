@@ -15,8 +15,11 @@ export type FrameMatrix = [[number, number, number], [number, number, number]];
 
 export type OldPhoto = { path: string; matrix: FrameMatrix };
 
-/** The first old photo is the one that is replaced. The others are more copies of it, which are set aside */
-export type ReplacementRequest = { newPath: string; old: OldPhoto[] };
+/**
+The first old photo is the one that is replaced. The others are more copies of it, which are set aside. `folder` is
+where the new photo has to end, in the folder of the old one if it is not there
+*/
+export type ReplacementRequest = { newPath: string; old: OldPhoto[]; folder?: string };
 
 export type ReplacementProblem =
   'missing-new' | 'missing-old' | 'ambiguous' | 'format' | 'edited' | 'smaller' | 'failed';
@@ -55,7 +58,12 @@ export type ReplacementItem = Pick<RepeatItem, 'tags' | 'assigned' | 'copiedFace
   written: Record<string, unknown>;
 };
 
-export type ReplacementBody = { batch: string; items: ReplacementItem[]; assetIds: string[] };
+/** A new photo that was already in its folder. It only got what the old ones had and it did not */
+export type KeptItem = RepeatItem & { path: string; featured: FeaturedFace[]; covers: CoverChange[] };
+
+export type ReplacementBody = { batch: string; items: (ReplacementItem | KeptItem)[]; assetIds: string[] };
+
+export const isKeptItem = (item: ReplacementItem | KeptItem): item is KeptItem => 'keepId' in item;
 
 export type RenameStep = { id: string; from: string; to: string; fileName: string };
 
@@ -78,9 +86,12 @@ export const parseReplacements = (body: unknown): ReplacementRequest[] => {
   }
   const seen = new Set<string>();
   return items.map((item) => {
-    const { newPath, old } = (item ?? {}) as Partial<ReplacementRequest>;
+    const { newPath, old, folder } = (item ?? {}) as Partial<ReplacementRequest>;
     if (!isPath(newPath) || !Array.isArray(old) || old.length === 0 || old.length > 20) {
       throw new TypeError('Expected the new photo and the old ones');
+    }
+    if (folder !== undefined && !isPath(folder)) {
+      throw new TypeError(`The folder of ${newPath} is not valid`);
     }
     const photos = old.map(({ path, matrix }) => {
       // Smaller than a tenth of the photo, or more than ten times it, is a mistake in the list
@@ -99,12 +110,30 @@ export const parseReplacements = (body: unknown): ReplacementRequest[] => {
       }
       seen.add(key);
     }
-    return { newPath, old: photos };
+    return { newPath, old: photos, ...(folder && { folder }) };
   });
 };
 
 /** A Mac may write accents as two characters */
 const normalizePath = (path: string) => path.normalize('NFC').replaceAll(/^\/+|\/+$/g, '');
+
+/**
+Where the photo ends, and whether the new one stays: it was already in that folder or in one above it, so people may
+have worked on it. Otherwise it takes the place of the old one
+*/
+export const getDestination = (
+  { newPath, folder = '' }: ReplacementRequest,
+  freshPath: string,
+  oldPath: string,
+): { stays: boolean; folder: string } => {
+  const [current, wanted] = [posix.dirname(normalizePath(newPath)), normalizePath(folder)];
+  const oldFolder = posix.dirname(oldPath);
+  if (wanted !== current && !wanted.startsWith(`${current}/`)) {
+    return { stays: false, folder: oldFolder };
+  }
+  const isWithOld = wanted !== current && oldFolder.normalize('NFC').endsWith(`/${wanted}`);
+  return { stays: true, folder: isWithOld ? oldFolder : posix.dirname(freshPath) };
+};
 
 /** Finds photos by the end of their path, because the list was made with the folders seen from another computer */
 export const createPathFinder = <T extends { path: string }>(files: T[]) => {
@@ -153,6 +182,9 @@ export const getUnnamed = (changes: Pick<ChangeSummary, 'method' | 'body' | 'und
     }
     if (method === REPLACE_METHOD) {
       for (const item of (body as ReplacementBody).items) {
+        if (isKeptItem(item)) {
+          continue;
+        }
         const name = item.fileName === undefined ? getBetterName(item) : undefined;
         if (name) {
           wanted.set(item.id, name);

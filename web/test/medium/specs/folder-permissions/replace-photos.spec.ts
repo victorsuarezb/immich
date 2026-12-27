@@ -32,6 +32,7 @@ const previews = pairs.map(({ vieja, nueva }, index) => ({
     index ? 6000 : 4000,
   ),
   old: toPhoto(`old-${index}`, 'Familia/Navidades', vieja.split('/', 2)[1], index ? 1200 : 1800, index ? 1800 : 1200),
+  folder: 'Familia/Navidades',
   name: nueva.split('/', 2)[1],
   others: [toPhoto('other', 'Familia/Viajes', 'Scan10007.JPG', 900, 600)],
   faces: [{ name: 'Luis', before: [0.1, 0.1, 0.25, 0.35], after: [0.75, 0.1, 0.9, 0.35] }],
@@ -45,6 +46,7 @@ const previews = pairs.map(({ vieja, nueva }, index) => ({
   latitude: null,
   longitude: null,
   tags: ['Navidad'],
+  unused: [],
 }));
 
 const names = [{ id: 'a', folder: 'Familia/Navidades', from: 'Scan_78.JPG', to: 'CAM_SCAN_01654.jpg' }];
@@ -68,6 +70,7 @@ test('replaces the chosen photos of a list, after a look at each pair', async ({
     }
     return route.fulfill({ json: { table: { root: '/mnt/nas', units: [], groups: {} }, users: [], folders: [] } });
   });
+  await page.route('**/api/folder-permissions/view/paths', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/assets/*/thumbnail*', (route) =>
     route.fulfill({ contentType: 'image/svg+xml', body: picture }),
   );

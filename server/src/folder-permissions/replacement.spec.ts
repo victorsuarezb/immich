@@ -3,6 +3,7 @@ import {
   FrameMatrix,
   createPathFinder,
   getBetterName,
+  getDestination,
   getLikeness,
   getNewName,
   getUnnamed,
@@ -73,6 +74,21 @@ describe('moveBox', () => {
     for (const side of ['x1', 'y1', 'x2', 'y2'] as const) {
       expect(Math.abs(back[side] - box[side])).toBeLessThan(15);
     }
+  });
+});
+
+describe('getDestination', () => {
+  const root = '/mnt/nas/Familia';
+  it.each([
+    ['Suárez/b.jpg', 'Suárez', 'Ballesteros/a.JPG', true, 'Suárez'],
+    ['Suárez/b.jpg', 'Suárez/viajes', 'Suárez/viajes/a.JPG', true, 'Suárez/viajes'],
+    ['Camera Scan/b.jpg', 'Suárez', 'Suárez/a.JPG', false, 'Suárez'],
+    ['Camera Scan/b.jpg', undefined, 'Suárez/a.JPG', false, 'Suárez'],
+  ])('takes %s for %s', (newPath, folder, oldPath, stays, expected) => {
+    // A Mac may write accents as two characters
+    const request = { newPath: newPath.normalize('NFD'), folder: folder?.normalize('NFD'), old: [] };
+    const destination = getDestination(request, `${root}/${newPath}`, `${root}/${oldPath}`);
+    expect(destination).toEqual({ stays, folder: `${root}/${expected}` });
   });
 });
 

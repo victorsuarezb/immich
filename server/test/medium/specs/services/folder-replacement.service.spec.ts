@@ -604,6 +604,168 @@ describe(FolderReplacementService.name, () => {
     await expect(scan()).resolves.toEqual([]);
   });
 
+  it('gives a better photo that was already in its folder only what it lacks, and back', async () => {
+    const { ctx, sut, writer, folders, auth, newPhoto, newFace, read, getAsset, getData, getCover, scan } =
+      await setup();
+    const scanned = { 'EXIF:DateTimeOriginal': '2026:12:20 11:00:00', 'EXIF:CreateDate': '2026:12:20 11:00:00' };
+    const old = await newPhoto('Navidades/Scan_1.JPG', {
+      width: 1800,
+      height: 1200,
+      tags: {
+        'EXIF:DateTimeOriginal': '1987:12:25 21:00:00',
+        'IFD0:ImageDescription': 'Lo de antes',
+        'XMP-xmp:Rating': 4,
+      },
+    });
+    const copy = await newPhoto('Cena/Scan_1.JPG', { width: 900, height: 600 });
+    const fresh = await newPhoto('Navidades/CAM_SCAN_1.jpg', {
+      width: 6000,
+      height: 4000,
+      tags: { ...scanned, 'IFD0:ImageDescription': 'Cena de Navidad' },
+    });
+    const luis = await newFace(fresh, 'Luis', [4800, 400, 5400, 1200], [6000, 4000]);
+    const carmen = await newFace(fresh, 'Carmen', [600, 400, 1200, 1200], [6000, 4000]);
+    const eva = await newFace(fresh, 'Eva', [2000, 3000, 2400, 3400], [6000, 4000]);
+    const addFace = (assetId: string, personGroupId: string, [x1, y1, x2, y2]: number[]) =>
+      ctx.newAssetFace({
+        assetId,
+        personGroupId,
+        boundingBoxX1: x1,
+        boundingBoxY1: y1,
+        boundingBoxX2: x2,
+        boundingBoxY2: y2,
+        imageWidth: 1800,
+        imageHeight: 1200,
+      });
+    await addFace(old.id, luis.personGroupId, [190, 130, 370, 370]);
+    // The same person, created twice
+    await newFace(old, 'Eva', [1090, 900, 1210, 1080], [1800, 1200]);
+    await newFace(old, 'Pedro', [1440, 120, 1620, 360], [1800, 1200]);
+    const ana = await newFace(old, 'Ana', [720, 120, 900, 360], [1800, 1200]);
+    await newFace(copy, 'Rosa', [90, 300, 180, 420], [900, 600]);
+    const { tag } = await ctx.newTag({ userId: old.ownerId, value: 'Navidad' });
+    await ctx.newTagAsset({ tagIds: [tag.id], assetIds: [old.id] });
+    const { album } = await ctx.newAlbum({ ownerId: auth.user.id, albumName: 'Favoritas' }, [old.id]);
+    await ctx.get(AlbumRepository).update(album.id, { albumThumbnailAssetId: old.id }, auth.user.id);
+    const before = await Promise.all([old, copy, fresh].map(({ id }) => getData(id)));
+    const file = await readFile(fresh.path);
+
+    const items = [
+      { ...toItem('Navidades/CAM_SCAN_1.jpg', 'Navidades/Scan_1.JPG', 'Cena/Scan_1.JPG'), folder: 'Navidades' },
+    ];
+    const [preview] = await sut.preview({ items });
+    expect(preview).toMatchObject({
+      folder: 'Navidades',
+      name: 'CAM_SCAN_1.jpg',
+      addedPeople: ['Rosa'],
+      date: '1987-12-25T21:00:00.000Z',
+      hasDate: true,
+      description: 'Cena de Navidad',
+      rating: 4,
+      tags: ['Navidad'],
+      unused: [{ field: 'description', description: 'Lo de antes' }],
+    });
+    expect(preview.problem).toBeUndefined();
+    expect(Object.fromEntries(preview.faces.map(({ name, before, after }) => [name, [!!before, after]]))).toEqual({
+      Luis: [true, [0.8, 0.1, 0.9, 0.3]],
+      Eva: [true, [0.333333, 0.75, 0.4, 0.85]],
+      Pedro: [true, null],
+      Ana: [true, [0.5, 0.1, 0.6, 0.3]],
+      Carmen: [false, [0.1, 0.1, 0.2, 0.3]],
+    });
+
+    await expect(sut.replace(auth, { items })).resolves.toEqual({
+      replaced: [{ newPath: 'Navidades/CAM_SCAN_1.jpg', id: fresh.id }],
+      skipped: [],
+    });
+    await expect(readFile(fresh.path)).resolves.toEqual(file);
+    const check = async () => {
+      const { snapshot, faces, asset } = await getData(fresh.id);
+      expect(snapshot).toMatchObject({ description: 'Cena de Navidad', rating: 4, tags: ['Navidad'] });
+      expect(new Date(snapshot.dateTimeOriginal!)).toEqual(new Date('1987-12-25T21:00:00.000Z'));
+      expect(asset).toMatchObject({ originalPath: fresh.path, status: AssetStatus.Active });
+      expect(faces.toSorted((a, b) => a.name.localeCompare(b.name))).toMatchObject([
+        { name: 'Ana', x1: 3000, y1: 400, x2: 3600, y2: 1200, personGroupId: ana.personGroupId },
+        { id: carmen.id, name: 'Carmen' },
+        { id: eva.id, name: 'Eva' },
+        { id: luis.id, name: 'Luis', x1: 4800, x2: 5400 },
+        { name: 'Rosa', x1: 4800, y1: 2000, x2: 5400, y2: 2800 },
+      ]);
+    };
+    await check();
+    await read(fresh.id);
+    await check();
+    await expect(writer.run('nightly')).resolves.toMatchObject({ state: 'finished', failed: 0 });
+    await read(fresh.id);
+    await check();
+    for (const { id, path } of [old, copy]) {
+      expect(existsSync(path)).toBe(false);
+      await expect(getAsset(id)).resolves.toMatchObject({ status: AssetStatus.Trashed, isOffline: true });
+    }
+    await expect(getCover(album.id)).resolves.toBe(fresh.id);
+    await expect(sut.getRenames()).resolves.toEqual([]);
+    await expect(scan()).resolves.toEqual([]);
+
+    const [change] = await folders.getChanges();
+    expect(change).toMatchObject({ fields: ['replacement'], assetIds: [fresh.id], undone: false });
+    await expect(folders.undoChange(auth, change.at)).resolves.toEqual({ restored: 1 });
+    await read(fresh.id);
+    const after = await Promise.all([old, copy, fresh].map(({ id }) => getData(id)));
+    expect(after.map(({ snapshot, faces }) => ({ snapshot, faces }))).toEqual(
+      before.map(({ snapshot, faces }) => ({ snapshot, faces })),
+    );
+    await expect(getCover(album.id)).resolves.toBe(old.id);
+    await expect(ctx.get(AlbumRepository).getAssetIds(album.id, [fresh.id])).resolves.toEqual(new Set());
+    await expect(sut.preview({ items })).resolves.toMatchObject([{ date: '1987-12-25T21:00:00.000Z' }]);
+  });
+
+  it('takes a better photo to the folder below, on the day of the old one, and back', async () => {
+    const { sut, folders, auth, newPhoto, read, getData } = await setup();
+    await mkdir(join(root, 'Navidades/Casa'));
+    const old = await newPhoto('Navidades/Casa/a.JPG', { width: 1800, height: 1200 });
+    const fresh = await newPhoto('Navidades/b.jpg', {
+      width: 6000,
+      height: 4000,
+      tags: { 'EXIF:DateTimeOriginal': '2026:12:20 11:00:00', 'EXIF:CreateDate': '2026:12:20 11:00:00' },
+    });
+    const items = [{ ...toItem('Navidades/b.jpg', 'Navidades/Casa/a.JPG'), folder: 'Navidades/Casa' }];
+    const expected = { folder: 'Navidades/Casa', name: 'b.jpg', hasDate: false, date: day.toISOString(), unused: [] };
+    await expect(sut.preview({ items })).resolves.toMatchObject([expected]);
+    await expect(sut.replace(auth, { items, batch: 'test' })).resolves.toMatchObject({ skipped: [] });
+    await read(fresh.id);
+    const { snapshot, asset } = await getData(fresh.id);
+    expect(asset.originalPath).toBe(join(root, 'Navidades/Casa/b.jpg'));
+    expect(new Date(snapshot.dateTimeOriginal!)).toEqual(day);
+    await expect(readdir(join(root, 'Navidades/Casa'))).resolves.toEqual(['b.jpg', 'b.jpg.xmp']);
+
+    for (const change of await folders.getChanges()) {
+      expect(change.body).toMatchObject({ batch: 'test' });
+      await folders.undoChange(auth, change.at);
+    }
+    await read(fresh.id);
+    expect(existsSync(old.path)).toBe(true);
+    expect(existsSync(fresh.path)).toBe(true);
+    // The day of the scan comes back, and is still not taken for the date of the photo
+    await expect(sut.preview({ items })).resolves.toMatchObject([expected]);
+  });
+
+  it('leaves a photo that stays as it was when something fails halfway', async () => {
+    const { sut, auth, newPhoto, newFace, read, getData } = await setup();
+    const old = await newPhoto('Navidades/a.JPG', { width: 1800, height: 1200, tags: { 'XMP-xmp:Rating': 4 } });
+    const fresh = await newPhoto('Navidades/b.jpg', { width: 6000, height: 4000 });
+    await newFace(old, 'Luis', [180, 120, 360, 360], [1800, 1200]);
+    const before = await Promise.all([old, fresh].map(({ id }) => getData(id)));
+    vi.spyOn(sut.repeats, 'removeCopy').mockRejectedValue(new Error('Disk full'));
+    const items = [{ ...toItem('Navidades/b.jpg', 'Navidades/a.JPG'), folder: 'Navidades' }];
+    await expect(sut.replace(auth, { items })).resolves.toMatchObject({ skipped: [{ reason: 'failed' }] });
+    await read(fresh.id);
+    const after = await Promise.all([old, fresh].map(({ id }) => getData(id)));
+    expect(after.map(({ snapshot, faces }) => ({ snapshot, faces }))).toEqual(
+      before.map(({ snapshot, faces }) => ({ snapshot, faces })),
+    );
+    expect(existsSync(old.path)).toBe(true);
+  });
+
   it('leaves everything as it was when something fails halfway', async () => {
     const { sut, auth, newPhoto, newFace, read, getData } = await setup();
     const old = await newPhoto('Navidades/a.jpg', { width: 1800, height: 1200 });

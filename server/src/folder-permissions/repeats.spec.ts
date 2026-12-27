@@ -326,6 +326,15 @@ describe('repeated photos', () => {
       const plan = planFaces([face('k', 'Ana', [0, 0, 10, 10])], [face('r', 'Ana', [50, 50, 60, 60])]);
       expect(plan).toEqual({ assign: [], copy: [] });
     });
+
+    it('does not repeat a person who was created twice, but keeps two with the same name', () => {
+      const other = { personGroupId: 'other' };
+      const kept = [face('k', 'José', [0, 0, 20, 20])];
+      const removed = [{ ...face('r', 'José', [8, 8, 28, 28]), ...other }];
+      expect(planFaces(kept, removed)).toEqual({ assign: [], copy: [] });
+      const father = { ...face('f', 'José', [50, 50, 60, 60]), ...other };
+      expect(planFaces(kept, [father]).copy).toEqual([father]);
+    });
   });
 
   it.each([

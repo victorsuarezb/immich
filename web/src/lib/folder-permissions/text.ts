@@ -334,7 +334,7 @@ const es = {
   mirror_skip_format: 'solo se pueden voltear fotos JPG, PNG y TIFF',
   replacement: 'fotos sustituidas por otras mejores',
   replace_help:
-    'Pone un escaneo mejor en el sitio de uno antiguo. La foto se queda en la misma carpeta, con el nombre de la buena, y conserva las caras, la fecha, la descripción, las etiquetas y los álbumes. Los archivos que se quitan se guardan aparte en el NAS y todo se puede deshacer en Cambios.',
+    'Pone un escaneo mejor en el sitio de uno antiguo. La foto se queda en la carpeta que dice la lista, con el nombre de la buena, y conserva las caras, la fecha, la descripción, las etiquetas y los álbumes. Si la buena ya estaba en su carpeta, manda lo que tú le hayas puesto y solo recibe de la antigua lo que le falta. Los archivos que se quitan se guardan aparte en el NAS y todo se puede deshacer en Cambios.',
   replace_choose: 'Elegir la lista de parejas',
   replace_bad_list: 'Este archivo no es una lista de parejas',
   replace_reading: 'Comprobando las parejas: {done} de {total}',
@@ -352,7 +352,8 @@ const es = {
   replace_others: 'Copias antiguas que también se quitan',
   replace_missing: 'Copias de la lista que ya no están',
   replace_added_people: 'Caras que se añaden de las otras copias',
-  replace_lost_people: 'Caras que quedan fuera de la foto nueva y se quitan',
+  replace_lost_people: 'Caras de la antigua que no pasan, porque quedan fuera de la foto o ahí ya hay otro nombre',
+  replace_unused: 'La otra foto dice algo distinto, que no se usa',
   replace_unlike: 'No se parecen mucho. Comprueba que son la misma foto',
   replace_submit: 'Sustituir {count}',
   replace_confirm:
@@ -746,7 +747,7 @@ const en: typeof es = {
   mirror_skip_format: 'only JPG, PNG and TIFF photos can be flipped',
   replacement: 'photos replaced with better ones',
   replace_help:
-    'Puts a better scan in the place of an old one. The photo stays in the same folder, with the name of the better one, and keeps the faces, the date, the description, the tags and the albums. The files that are removed are kept apart on the server, and everything can be undone in Changes.',
+    'Puts a better scan in the place of an old one. The photo stays in the folder of the list, with the name of the better one, and keeps the faces, the date, the description, the tags and the albums. If the better one was already in its folder, what you wrote on it comes first and it only gets what it lacks from the old one. The files that are removed are kept apart on the server, and everything can be undone in Changes.',
   replace_choose: 'Choose the list of pairs',
   replace_bad_list: 'This file is not a list of pairs',
   replace_reading: 'Checking the pairs: {done} of {total}',
@@ -764,7 +765,8 @@ const en: typeof es = {
   replace_others: 'Old copies that are removed too',
   replace_missing: 'Copies of the list that are gone',
   replace_added_people: 'Faces added from the other copies',
-  replace_lost_people: 'Faces left out of the new photo, which are removed',
+  replace_lost_people: 'Faces of the old one that are left out: outside the new photo, or with another name there',
+  replace_unused: 'The other photo says something else, which is not used',
   replace_unlike: 'They do not look much alike. Check that they are the same photo',
   replace_submit: 'Replace {count}',
   replace_confirm:

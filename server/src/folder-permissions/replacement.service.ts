@@ -23,8 +23,10 @@ import {
 import { isRawSidecar } from 'src/folder-permissions/raw-files.js';
 import {
   REPEAT_FIELDS,
+  RepeatFace,
   RepeatField,
   RepeatFile,
+  getConflicts,
   parseBatch,
   planFaces,
   planFields,
@@ -34,8 +36,10 @@ import { RepeatRow } from 'src/folder-permissions/repeats.repository.js';
 import { RepeatsService, toFieldValues } from 'src/folder-permissions/repeats.service.js';
 import {
   FaceState,
+  Frame,
   FrameMatrix,
   IDENTITY,
+  KeptItem,
   NO_DATE_TAGS,
   RENAME_METHOD,
   REPLACE_METHOD,
@@ -46,11 +50,13 @@ import {
   ReplacementProblem,
   ReplacementRequest,
   createPathFinder,
+  getDestination,
   getLikeness,
   getNewName,
   getUnnamed,
   hasSameFormat,
   invertMatrix,
+  isKeptItem,
   moveBox,
   moveFaces,
   parseReplacements,
@@ -70,12 +76,31 @@ type Plan = {
   missing: string[];
   fresh?: RepeatRow;
   old: OldRow[];
+  /** The new photo keeps its place and what people wrote on it */
+  stays: boolean;
+  /** Where the photo ends */
+  folder: string;
   problem?: ReplacementProblem;
 };
 
+type Photos = { old: OldRow[]; fresh: RepeatRow };
+
 type Values = ReturnType<typeof toFieldValues>;
 
-type MergedData = { values: Values; hasDate: boolean; tags: string[] };
+type MergedData = {
+  values: Values;
+  hasDate: boolean;
+  tags: string[];
+  /** What the photo that stays does not have by itself */
+  fields: RepeatField[];
+  /** What other copies say, when it is something else and is not used */
+  unused: UnusedValue[];
+};
+
+type UnusedValue = { field: RepeatField } & Pick<
+  Values,
+  'dateTimeOriginal' | 'timeZone' | 'description' | 'rating' | 'latitude' | 'longitude'
+>;
 
 export type ReplacementPhoto = {
   id: string;
@@ -93,10 +118,11 @@ export type ReplacementPreview = {
   fresh?: ReplacementPhoto;
   old?: ReplacementPhoto;
   others: ReplacementPhoto[];
-  /** What the photo will be called. It goes to the folder of the old one */
+  /** Where the photo will be, and what it will be called */
+  folder: string | null;
   name: string | null;
-  /** Positions from 0 to 1, in the old photo and in the new one */
-  faces: { name: string; before: number[]; after: number[] | null }[];
+  /** Positions from 0 to 1, in the old photo and in the new one. Some faces are only in one of them */
+  faces: { name: string; before: number[] | null; after: number[] | null }[];
   /** People that only another copy has */
   addedPeople: string[];
   likeness: number | null;
@@ -108,6 +134,7 @@ export type ReplacementPreview = {
   latitude: number | null;
   longitude: number | null;
   tags: string[];
+  unused: UnusedValue[];
 };
 
 export type ReplacementResult = {
@@ -191,32 +218,39 @@ export class FolderReplacementService extends BaseService {
       }
       const at = new Date().toISOString();
       const [{ row }, ...others] = plan.old;
-      const [snapshot] = await this.folders.snapshotAssets(row.ownerId, [row.id], { withTags: true });
-      let item: ReplacementItem;
+      const target = plan.stays ? plan.fresh : row;
+      const [snapshot] = await this.folders.snapshotAssets(target.ownerId, [target.id], { withTags: true });
+      let item: ReplacementItem | KeptItem;
       try {
         const photos = { old: plan.old, fresh: plan.fresh };
         const aside = posix.join(this.asideFolder, toTrashName(at));
         // The nightly writing waits until everything is done, or undone
-        item = await this.metadataWriter.replaceFiles([row.id], () => this.replaceOne(root, aside, snapshot, photos));
+        item = await this.metadataWriter.replaceFiles<ReplacementItem | KeptItem>([target.id], () =>
+          plan.stays ? this.mergeOld(root, aside, snapshot, photos) : this.replaceOne(root, aside, snapshot, photos),
+        );
       } catch (error) {
         this.logger.error(`Folder replacement: could not replace ${row.path}: ${(error as Error).message}`);
         result.skipped.push({ newPath, reason: 'failed' });
         continue;
       }
-      const change: ReplacementBody = { batch, items: [item], assetIds: [row.id] };
+      const change: ReplacementBody = { batch, items: [item], assetIds: [target.id] };
       await this.folders.appendChange({
         at,
         userId: auth.user.id,
         email: auth.user.email,
-        ownerId: row.ownerId,
+        ownerId: target.ownerId,
         method: REPLACE_METHOD,
         path: '',
         body: change,
         before: [snapshot],
       });
-      result.replaced.push({ newPath, id: row.id });
+      result.replaced.push({ newPath, id: target.id });
       const removedIds = item.removed.map(({ id }) => id);
       await this.eventRepository.emit('AssetTrashAll', { assetIds: removedIds, userId: auth.user.id });
+      if (plan.stays && plan.folder !== posix.dirname(target.path)) {
+        const folder = posix.relative(root, plan.folder);
+        await this.folders.moveAssets(auth, { assetIds: [target.id], folder }, batch);
+      }
       const owners = [row, plan.fresh, ...others.map((other) => other.row)].map(({ ownerId }) => ownerId);
       await this.repeats.notify(auth, new Set(owners));
     }
@@ -224,7 +258,7 @@ export class FolderReplacementService extends BaseService {
   }
 
   private async plan(request: ReplacementRequest, find: (path: string) => RepeatFile[]): Promise<Plan> {
-    const plan: Plan = { request, missing: [], old: [] };
+    const plan: Plan = { request, missing: [], old: [], stays: false, folder: '' };
     const matches = [request.newPath, ...request.old.map(({ path }) => path)].map((path) => find(path));
     const [freshMatches, ...oldMatches] = matches;
     if (matches.some(({ length }) => length > 1)) {
@@ -246,6 +280,9 @@ export class FolderReplacementService extends BaseService {
       } else {
         plan.missing.push(path);
       }
+    }
+    if (plan.fresh && plan.old.length > 0) {
+      Object.assign(plan, getDestination(request, plan.fresh.path, plan.old[0].row.path));
     }
     return { ...plan, problem: await this.findProblem(plan) };
   }
@@ -289,6 +326,7 @@ export class FolderReplacementService extends BaseService {
       fresh: fresh && toPhoto(fresh),
       old: old[0] && toPhoto(old[0].row),
       others: old.slice(1).map(({ row }) => toPhoto(row)),
+      folder: null,
       name: null,
       faces: [],
       addedPeople: [],
@@ -301,47 +339,71 @@ export class FolderReplacementService extends BaseService {
       latitude: null,
       longitude: null,
       tags: [],
+      unused: [],
     };
     if (!fresh || old.length === 0) {
       return preview;
     }
     const [{ row, matrix }] = old;
-    preview.name = await this.findName(row.path, posix.basename(fresh.path), [...old.map((photo) => photo.row), fresh]);
-    const { values, hasDate, tags } = await this.mergeData(plan.old, fresh);
+    const target = plan.stays ? fresh : row;
+    preview.folder = posix.relative(root, plan.folder);
+    preview.name = await this.findName(
+      posix.join(plan.folder, posix.basename(target.path)),
+      posix.basename(fresh.path),
+      [...old.map((photo) => photo.row), fresh],
+    );
+    const { values, hasDate, tags, unused } = await this.mergeData({ old, fresh }, plan.stays);
     const { dateTimeOriginal, timeZone, description, rating, latitude, longitude } = values;
-    Object.assign(preview, { description, rating, latitude, longitude, hasDate, tags, timeZone });
+    Object.assign(preview, { description, rating, latitude, longitude, hasDate, tags, timeZone, unused });
     preview.date = dateTimeOriginal;
-
-    const faces = await this.repeats.repeatsRepository.getFaces([row.id]);
-    const unit = { width: 1_000_000, height: 1_000_000 };
-    preview.faces = faces
-      .filter(({ name }) => name)
-      .map((face) => ({
-        name: face.name,
-        before: toShare(moveBox(face, IDENTITY, unit)) ?? [0, 0, 0, 0],
-        after: toShare(moveBox(face, matrix, unit)),
-      }));
     if (fresh.width && fresh.height) {
-      const { copy, assign } = await this.planNames(
-        row,
-        plan.old.slice(1),
-        fresh,
-        moveFaces(faces, matrix, {
-          width: fresh.width,
-          height: fresh.height,
-        }).moved,
-      );
-      const added = new Set([...copy, ...assign].map(({ personGroupId }) => personGroupId));
-      const sources = await this.repeats.repeatsRepository.getFaces([
-        fresh.id,
-        ...plan.old.slice(1).map((other) => other.row.id),
-      ]);
-      preview.addedPeople = [
-        ...new Set(sources.filter(({ personGroupId }) => added.has(personGroupId)).map(({ name }) => name)),
-      ];
+      const frame = { width: fresh.width, height: fresh.height };
+      Object.assign(preview, await this.describeFaces({ old, fresh }, plan.stays, frame));
     }
     preview.likeness = await this.compare(row, fresh, matrix);
     return preview;
+  }
+
+  private async describeFaces({ old, fresh }: Photos, stays: boolean, frame: Frame) {
+    const [{ row, matrix }, ...others] = old;
+    const before = await this.repeats.repeatsRepository.getFaces([row.id]);
+    const kept = stays
+      ? await this.repeats.repeatsRepository.getFaces([fresh.id])
+      : moveFaces(before, matrix, frame).moved;
+    const { assign, copy, sources } = await this.planNames(
+      kept,
+      stays ? old : [...others, { row: fresh, matrix: IDENTITY }],
+      frame,
+    );
+    const given = assign.map(({ faceId, personGroupId }) => ({
+      source: sources.find((face) => face.personGroupId === personGroupId)!,
+      face: kept.find(({ id }) => id === faceId)!,
+    }));
+    const after = [
+      ...kept.filter(({ name }) => name),
+      ...given.map(({ face, source: { name, personGroupId } }) => ({ ...face, name, personGroupId })),
+      ...copy,
+    ];
+    const added = [...copy, ...given.map(({ source }) => source)].filter(({ assetId }) => assetId !== row.id);
+    const unit = { width: 1_000_000, height: 1_000_000 };
+    const toPlace = (face?: RepeatFace) => (face ? toShare(moveBox(face, IDENTITY, unit)) : null);
+    const faces = before
+      .filter(({ name }) => name)
+      .map((face) => {
+        const same =
+          after.find(({ id, personGroupId }) => id === face.id || personGroupId === face.personGroupId) ??
+          after.find(({ name }) => name === face.name);
+        return { name: face.name, before: toPlace(face), after: toPlace(same), id: same?.id };
+      });
+    const shown = new Set(faces.map(({ id }) => id));
+    const isOwn = ({ id }: RepeatFace) => stays && !shown.has(id) && kept.some((face) => face.id === id);
+    return {
+      faces: [
+        ...faces.map(({ id: _, ...face }) => face),
+        ...after.filter((face) => isOwn(face)).map((face) => ({ name: face.name, before: null, after: toPlace(face) })),
+      ],
+      addedPeople: [...new Set(added.map(({ name }) => name))],
+    };
   }
 
   private async compare(old: RepeatRow, fresh: RepeatRow, matrix: FrameMatrix): Promise<number | null> {
@@ -372,26 +434,23 @@ export class FolderReplacementService extends BaseService {
 
   /** The day of a scan is not the date of the photo, unless someone corrected it */
   private async hasCorrectedDate({ path, sidecarPath, lockedProperties, dateTimeOriginal }: RepeatRow) {
-    if (lockedProperties?.includes('dateTimeOriginal')) {
-      return true;
-    }
-    if (sidecarPath && (await this.repeats.readHasDate(sidecarPath).catch(() => false))) {
-      return true;
-    }
     const { CreateDate: scanned } = await this.metadataRepository.readTags(path);
+    if (dateTimeOriginal && scanned instanceof ExifDateTime) {
+      return scanned.toMillis() - new Date(dateTimeOriginal as unknown as string).getTime() > DAY;
+    }
     return (
-      !!dateTimeOriginal &&
-      scanned instanceof ExifDateTime &&
-      scanned.toMillis() - new Date(dateTimeOriginal as unknown as string).getTime() > DAY
+      !!lockedProperties?.includes('dateTimeOriginal') ||
+      (!!sidecarPath && (await this.repeats.readHasDate(sidecarPath).catch(() => false)))
     );
   }
 
-  /** What the photo will say. The old one counts first, and then its other copies and the new one */
-  private async mergeData(old: OldRow[], fresh: RepeatRow): Promise<MergedData> {
+  /** What the photo will say. The one that stays counts first, or else the old one, its copies and the new one */
+  private async mergeData({ old, fresh }: Photos, stays: boolean): Promise<MergedData> {
+    const rows = old.map(({ row }) => row);
     const [keep, ...others] = await Promise.all(
-      [...old.map(({ row }) => row), fresh].map(async (row) => toFieldValues(row, await this.hasRealDate(row))),
+      (stays ? [fresh, ...rows] : [...rows, fresh]).map(async (row) => toFieldValues(row, await this.hasRealDate(row))),
     );
-    const scan = others.at(-1)!;
+    const scan = [keep, ...others].find(({ id }) => id === fresh.id)!;
     scan.hasFileDate &&= await this.hasCorrectedDate(fresh);
     const plan = planFields(keep, others, {});
     const values = { ...keep };
@@ -399,36 +458,100 @@ export class FolderReplacementService extends BaseService {
       const source = others.find((other) => other.id === id)!;
       Object.assign(values, getUndoExif(source as unknown as AssetSnapshot, [field]));
     }
+    const fields = Object.keys(plan) as RepeatField[];
+    const hasDate = keep.hasFileDate || fields.includes('dateTimeOriginal');
+    if (stays && !hasDate && others[0].dateTimeOriginal) {
+      const { dateTimeOriginal, timeZone } = others[0];
+      Object.assign(values, { dateTimeOriginal, timeZone });
+      fields.push('dateTimeOriginal');
+    }
+    const unused = others.flatMap((other) =>
+      getConflicts([{ ...values, hasFileDate: hasDate }, other]).map((field) => ({ field, ...pickValues(other) })),
+    );
     const tags = new Set<string>();
     for (const { id } of [keep, ...others]) {
       for (const value of await this.folders.getTagValues(id)) {
         tags.add(value);
       }
     }
-    return { values, hasDate: keep.hasFileDate || !!plan.dateTimeOriginal, tags: [...tags] };
+    return { values, hasDate, tags: [...tags], fields, unused };
   }
 
   /** Named faces that only the other copies have, in their place of the new photo */
-  private async planNames(
-    row: RepeatRow,
-    others: OldRow[],
-    fresh: RepeatRow,
-    kept: Awaited<ReturnType<RepeatsService['repeatsRepository']['getFaces']>>,
-  ) {
-    const frame = { width: fresh.width!, height: fresh.height! };
-    const faces = await this.repeats.repeatsRepository.getFaces([fresh.id, ...others.map((other) => other.row.id)]);
-    const sources = [...others, { row: fresh, matrix: IDENTITY }].flatMap(({ row: { id }, matrix }) => {
+  private async planNames(kept: RepeatFace[], others: OldRow[], frame: Frame) {
+    const faces = await this.repeats.repeatsRepository.getFaces(others.map(({ row }) => row.id));
+    const sources = others.flatMap(({ row: { id }, matrix }) => {
       const own = faces.filter(({ assetId }) => assetId === id);
       return moveFaces(own, matrix, frame).moved;
     });
     return { ...planFaces(kept, sources), sources };
   }
 
+  /** The new photo stays as it is, with what only the old ones had */
+  private async mergeOld(
+    root: string,
+    aside: string,
+    snapshot: AssetSnapshot,
+    { old, fresh }: Photos,
+  ): Promise<KeptItem> {
+    if (!fresh.width || !fresh.height) {
+      throw new Error('The photo is not ready');
+    }
+    const { values, fields, tags } = await this.mergeData({ old, fresh }, true);
+    const removed = old.map(({ row }) => row);
+    const item: KeptItem = {
+      keepId: fresh.id,
+      path: fresh.path,
+      fields,
+      isDateFree: fields.includes('dateTimeOriginal') && !fresh.lockedProperties?.includes('dateTimeOriginal'),
+      tags: tags.filter((tag) => !snapshot.tags?.includes(tag)),
+      assigned: [],
+      copiedFaces: [],
+      albums: [],
+      featured: [],
+      covers: [],
+      removed: [],
+    };
+    try {
+      if (fields.length > 0) {
+        const exif = getUndoExif(values as unknown as AssetSnapshot, fields);
+        await this.assetRepository.upsertExif({
+          exif: updateLockedColumns({ assetId: fresh.id, ...exif }),
+          lockedPropertiesBehavior: 'append',
+        });
+        await this.jobRepository.queue({ name: JobName.SidecarWrite, data: { id: fresh.id } });
+      }
+      await this.folders.applyTagValues(fresh.ownerId, [fresh.id], item.tags, []);
+      await this.moveNames(fresh, old, { width: fresh.width, height: fresh.height }, item);
+      item.albums = await this.repeats.keepAlbums(root, fresh, removed);
+      await this.setAside(root, aside, fresh, removed, item);
+    } catch (error) {
+      await this.putOldBack(item, snapshot);
+      throw error;
+    }
+    return item;
+  }
+
+  private async putOldBack(item: KeptItem, snapshot: AssetSnapshot) {
+    for (const featured of item.featured) {
+      await this.replacementRepository.moveFeatured({ ...featured, from: featured.to, to: featured.from });
+    }
+    const result =
+      item.removed.length > 0
+        ? await this.repeats.restoreCopies(item.removed)
+        : { restored: [], ownerIds: new Set<string>() };
+    await this.repeats.restoreKept(item, snapshot);
+    for (const cover of item.covers) {
+      await this.folders.movableAssetRepository.restoreCover(cover);
+    }
+    return result;
+  }
+
   private async replaceOne(
     root: string,
     aside: string,
     snapshot: AssetSnapshot,
-    { old, fresh }: { old: OldRow[]; fresh: RepeatRow },
+    { old, fresh }: Photos,
   ): Promise<ReplacementItem> {
     const [{ row, matrix }, ...others] = old;
     const [asset, source] = await Promise.all([
@@ -438,10 +561,11 @@ export class FolderReplacementService extends BaseService {
     if (!asset || !source?.width || !source.height) {
       throw new Error('The photo is not ready');
     }
-    const data = await this.mergeData(old, fresh);
+    const frame = { width: source.width, height: source.height };
+    const data = await this.mergeData({ old, fresh }, false);
     const { mtimeMs } = await stat(row.path);
     const faces = await this.replacementRepository.getFaces(row.id);
-    const moved = moveFaces(faces, matrix, { width: source.width, height: source.height });
+    const moved = moveFaces(faces, matrix, frame);
     const item: ReplacementItem = {
       id: row.id,
       path: row.path,
@@ -478,7 +602,7 @@ export class FolderReplacementService extends BaseService {
         await this.replacementRepository.setSidecar(row.id, null);
       }
       await this.writeData(row, data, item);
-      await this.moveNames(row, others, fresh, item);
+      await this.moveNames(row, [...others, { row: fresh, matrix: IDENTITY }], frame, item);
       const removed = [...others.map((other) => other.row), fresh];
       item.albums = await this.repeats.keepAlbums(root, row, removed);
       await this.setAside(root, aside, row, removed, item);
@@ -693,10 +817,10 @@ export class FolderReplacementService extends BaseService {
     await this.folders.applyTagValues(row.ownerId, [row.id], item.tags, []);
   }
 
-  private async moveNames(row: RepeatRow, others: OldRow[], fresh: RepeatRow, item: ReplacementItem) {
+  private async moveNames(row: RepeatRow, others: OldRow[], frame: Frame, item: ReplacementItem | KeptItem) {
     const kept = await this.repeats.repeatsRepository.getFaces([row.id]);
-    const { assign, copy, sources } = await this.planNames(row, others, fresh, kept);
-    const owners = new Map([fresh, ...others.map((other) => other.row)].map(({ id, ownerId }) => [id, ownerId]));
+    const { assign, copy, sources } = await this.planNames(kept, others, frame);
+    const owners = new Map(others.map(({ row: { id, ownerId } }) => [id, ownerId]));
     const named: { id: string; personGroupId: string; sourceOwnerId: string }[] = [];
     for (const step of assign) {
       await this.folders.faceRepository.assign(step.faceId, step.personGroupId);
@@ -733,7 +857,13 @@ export class FolderReplacementService extends BaseService {
     }
   }
 
-  private async setAside(root: string, aside: string, row: RepeatRow, removed: RepeatRow[], item: ReplacementItem) {
+  private async setAside(
+    root: string,
+    aside: string,
+    row: RepeatRow,
+    removed: RepeatRow[],
+    item: ReplacementItem | KeptItem,
+  ) {
     for (const copy of removed) {
       for (const albumId of await this.folders.movableAssetRepository.getCoveredAlbums(copy.id)) {
         await this.replacementRepository.setCover(albumId, copy.id, row.id);
@@ -764,16 +894,20 @@ export class FolderReplacementService extends BaseService {
     const restored: string[] = [];
     const owners = new Set<string>();
     for (const item of items) {
-      const snapshot = change.before.find(({ id }) => id === item.id);
-      const asset = await this.replacementRepository.getAsset(item.id);
+      const id = isKeptItem(item) ? item.keepId : item.id;
+      const snapshot = change.before.find((before) => before.id === id);
+      const asset = await this.replacementRepository.getAsset(id);
       if (!snapshot || !asset) {
         throw new BadRequestException('The photo is no longer in Immich');
       }
-      if (!(await this.storageRepository.checkFileExists(item.file))) {
+      const file = isKeptItem(item) ? item.removed[0].files[0].to : item.file;
+      if (!(await this.storageRepository.checkFileExists(file))) {
         throw new BadRequestException('The old photo is no longer kept');
       }
-      const back = await this.metadataWriter.replaceFiles([item.id], () => this.putBack(item, snapshot));
-      restored.push(item.id, ...back.restored);
+      const back = await this.metadataWriter.replaceFiles([id], () =>
+        isKeptItem(item) ? this.putOldBack(item, snapshot) : this.putBack(item, snapshot),
+      );
+      restored.push(id, ...back.restored);
       for (const ownerId of [asset.ownerId, ...back.ownerIds]) {
         owners.add(ownerId);
       }
@@ -913,6 +1047,15 @@ export class FolderReplacementService extends BaseService {
     return hasChanges || item.tags.length > 0;
   }
 }
+
+const pickValues = ({ dateTimeOriginal, timeZone, description, rating, latitude, longitude }: Values) => ({
+  dateTimeOriginal,
+  timeZone,
+  description,
+  rating,
+  latitude,
+  longitude,
+});
 
 const toPhotoState = ({ width, height, exifImageWidth, exifImageHeight, orientation }: ReplaceableAsset) => ({
   width,

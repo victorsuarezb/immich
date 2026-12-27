@@ -4,6 +4,7 @@
     isUnlike,
     type ReplacementPhoto,
     type ReplacementPreview,
+    type UnusedValue,
   } from '#lib/folder-permissions/replacement.ts';
   import type { FolderPermissionsText } from '#lib/folder-permissions/text.ts';
   import { Route } from '#lib/route.ts';
@@ -24,14 +25,29 @@
   let { preview, text, checked, disabled = false, onChange }: Props = $props();
 
   const lost = $derived(getLostNames(preview));
-  const date = $derived(
-    preview.date
-      ? DateTime.fromISO(preview.date, {
-          zone: preview.timeZone ?? 'UTC',
-          locale: $locale ?? undefined,
-        }).toLocaleString(DateTime.DATETIME_MED)
-      : '—',
-  );
+  const formatDate = (date: string | null, timeZone: string | null) =>
+    date
+      ? DateTime.fromISO(date, { zone: timeZone ?? 'UTC', locale: $locale ?? undefined }).toLocaleString(
+          DateTime.DATETIME_MED,
+        )
+      : '—';
+  const date = $derived(formatDate(preview.date, preview.timeZone));
+  const formatUnused = (value: UnusedValue) => {
+    switch (value.field) {
+      case 'dateTimeOriginal': {
+        return formatDate(value.dateTimeOriginal, value.timeZone);
+      }
+      case 'location': {
+        return `${value.latitude}, ${value.longitude}`;
+      }
+      case 'description': {
+        return `«${value.description}»`;
+      }
+      case 'rating': {
+        return '★'.repeat(value.rating ?? 0);
+      }
+    }
+  };
   const details = $derived(
     [
       [text.repeats_date, preview.hasDate ? date : text.replace_no_date.replace('{date}', () => date)],
@@ -39,7 +55,8 @@
       [text.location, preview.latitude === null ? '' : `${preview.latitude}, ${preview.longitude}`],
       [text.rating, preview.rating ? '★'.repeat(preview.rating) : ''],
       [text.tags, preview.tags.join(', ')],
-      [text.replace_name, preview.old && preview.name && `${preview.old.folder}/${preview.name}`],
+      [text.replace_unused, preview.unused.map((value) => formatUnused(value)).join(' · ')],
+      [text.replace_name, preview.name && `${preview.folder}/${preview.name}`],
       [text.replace_added_people, preview.addedPeople.join(', ')],
       [text.replace_others, preview.others.map(({ folder, name }) => `${folder}/${name}`).join(', ')],
       [text.replace_missing, preview.missing.join(', ')],
@@ -96,7 +113,7 @@
       {@render picture(
         text.replace_old,
         preview.old,
-        preview.faces.map(({ name, before }) => ({ name, box: before })),
+        preview.faces.flatMap(({ name, before }) => (before ? { name, box: before } : [])),
       )}
       {@render picture(
         text.replace_new,

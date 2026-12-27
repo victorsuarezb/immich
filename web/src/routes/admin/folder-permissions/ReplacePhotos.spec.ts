@@ -38,6 +38,7 @@ const preview = (index: number, extra: Partial<ReplacementPreview> = {}): Replac
   fresh: photo(`new-${index}`, 'Familia/Camera Scan', `${index}.jpg`, 6000),
   old: photo(`old-${index}`, 'Familia/Navidades', `Scan_${index}.JPG`, 1800),
   others: [],
+  folder: 'Familia/Navidades',
   name: `${index}.jpg`,
   faces: [{ name: 'Luis', before: [0.1, 0.1, 0.2, 0.3], after: [0.8, 0.1, 0.9, 0.3] }],
   addedPeople: [],
@@ -50,6 +51,7 @@ const preview = (index: number, extra: Partial<ReplacementPreview> = {}): Replac
   latitude: null,
   longitude: null,
   tags: ['Navidad'],
+  unused: [],
   ...extra,
 });
 
@@ -69,6 +71,11 @@ describe('parsePairList', () => {
         { path: 'Viajes/Scan_15.JPG', matrix },
       ],
     });
+  });
+
+  it('says where the new photo ends', () => {
+    const list = [{ ...pair('Viajes/a.JPG', 'Navidades/1.jpg'), carpeta_destino: 'Navidades' }];
+    expect(parsePairList(JSON.stringify(list))).toMatchObject([{ folder: 'Navidades' }]);
   });
 
   it('refuses other files', () => {
@@ -123,6 +130,35 @@ describe('ReplacePhotos component', () => {
       batch: expect.any(String),
     });
     await expect.element(screen.getByRole('button', { name: 'Sustituir 0' })).toBeDisabled();
+  });
+
+  it('shows what the old photo says and is not used, and the faces that only one has', async () => {
+    const other = { timeZone: null, description: null, rating: null, latitude: null, longitude: null };
+    const date = '1990-01-02T10:00:00.000Z';
+    fetchMock.mockImplementation((url: string) =>
+      answer(
+        url.endsWith('/names')
+          ? []
+          : [
+              preview(1, {
+                unused: [{ ...other, field: 'dateTimeOriginal', dateTimeOriginal: date }],
+                faces: [{ name: 'Carmen', before: null, after: [0.1, 0.1, 0.2, 0.3] }],
+              }),
+              preview(2, {
+                unused: [{ ...other, field: 'description', dateTimeOriginal: date, description: 'Lo de antes' }],
+                faces: [],
+              }),
+            ],
+      ),
+    );
+    const screen = await render(ReplacePhotos, { props: { text } });
+    await choose(JSON.stringify({ parejas: pairs }));
+    await expect.element(screen.getByText('«Lo de antes»')).toBeVisible();
+    await expect.element(screen.getByText(/1990/)).toBeVisible();
+    expect(screen.getByTestId('replace-face').elements()).toHaveLength(1);
+    // Another date is not a reason to doubt
+    await expect.element(screen.getByRole('checkbox').nth(0)).not.toBeChecked();
+    await expect.element(screen.getByRole('checkbox').nth(1)).toBeChecked();
   });
 
   it('says that a file is not a list of pairs', async () => {

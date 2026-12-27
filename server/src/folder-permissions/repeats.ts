@@ -385,13 +385,19 @@ export type FacePlan = {
   copy: RepeatFace[];
 };
 
-/** Named faces that only the removed copies have. A name already on the kept photo is never replaced */
+/**
+Named faces that only the removed copies have. A name already on the kept photo is never replaced, nor repeated on the
+same face when the person was created twice
+*/
 export const planFaces = (kept: RepeatFace[], removed: RepeatFace[]): FacePlan => {
   const plan: FacePlan = { assign: [], copy: [] };
   const present = new Set(kept.filter(({ name }) => name).map(({ personGroupId }) => personGroupId));
   const used = new Set<string>();
   for (const face of removed) {
     if (!face.name || !face.personGroupId || present.has(face.personGroupId)) {
+      continue;
+    }
+    if (kept.some((candidate) => candidate.name === face.name && getOverlap(face, candidate) > 0)) {
       continue;
     }
     const [match] = kept

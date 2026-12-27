@@ -747,15 +747,10 @@ export class RepeatsService extends BaseService {
     }
 
     for (const item of items) {
-      const keep = await this.assetRepository.getById(item.keepId);
       const snapshot = change.before.find(({ id }) => id === item.keepId);
-      if (!keep || !snapshot) {
-        continue;
-      }
-      owners.add(keep.ownerId);
-      await this.takeDataBack(keep.ownerId, item, snapshot);
-      if (item.isDateFree && !(await this.isDateWritten(keep.originalPath))) {
-        await this.assetRepository.unlockProperties(keep.id, ['dateTimeOriginal', 'timeZone']);
+      const ownerId = snapshot && (await this.restoreKept(item, snapshot));
+      if (ownerId) {
+        owners.add(ownerId);
       }
     }
 
@@ -775,6 +770,19 @@ export class RepeatsService extends BaseService {
     }
     await this.notify(auth, owners);
     return { restored: restored.length };
+  }
+
+  /** Takes what the removed copies gave to the kept photo. Returns its owner */
+  async restoreKept(item: RepeatItem, snapshot: AssetSnapshot) {
+    const keep = await this.assetRepository.getById(item.keepId);
+    if (!keep) {
+      return;
+    }
+    await this.takeDataBack(keep.ownerId, item, snapshot);
+    if (item.isDateFree && !(await this.isDateWritten(keep.originalPath))) {
+      await this.assetRepository.unlockProperties(keep.id, ['dateTimeOriginal', 'timeZone']);
+    }
+    return keep.ownerId;
   }
 
   /** Puts files of the trash back in their folders, and their photos with all their data */
