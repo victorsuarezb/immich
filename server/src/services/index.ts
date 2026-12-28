@@ -2,6 +2,7 @@ import { FolderDeletionService } from 'src/folder-permissions/deletion.service.j
 import { FolderMetadataService } from 'src/folder-permissions/file-metadata.service.js';
 import { FolderPermissionsService } from 'src/folder-permissions/folder-permissions.service.js';
 import { FolderRenameService } from 'src/folder-permissions/folder-rename.service.js';
+import { FolderMunicipalityService } from 'src/folder-permissions/municipalities.service.js';
 import { FolderPlacesService } from 'src/folder-permissions/places.service.js';
 import { RepeatsService } from 'src/folder-permissions/repeats.service.js';
 import { FolderReplacementService } from 'src/folder-permissions/replacement.service.js';
@@ -67,6 +68,7 @@ export const services = [
   FolderMetadataService,
   FolderPermissionsService,
   FolderDeletionService,
+  FolderMunicipalityService,
   FolderPlacesService,
   FolderRenameService,
   FolderReplacementService,

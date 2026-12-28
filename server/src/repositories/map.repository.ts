@@ -7,6 +7,7 @@ import readLine from 'node:readline';
 import { citiesFile, reverseGeocodeMaxDistance } from 'src/constants.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetVisibility, SystemMetadataKey } from 'src/enum.js';
+import { getMunicipalityName } from 'src/folder-permissions/municipalities.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
@@ -155,6 +156,11 @@ export class MapRepository {
     this.logger.debug(`Request: ${point.latitude},${point.longitude}`);
 
     const countryNames = await this.loadCountryNames();
+
+    const municipality = await getMunicipalityName(this.db, this.logger, point);
+    if (municipality) {
+      return { country: countryNames.byAlpha2.get('ES') ?? null, ...municipality };
+    }
 
     const response = await this.db
       .selectFrom('geodata_places')
