@@ -33,6 +33,7 @@ describe(FolderPermissionsService.name, () => {
     mocks.person.getAll.mockImplementation(() => makeStream([]));
     mocks.album.getMetadataForIds.mockResolvedValue([]);
     mocks.personUser.searchPeopleUsers.mockResolvedValue([]);
+    mocks.job.searchJobs.mockResolvedValue([]);
     sut.movableAssetRepository = {
       getForAdoption: vi.fn().mockResolvedValue([]),
       getCoverIds: vi.fn().mockResolvedValue(new Set()),
@@ -1477,7 +1478,7 @@ describe(FolderPermissionsService.name, () => {
         checksum: Buffer.from(`path:${join(nas, 'Familia', 'Bodas', 'boda.jpg')}`),
         libraryId: 'familia-library',
         ownerId: familiaId,
-        sidecarPath: null,
+        sidecarPath: join(nas, 'Familia', 'Bodas', 'boda.jpg.xmp'),
         leaveAlbum: 'Familia',
       });
       expect(assets.getFaces).not.toHaveBeenCalled();
@@ -1491,6 +1492,30 @@ describe(FolderPermissionsService.name, () => {
           },
         }),
       );
+    });
+
+    it('takes the sidecar next to the photo when Immich remembers another place', async () => {
+      const [asset] = await assets.getForMove();
+      assets.getForMove.mockResolvedValue([{ ...asset, sidecarPath: join(nas, 'Cena', 'boda.jpg.xmp') }]);
+
+      await sut.moveAssets(admin, { assetIds: [photo], folder: 'Familia', newFolder: 'Bodas' });
+
+      const moved = await readdir(join(nas, 'Familia', 'Bodas'));
+      expect(moved.toSorted()).toEqual(['boda.jpg', 'boda.jpg.xmp']);
+    });
+
+    it('does not wait forever for what Immich writes, nor for other photos', async () => {
+      const job = { id: '1', name: JobName.SidecarWrite, timestamp: 0 };
+      mocks.job.searchJobs.mockResolvedValue([{ ...job, data: { id: photo } }]);
+      sut.writeWaitMs = 150;
+      const move = { assetIds: [photo], folder: 'Familia', newFolder: 'Bodas' };
+      await expect(sut.moveAssets(admin, move)).resolves.toMatchObject({ moved: 1 });
+      expect(mocks.job.searchJobs.mock.calls.length).toBeGreaterThan(1);
+
+      mocks.job.searchJobs.mockClear();
+      mocks.job.searchJobs.mockResolvedValue([{ ...job, data: { id: 'other' } }]);
+      await sut.moveAssets(admin, move);
+      expect(mocks.job.searchJobs).toHaveBeenCalledTimes(2);
     });
 
     it('hands the photo, its people and its tags to the account of the new folder', async () => {

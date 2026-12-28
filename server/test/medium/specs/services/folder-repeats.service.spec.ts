@@ -106,6 +106,7 @@ const setup = async () => {
     context.getMock(EventRepository).emit.mockResolvedValue();
     context.getMock(JobRepository).queue.mockResolvedValue();
     context.getMock(JobRepository).queueAll.mockResolvedValue();
+    context.getMock(JobRepository).searchJobs.mockResolvedValue([]);
   }
   Object.assign(sut, { mediaRepository: { decodeImage } });
 

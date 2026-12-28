@@ -70,6 +70,7 @@ const setup = async () => {
   ctx.getMock(EventRepository).emit.mockResolvedValue();
   ctx.getMock(JobRepository).queue.mockResolvedValue();
   ctx.getMock(JobRepository).queueAll.mockResolvedValue();
+  ctx.getMock(JobRepository).searchJobs.mockResolvedValue([]);
   const { user: admin } = await ctx.newUser({ isAdmin: true });
   const { user: padre } = await ctx.newUser();
   const auth = factory.auth({ user: { id: admin.id, email: admin.email, isAdmin: true } });

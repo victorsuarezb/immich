@@ -70,6 +70,7 @@ const setup = async () => {
   ctx.getMock(EventRepository).emit.mockResolvedValue();
   ctx.getMock(JobRepository).queue.mockResolvedValue();
   ctx.getMock(JobRepository).queueAll.mockResolvedValue();
+  ctx.getMock(JobRepository).searchJobs.mockResolvedValue([]);
 
   const { user: admin } = await ctx.newUser({ isAdmin: true, name: 'Víctor' });
   const { clusterGroupId } = admin;

@@ -1,8 +1,9 @@
 import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
+import { constants } from 'node:fs';
 import { copyFile, mkdir, readFile, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, posix } from 'node:path';
 import { OnEvent } from 'src/decorators.js';
-import { AssetFileType, ImmichWorker, QueueName } from 'src/enum.js';
+import { AssetFileType, ImmichWorker, JobName, QueueName } from 'src/enum.js';
 import { FolderExifRepository } from 'src/folder-permissions/exif-file.repository.js';
 import {
   FieldHashes,
@@ -204,6 +205,7 @@ export class FolderMetadataService extends BaseService {
       }
       await this.writeJson(this.statusPath, status);
       const state = await this.readState();
+      const recovered: string[] = [];
       let savedAt = Date.now();
       for await (const batch of this.getBatches()) {
         if (await this.isBusy()) {
@@ -211,8 +213,12 @@ export class FolderMetadataService extends BaseService {
           break;
         }
         for (const asset of batch.rows) {
-          const outcome = await this.processAsset(asset, batch, state, false);
           status.checked++;
+          if (await this.recoverSidecar(asset)) {
+            recovered.push(asset.id);
+            continue;
+          }
+          const outcome = await this.processAsset(asset, batch, state, false);
           if (outcome.failed) {
             status.failed++;
             status.errors = [...status.errors, outcome.failed].slice(-ERROR_LIMIT);
@@ -229,6 +235,8 @@ export class FolderMetadataService extends BaseService {
         savedAt = Date.now();
       }
       await this.writeJson(this.statePath, state);
+      // Immich reads them again, and the next run writes them inside the photos
+      await this.jobRepository.queueAll(recovered.map((id) => ({ name: JobName.SidecarCheck, data: { id } })));
       if (status.personTagsRemoved > 0) {
         await this.tagRepository.deleteEmptyTags();
       }
@@ -357,6 +365,33 @@ export class FolderMetadataService extends BaseService {
     }
   }
 
+  /**
+  Immich loses track of what it was writing about a photo that moves at that moment. Returns whether it was found and
+  has to be read again
+  */
+  private async recoverSidecar({ originalPath, sidecarPath }: MetadataAssetRow): Promise<boolean> {
+    const own = `${originalPath}.xmp`;
+    if (sidecarPath === own) {
+      return false;
+    }
+    try {
+      const hasOwn = await this.storageRepository.checkFileExists(own, constants.R_OK);
+      if (!sidecarPath || !(await this.storageRepository.checkFileExists(sidecarPath, constants.R_OK))) {
+        return hasOwn;
+      }
+      const photo = sidecarPath.replace(/\.xmp$/, '');
+      const isLeftBehind = dirname(sidecarPath) !== dirname(originalPath);
+      if (hasOwn || !isLeftBehind || (await this.storageRepository.checkFileExists(photo))) {
+        return false;
+      }
+      await this.moveFile(sidecarPath, own);
+      return true;
+    } catch (error) {
+      this.logger.warn(`Folder metadata: could not recover the data of ${originalPath}: ${(error as Error).message}`);
+      return false;
+    }
+  }
+
   private async hasDate(...paths: string[]) {
     for (const path of paths) {
       if (!(await this.storageRepository.checkFileExists(path))) {
@@ -382,6 +417,10 @@ export class FolderMetadataService extends BaseService {
   private async moveToTrash(path: string) {
     const target = posix.join(this.trashFolder, 'metadata-sidecars', path);
     await mkdir(dirname(target), { recursive: true });
+    await this.moveFile(path, target);
+  }
+
+  private async moveFile(path: string, target: string) {
     try {
       await rename(path, target);
     } catch (error) {

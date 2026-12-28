@@ -17,6 +17,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { dirname, posix } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { OnEvent } from 'src/decorators.js';
 import { AssetResponseDto, mapAsset } from 'src/dtos/asset-response.dto.js';
@@ -30,6 +31,8 @@ import {
   ImmichWorker,
   JobName,
   Permission,
+  QueueJobStatus,
+  QueueName,
   SharingDirection,
 } from 'src/enum.js';
 import {
@@ -223,6 +226,7 @@ export class FolderPermissionsService extends BaseService {
   private albumSyncTimer?: NodeJS.Timeout;
   private peopleSyncTimer?: NodeJS.Timeout;
   albumRefreshDelayMs = 3000;
+  writeWaitMs = 10_000;
   restoreRotation?: (auth: AuthDto, change: ChangeSummary, undo?: ChangeSummary) => Promise<{ restored: number }>;
   undoRepeats?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
   undoDeletion?: (auth: AuthDto, change: ChangeSummary) => Promise<{ restored: number }>;
@@ -2225,8 +2229,9 @@ export class FolderPermissionsService extends BaseService {
 
   private async performMoves(table: PermissionTable, items: MoveItem[]) {
     await this.getEditableOwnerIds('');
-    const assets = await this.movableAssetRepository.getForMove(items.map(({ id }) => id));
     const ids = new Set(items.map(({ id }) => id));
+    await this.waitForWrites(ids);
+    const assets = await this.movableAssetRepository.getForMove([...ids]);
     const videos = assets.flatMap((asset): MoveItem[] =>
       asset.livePhotoVideoId && !ids.has(asset.livePhotoVideoId)
         ? [{ id: asset.livePhotoVideoId, folder: items.find(({ id }) => id === asset.id)!.folder }]
@@ -2295,9 +2300,36 @@ export class FolderPermissionsService extends BaseService {
     return moves;
   }
 
+  /** What Immich is writing about these photos would stay in the folder that they leave */
+  private async waitForWrites(ids: Set<string>) {
+    const until = Date.now() + this.writeWaitMs;
+    while (await this.hasPendingWrites(ids)) {
+      if (Date.now() >= until) {
+        this.logger.warn('Folder permissions: Immich is still writing about some photos that move now');
+        return;
+      }
+      await wait(100);
+    }
+  }
+
+  private async hasPendingWrites(ids: Set<string>) {
+    // In this order, because writing ends by asking for a new reading
+    for (const queue of [QueueName.Sidecar, QueueName.MetadataExtraction]) {
+      const jobs = await this.jobRepository.searchJobs(queue, {
+        status: [QueueJobStatus.Active, QueueJobStatus.Waiting],
+      });
+      if (jobs.some(({ data }) => ids.has((data as { id?: string }).id ?? ''))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private async moveOne(asset: MovableAsset, target: string, library: { id: string; ownerId: string }, root: string) {
-    const sidecar = asset.sidecarPath ?? `${asset.originalPath}.xmp`;
-    const hasSidecar = await this.storageRepository.checkFileExists(sidecar);
+    const linked = asset.sidecarPath;
+    const isLinked = linked !== null && (await this.storageRepository.checkFileExists(linked));
+    const sidecar = isLinked ? linked : `${asset.originalPath}.xmp`;
+    const hasSidecar = isLinked || (await this.storageRepository.checkFileExists(sidecar));
     const isShared = hasSidecar && isRawSidecar(sidecar, asset.originalPath);
     const sidecarTarget = `${target}.xmp`;
 
@@ -2312,7 +2344,7 @@ export class FolderPermissionsService extends BaseService {
       }
       await this.transferAsset(asset, library, root, {
         originalPath: target,
-        sidecarPath: hasSidecar && asset.sidecarPath ? sidecarTarget : null,
+        sidecarPath: hasSidecar ? sidecarTarget : null,
       });
     } catch (error) {
       await this.moveFile(target, asset.originalPath).catch(() => {});

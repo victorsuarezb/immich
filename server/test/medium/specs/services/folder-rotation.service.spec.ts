@@ -107,6 +107,7 @@ const setup = async () => {
     context.getMock(EventRepository).emit.mockResolvedValue();
     context.getMock(JobRepository).queue.mockResolvedValue();
     context.getMock(JobRepository).queueAll.mockResolvedValue();
+    context.getMock(JobRepository).searchJobs.mockResolvedValue([]);
     context.getMock(JobRepository).getJobCounts.mockResolvedValue({ active: 0, waiting: 0, delayed: 0 } as any);
   }
 

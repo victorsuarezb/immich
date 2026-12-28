@@ -69,12 +69,13 @@ describe(FolderMetadataService.name, () => {
     sut.metadataFileRepository = files as any;
     sut.exifFileRepository = exif as any;
     mocks.job.getJobCounts.mockResolvedValue(idle);
-    mocks.storage.checkFileExists.mockResolvedValue(true);
+    mocks.storage.checkFileExists.mockImplementation((path) => Promise.resolve(!path.endsWith('.xmp')));
     mocks.metadata.readTags.mockResolvedValue({ SourceFile: 'photo' } as any);
     mocks.asset.upsertFile.mockResolvedValue();
     mocks.asset.deleteFile.mockResolvedValue();
     mocks.asset.upsertExif.mockResolvedValue();
     mocks.tag.deleteEmptyTags.mockResolvedValue();
+    mocks.job.queueAll.mockResolvedValue();
   });
 
   afterEach(async () => {
@@ -116,6 +117,7 @@ describe(FolderMetadataService.name, () => {
   });
 
   it('moves the sidecar Immich wrote to the trash once its content is inside the photo', async () => {
+    mocks.storage.checkFileExists.mockResolvedValue(true);
     const library = join(folder, 'library');
     await mkdir(library, { recursive: true });
     const original = join(library, 'IMG_1.jpg');
@@ -148,6 +150,7 @@ describe(FolderMetadataService.name, () => {
   });
 
   it('does not write the date of the file when neither the photo nor its sidecar has one', async () => {
+    mocks.storage.checkFileExists.mockResolvedValue(true);
     serve([
       row({
         sidecarPath: '/mnt/nas/Familia/IMG_1.jpg.xmp',
@@ -162,6 +165,19 @@ describe(FolderMetadataService.name, () => {
     expect(preview.samples[0].fields).toEqual(['description']);
     expect(status).toMatchObject({ written: 1, failed: 0 });
     expect(Object.keys(exif.write.mock.calls[0][1]).filter((tag) => tag.includes('Date'))).toEqual([]);
+  });
+
+  it('leaves alone a sidecar that belongs to another photo or that Immich already reads', async () => {
+    const present = new Set(['/mnt/nas/Cena/IMG_1.jpg', '/mnt/nas/Cena/IMG_1.jpg.xmp', '/mnt/nas/Familia/IMG_2.xmp']);
+    mocks.storage.checkFileExists.mockImplementation((path) => Promise.resolve(present.has(path)));
+    serve([
+      row({ sidecarPath: '/mnt/nas/Cena/IMG_1.jpg.xmp' }),
+      row({ id: 'a2', originalPath: '/mnt/nas/Familia/IMG_2.heic', sidecarPath: '/mnt/nas/Familia/IMG_2.xmp' }),
+    ]);
+
+    await expect(sut.run('nightly')).resolves.toMatchObject({ state: 'finished', checked: 2, failed: 0 });
+
+    expect(mocks.job.queueAll).toHaveBeenCalledWith([]);
   });
 
   it('keeps the sidecar when writing into the photo fails', async () => {

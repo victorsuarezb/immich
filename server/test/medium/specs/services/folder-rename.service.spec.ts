@@ -85,6 +85,7 @@ const setup = async () => {
     item.getMock(EventRepository).emit.mockResolvedValue();
     item.getMock(JobRepository).queue.mockResolvedValue();
     item.getMock(JobRepository).queueAll.mockResolvedValue();
+    item.getMock(JobRepository).searchJobs.mockResolvedValue([]);
     item.getMock(JobRepository).getJobCounts.mockResolvedValue({ active: 0, waiting: 0, delayed: 0 } as any);
   }
   const { user: admin } = await ctx.newUser({ isAdmin: true });

@@ -129,6 +129,7 @@ const setup = async () => {
     item.getMock(EventRepository).emit.mockResolvedValue();
     item.getMock(JobRepository).queue.mockResolvedValue();
     item.getMock(JobRepository).queueAll.mockResolvedValue();
+    item.getMock(JobRepository).searchJobs.mockResolvedValue([]);
     item.getMock(JobRepository).getJobCounts.mockResolvedValue({ active: 0, waiting: 0, delayed: 0 } as any);
   }
 
@@ -234,6 +235,8 @@ const setup = async () => {
     writer,
     folders,
     auth,
+    metadata,
+    writerContext,
     newPhoto,
     newFace,
     read,
@@ -747,6 +750,78 @@ describe(FolderReplacementService.name, () => {
     expect(existsSync(fresh.path)).toBe(true);
     // The day of the scan comes back, and is still not taken for the date of the photo
     await expect(sut.preview({ items })).resolves.toMatchObject([expected]);
+  });
+
+  it.each(['before', 'after'])(
+    'writes the date inside a photo whose sidecar Immich wrote %s it moved',
+    async (moment) => {
+      const { ctx, sut, folders, metadata, writer, writerContext, auth, newPhoto, getData } = await setup();
+      await mkdir(join(root, 'Navidades/Casa'));
+      await newPhoto('Navidades/Casa/a.JPG', {
+        width: 1800,
+        height: 1200,
+        tags: { 'EXIF:DateTimeOriginal': '2004:11:21 23:51:37', 'EXIF:OffsetTimeOriginal': '+01:00' },
+      });
+      const fresh = await newPhoto('Navidades/b.jpg', { width: 6000, height: 4000 });
+      const sidecar = `${fresh.path}.xmp`;
+      const { movableAssetRepository } = folders;
+      const move = movableAssetRepository.move.bind(movableAssetRepository);
+      const getForMove = movableAssetRepository.getForMove.bind(movableAssetRepository);
+      const write = () => exiftool.write(sidecar, { 'XMP-exif:DateTimeOriginal': '2004:11:21 23:51:37+01:00' });
+      vi.spyOn(movableAssetRepository, 'getForMove').mockImplementation(async (ids) => {
+        const assets = await getForMove(ids);
+        await (moment === 'before' && write());
+        return assets;
+      });
+      // The last steps of the job of Immich, with the path that the photo had when it started
+      vi.spyOn(movableAssetRepository, 'move').mockImplementation(async (...args) => {
+        await move(...args);
+        await (moment === 'after' && write());
+        const assets = ctx.get(AssetRepository);
+        await assets.upsertFile({ assetId: fresh.id, type: AssetFileType.Sidecar, path: sidecar });
+        await assets.unlockProperties(fresh.id, ['dateTimeOriginal', 'timeZone']);
+      });
+      const items = [{ ...toItem('Navidades/b.jpg', 'Navidades/Casa/a.JPG'), folder: 'Navidades/Casa' }];
+      await expect(sut.replace(auth, { items })).resolves.toMatchObject({ skipped: [] });
+      const getDate = async () => {
+        const { snapshot } = await getData(fresh.id);
+        return new Date(snapshot.dateTimeOriginal!);
+      };
+      const date = new Date('2004-11-21T22:51:37Z');
+      await metadata.handleMetadataExtraction({ id: fresh.id, source: 'sidecar-write' });
+      await expect(getDate()).resolves.toEqual(moment === 'before' ? day : date);
+
+      const jobs = writerContext.getMock(JobRepository).queueAll;
+      await expect(writer.run('nightly')).resolves.toMatchObject({ state: 'finished', written: 0 });
+      expect(jobs).toHaveBeenLastCalledWith([{ name: JobName.SidecarCheck, data: { id: fresh.id } }]);
+      await metadata.handleSidecarCheck({ id: fresh.id });
+      await metadata.handleMetadataExtraction({ id: fresh.id });
+      await expect(getDate()).resolves.toEqual(date);
+
+      await expect(writer.run('nightly')).resolves.toMatchObject({ written: 1, sidecarsRemoved: 1, failed: 0 });
+      expect(jobs).toHaveBeenLastCalledWith([]);
+      await expect(readdir(join(root, 'Navidades/Casa'))).resolves.toEqual(['b.jpg']);
+      expect(existsSync(sidecar)).toBe(false);
+      await metadata.handleMetadataExtraction({ id: fresh.id });
+      await expect(getDate()).resolves.toEqual(date);
+    },
+  );
+
+  it('waits until Immich writes about a photo before moving it', async () => {
+    const { ctx, sut, folders, auth, newPhoto, read, getAsset } = await setup();
+    await mkdir(join(root, 'Navidades/Casa'));
+    await newPhoto('Navidades/Casa/a.JPG', { width: 1800, height: 1200 });
+    const fresh = await newPhoto('Navidades/b.jpg', { width: 6000, height: 4000 });
+    ctx.getMock(JobRepository).searchJobs.mockImplementationOnce(async () => {
+      await read(fresh.id);
+      return [{ id: '1', name: JobName.SidecarWrite, timestamp: 0, data: { id: fresh.id } }];
+    });
+    const items = [{ ...toItem('Navidades/b.jpg', 'Navidades/Casa/a.JPG'), folder: 'Navidades/Casa' }];
+    await expect(sut.replace(auth, { items })).resolves.toMatchObject({ skipped: [] });
+    const { originalPath } = await getAsset(fresh.id);
+    expect(originalPath).toBe(join(root, 'Navidades/Casa/b.jpg'));
+    const [asset] = await folders.metadataFileRepository.getAssetsByIds([fresh.id]);
+    expect(asset).toMatchObject({ sidecarPath: `${originalPath}.xmp`, lockedProperties: null });
   });
 
   it('leaves a photo that stays as it was when something fails halfway', async () => {
