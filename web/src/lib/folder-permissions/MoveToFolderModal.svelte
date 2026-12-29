@@ -34,10 +34,22 @@
       toastManager.success(`${text.move_folder_done}: ${result.folder}`);
       return { albumId: result.albumId };
     }
-    const { moved, movedIds, skipped } = await moveAssets({ assetIds, folder, ...(name && { newFolder: name }) });
-    toastManager.success(`${text.move_done}: ${moved}`);
-    if (skipped > 0) {
-      toastManager.warning(`${skipped} ${text.move_skipped}`);
+    const { moved, movedIds, alreadyThere, skipped } = await moveAssets({
+      assetIds,
+      folder,
+      ...(name && { newFolder: name }),
+    });
+    const notMoved = skipped - alreadyThere;
+    if (moved > 0) {
+      toastManager.success(`${text.move_done}: ${moved}`);
+    }
+    if (alreadyThere > 0) {
+      toastManager.info(
+        assetIds.length === 1 ? text.move_already_there_one : `${text.move_already_there}: ${alreadyThere}`,
+      );
+    }
+    if (notMoved > 0) {
+      toastManager.warning(`${notMoved} ${text.move_skipped}`);
     }
     return { movedIds };
   };

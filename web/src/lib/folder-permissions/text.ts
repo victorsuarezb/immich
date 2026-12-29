@@ -112,7 +112,9 @@ const es = {
   move_new_folder: 'Crear dentro una carpeta nueva (opcional)',
   move_submit: 'Mover',
   move_done: 'Fotos movidas',
-  move_skipped: 'no se movieron: son RAW, ya estaban ahí, o no son del archivo de carpetas ni de tu móvil',
+  move_already_there: 'Ya estaban en esa carpeta',
+  move_already_there_one: 'Ya está en esa carpeta',
+  move_skipped: 'no se movieron: son RAW, no son del archivo de carpetas ni de tu móvil, o hubo un error al moverlas',
   move_folder_title: 'Mover carpeta',
   move_folder_help:
     'Mueve la carpeta del NAS con sus subcarpetas, sus fotos y el resto de archivos. Su álbum cambia de nombre o, si pasa a la carpeta de otra cuenta, las fotos van a un álbum nuevo. Puedes deshacerlo desde Cambios.',
@@ -526,7 +528,10 @@ const en: typeof es = {
   move_new_folder: 'Create a new folder inside it (optional)',
   move_submit: 'Move',
   move_done: 'Photos moved',
-  move_skipped: 'were not moved: they are RAW, were already there, or are not in the folder archive or from your phone',
+  move_already_there: 'Already in that folder',
+  move_already_there_one: 'Already in that folder',
+  move_skipped:
+    'were not moved: they are RAW, are not in the folder archive or from your phone, or could not be moved because of an error',
   move_folder_title: 'Move folder',
   move_folder_help:
     'Moves the NAS folder with its subfolders, its photos and every other file. Its album is renamed or, if it goes to a folder of another account, the photos go to a new album. You can undo it from Changes.',

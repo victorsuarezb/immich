@@ -31,7 +31,7 @@ const mockFolders = async (page: Page, data: MockData, onMove?: (ids: string[]) 
       }
     }
     onMove?.(assetIds);
-    await route.fulfill({ json: { moved: assetIds.length, movedIds: assetIds, skipped: 0 } });
+    await route.fulfill({ json: { moved: assetIds.length, movedIds: assetIds, alreadyThere: 0, skipped: 0 } });
   });
 };
 

@@ -1769,7 +1769,7 @@ export class FolderPermissionsService extends BaseService {
     const ownAssets = await this.movableAssetRepository.getPhoneAssets(auth.user.id, assetIds as string[]);
     const phoneAssets = ownAssets.filter(({ originalPath }) => !isRawFile(originalPath));
     const phoneIds = new Set(ownAssets.map(({ id }) => id));
-    const moves = await this.performMoves(
+    const { moves, alreadyThere } = await this.performMoves(
       table,
       (assetIds as string[]).filter((id) => !phoneIds.has(id)).map((id) => ({ id, folder: relative })),
     );
@@ -1789,7 +1789,12 @@ export class FolderPermissionsService extends BaseService {
         before: [],
       });
     }
-    return { moved, movedIds, skipped: assetIds.length - moved };
+    return {
+      moved,
+      movedIds,
+      alreadyThere: alreadyThere.filter((id) => assetIds.includes(id)).length,
+      skipped: assetIds.length - moved,
+    };
   }
 
   private async copyPhoneAssets(auth: AuthDto, table: PermissionTable, relative: string, assets: PhoneAsset[]) {
@@ -2071,7 +2076,7 @@ export class FolderPermissionsService extends BaseService {
     const albums = await this.renameFolderAlbums(table, from, to);
     const assetIds = await this.movableAssetRepository.getIdsUnder(absoluteFrom);
     const assets = await this.movableAssetRepository.getForMove(assetIds);
-    const moves = await this.performMoves(
+    const { moves } = await this.performMoves(
       table,
       assets.map(({ id, originalPath }) => ({
         id,
@@ -2167,7 +2172,7 @@ export class FolderPermissionsService extends BaseService {
       await this.movableAssetRepository.renameAlbum(album.id, redo ? album.to : album.from);
     }
     const table = await this.loadTable();
-    const done = await this.performMoves(
+    const { moves: done } = await this.performMoves(
       table,
       moves.map(({ id, from, to }) => {
         const [path, current] = redo ? [to, from] : [from, to];
@@ -2244,6 +2249,7 @@ export class FolderPermissionsService extends BaseService {
     const covers = await this.movableAssetRepository.getCoverIds([...(this.snapshot?.units.keys() ?? [])]);
     const owners = new Set<string>();
     const moves: MoveStep[] = [];
+    const alreadyThere: string[] = [];
     for (const item of [...items, ...videos]) {
       const asset = assets.find(({ id }) => id === item.id);
       if (!asset?.libraryId || !isSameOrBelow(asset.originalPath, table.root)) {
@@ -2253,6 +2259,7 @@ export class FolderPermissionsService extends BaseService {
       const library = this.resolveLibrary(table, item.folder, libraries);
       const folder = posix.join(table.root, item.folder);
       if (posix.dirname(asset.originalPath) === folder) {
+        alreadyThere.push(asset.id);
         continue;
       }
       await mkdir(folder, { recursive: true });
@@ -2277,7 +2284,7 @@ export class FolderPermissionsService extends BaseService {
     }
 
     if (moves.length === 0) {
-      return moves;
+      return { moves, alreadyThere };
     }
     for (const ownerId of owners) {
       if (this.snapshot?.units.has(ownerId)) {
@@ -2297,7 +2304,7 @@ export class FolderPermissionsService extends BaseService {
       userIds: [...userIds],
       changed: [Resource.assets(), Resource.albums(), Resource.people(), FOLDER_VIEW_RESOURCE],
     });
-    return moves;
+    return { moves, alreadyThere };
   }
 
   /** What Immich is writing about these photos would stay in the folder that they leave */

@@ -1468,7 +1468,7 @@ describe(FolderPermissionsService.name, () => {
     it('moves a photo and its sidecar to another folder of the same account', async () => {
       await expect(
         sut.moveAssets(admin, { assetIds: [photo], folder: 'Familia', newFolder: 'Bodas' }),
-      ).resolves.toEqual({ moved: 1, movedIds: [photo], skipped: 0 });
+      ).resolves.toEqual({ moved: 1, movedIds: [photo], alreadyThere: 0, skipped: 0 });
 
       const moved = await readdir(join(nas, 'Familia', 'Bodas'));
       expect(moved.toSorted()).toEqual(['boda.jpg', 'boda.jpg.xmp']);
@@ -1492,6 +1492,21 @@ describe(FolderPermissionsService.name, () => {
           },
         }),
       );
+    });
+
+    it('says which photos were already in the folder and leaves them alone', async () => {
+      const elsewhere = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+
+      await expect(sut.moveAssets(admin, { assetIds: [photo, elsewhere], folder: 'Familia' })).resolves.toEqual({
+        moved: 0,
+        movedIds: [],
+        alreadyThere: 1,
+        skipped: 2,
+      });
+
+      expect(existsSync(join(nas, 'Familia', 'boda.jpg'))).toBe(true);
+      expect(assets.move).not.toHaveBeenCalled();
+      expect(appendChange).not.toHaveBeenCalled();
     });
 
     it('takes the sidecar next to the photo when Immich remembers another place', async () => {
@@ -1653,7 +1668,7 @@ describe(FolderPermissionsService.name, () => {
 
       await expect(
         sut.moveAssets(admin, { assetIds: [photo], folder: 'Familia', newFolder: 'Bodas' }),
-      ).resolves.toEqual({ moved: 1, movedIds: [photo], skipped: 0 });
+      ).resolves.toEqual({ moved: 1, movedIds: [photo], alreadyThere: 0, skipped: 0 });
 
       const moved = await readdir(join(nas, 'Familia', 'Bodas'));
       expect(moved.toSorted()).toEqual(['boda.jpg', 'boda.jpg.xmp', 'boda.mov']);
@@ -1864,7 +1879,7 @@ describe(FolderPermissionsService.name, () => {
       it('copies the photo into the folder with its data and archives the one from the phone', async () => {
         await expect(
           sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia', newFolder: 'Navidades 2026' }),
-        ).resolves.toEqual({ moved: 1, movedIds: [], skipped: 0 });
+        ).resolves.toEqual({ moved: 1, movedIds: [], alreadyThere: 0, skipped: 0 });
 
         const copy = join(nas, 'Familia', 'Navidades 2026', 'IMG_1234.HEIC');
         expect(existsSync(copy)).toBe(true);
@@ -1910,6 +1925,7 @@ describe(FolderPermissionsService.name, () => {
         await expect(sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' })).resolves.toEqual({
           moved: 0,
           movedIds: [],
+          alreadyThere: 0,
           skipped: 1,
         });
         expect(mocks.asset.updateAll).not.toHaveBeenCalled();
@@ -1949,6 +1965,7 @@ describe(FolderPermissionsService.name, () => {
         await expect(sut.moveAssets(admin, { assetIds: [phone], folder: 'Familia' })).resolves.toEqual({
           moved: 0,
           movedIds: [],
+          alreadyThere: 0,
           skipped: 1,
         });
 
