@@ -224,7 +224,7 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
     icon: mdiFolderMoveOutline,
     $if: () => authManager.authenticated && authManager.user.isAdmin && !authManager.isSharedLink,
     onAction: async () => {
-      const result = await modalManager.show(MoveToFolderModal, { assetIds });
+      const result = (await modalManager.show(MoveToFolderModal, { assetIds })) as { movedIds?: string[] } | undefined;
       if (result) {
         assetMultiSelectManager.clear();
         await handleMovedAssets(result.movedIds ?? [], album);
