@@ -1,11 +1,12 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiExcludeController, ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
 import { FolderReplacementService } from 'src/folder-permissions/replacement.service.js';
 import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
 
 @ApiTags('Folder permissions (admin)')
+@ApiExcludeController()
 @Controller('admin/folder-permissions/replacement')
 export class FolderReplacementAdminController {
   constructor(private service: FolderReplacementService) {}

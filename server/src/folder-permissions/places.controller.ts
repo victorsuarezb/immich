@@ -1,11 +1,12 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Put, Query } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiExcludeController, ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
 import { FolderPlacesService } from 'src/folder-permissions/places.service.js';
 import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
 
 @ApiTags('Folder permissions')
+@ApiExcludeController()
 @Controller('folder-permissions/places')
 export class FolderPlacesController {
   constructor(private service: FolderPlacesService) {}

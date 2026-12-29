@@ -124,6 +124,11 @@ export class Dispatcher {
       return { status: 200, json: futoBackupsRead };
     }
 
+    // Answered, because the app asks again for a while when this one fails
+    if (url.pathname === '/api/folder-permissions/me') {
+      return { status: 200, json: { editableOwnerIds: [] } };
+    }
+
     if (url.pathname.startsWith('/api/folder-permissions/')) {
       return { status: 404, json: { message: 'Folder permissions are off', statusCode: 404 } };
     }

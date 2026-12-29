@@ -1,11 +1,12 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiExcludeController, ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
 import { RepeatsService, parseRepeatQuery } from 'src/folder-permissions/repeats.service.js';
 import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
 
 @ApiTags('Folder permissions (admin)')
+@ApiExcludeController()
 @Controller('admin/folder-permissions/repeats')
 export class FolderRepeatsAdminController {
   constructor(private service: RepeatsService) {}

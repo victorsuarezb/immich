@@ -1522,7 +1522,8 @@ describe(LibraryService.name, () => {
       for (const directory of [importPath, secondImportPath]) {
         for (const name of ['a', 'b', 'c']) {
           const originalPath = await createFile(join(directory, name, 'photo.jpg'));
-          const sidecarPath = await createFile(join(directory, name, 'photo.xmp'));
+          // photo.xmp is left for a RAW file next to the photo
+          const sidecarPath = await createFile(join(directory, name, 'photo.jpg.xmp'));
           expected.push({ originalPath, sidecarPath });
         }
       }

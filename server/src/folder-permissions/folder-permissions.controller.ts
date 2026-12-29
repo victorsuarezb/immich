@@ -14,7 +14,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiExcludeController, ApiTags } from '@nestjs/swagger';
 import { diskStorage } from 'multer';
 import { mkdir } from 'node:fs/promises';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
@@ -36,6 +36,7 @@ const incoming = diskStorage({
 });
 
 @ApiTags('Folder permissions')
+@ApiExcludeController()
 @Controller('folder-permissions')
 export class FolderPermissionsController {
   constructor(private service: FolderPermissionsService) {}
@@ -187,6 +188,7 @@ export class FolderPermissionsController {
 }
 
 @ApiTags('Folder permissions (admin)')
+@ApiExcludeController()
 @Controller('admin/folder-permissions')
 export class FolderPermissionsAdminController {
   constructor(private service: FolderPermissionsService) {}

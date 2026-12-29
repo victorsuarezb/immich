@@ -1,11 +1,12 @@
 import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiExcludeController, ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
 import { FolderRotationService } from 'src/folder-permissions/rotation.service.js';
 import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
 
 @ApiTags('Folder permissions')
+@ApiExcludeController()
 @Controller('folder-permissions/rotation')
 export class FolderRotationController {
   constructor(private service: FolderRotationService) {}

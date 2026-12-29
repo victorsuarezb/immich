@@ -1,10 +1,11 @@
 import { Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiExcludeController, ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import { FolderMetadataService } from 'src/folder-permissions/file-metadata.service.js';
 import { Authenticated } from 'src/middleware/auth.guard.js';
 
 @ApiTags('Folder permissions (admin)')
+@ApiExcludeController()
 @Controller('admin/folder-permissions/metadata')
 export class FolderMetadataAdminController {
   constructor(private service: FolderMetadataService) {}

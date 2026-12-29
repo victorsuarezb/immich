@@ -1,11 +1,12 @@
 import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiExcludeController, ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
 import { FolderRenameService } from 'src/folder-permissions/folder-rename.service.js';
 import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
 
 @ApiTags('Folder permissions (admin)')
+@ApiExcludeController()
 @Controller('admin/folder-permissions/rename-folder')
 export class FolderRenameAdminController {
   constructor(private service: FolderRenameService) {}
