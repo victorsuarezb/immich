@@ -50,7 +50,7 @@
         !authManager.isSharedLink &&
         folderPermissionsManager.toFolderViewPath(asset.originalPath) !== asset.originalPath),
   );
-  let canEdit = $derived(folderPermissionsManager.canEdit(asset.ownerId));
+  let canEdit = $derived(isOwner || folderPermissionsManager.canEdit(asset.ownerId));
 
   $effect(() => folderPermissionsManager.remember([asset]));
   let latlng = $derived(

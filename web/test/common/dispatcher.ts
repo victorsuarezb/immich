@@ -113,6 +113,30 @@ export class Dispatcher {
     );
   }
 
+  /** What common pages ask for. The rest of the folder permissions stays off unless a test turns it on */
+  private readFolderPermissions({ pathname, searchParams }: URL): unknown {
+    switch (pathname) {
+      case '/api/folder-permissions/me': {
+        return { editableOwnerIds: [] };
+      }
+      case '/api/folder-permissions/tags': {
+        return [];
+      }
+      case '/api/folder-permissions/view/paths': {
+        return this.data.uniqueOriginalPaths();
+      }
+      case '/api/folder-permissions/view/assets': {
+        return this.data.assetsByOriginalPath(searchParams.get('path') ?? '');
+      }
+      case '/api/folder-permissions/places': {
+        return { places: [], folders: [], audience: null, canShare: false };
+      }
+      case '/api/folder-permissions/places/search': {
+        return { places: [], failed: false };
+      }
+    }
+  }
+
   async dispatch(method: string, url: URL, body: unknown): Promise<Response> {
     const activation = activationPattern.exec(url.pathname);
     if (activation) {
@@ -124,9 +148,9 @@ export class Dispatcher {
       return { status: 200, json: futoBackupsRead };
     }
 
-    // Answered, because the app asks again for a while when this one fails
-    if (url.pathname === '/api/folder-permissions/me') {
-      return { status: 200, json: { editableOwnerIds: [] } };
+    const folderPermissionsRead = method === 'GET' ? this.readFolderPermissions(url) : undefined;
+    if (folderPermissionsRead) {
+      return { status: 200, json: folderPermissionsRead };
     }
 
     if (url.pathname.startsWith('/api/folder-permissions/')) {
