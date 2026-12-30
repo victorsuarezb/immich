@@ -200,6 +200,7 @@ def send(request, timeout=300, tries=3):
 class Immich:
     def __init__(self, url, key):
         self.url = url.rstrip("/")
+        self.public_url = self.url
         self.key = key
 
     def request(self, method, path, body=None, owner=None):
@@ -547,7 +548,7 @@ class Review:
         ]
         people = [{"key": key, "name": person["name"]} for key, person in self.people.items()]
         return {
-            "immich": self.immich.url,
+            "immich": self.immich.public_url,
             "known": groups,
             "unknown": strangers,
             "poor": [card(item) for item in sorted(poor, key=lambda i: (-height(i), i["key"]))],
@@ -712,6 +713,9 @@ def main():
     immich = Immich(options.immich, key)
     try:
         immich.user = immich.json("GET", "/users/me")["id"]
+        # Los enlaces usan la dirección pública: Google no deja entrar por la de casa
+        domain = (immich.json("GET", "/server/config").get("externalDomain") or "").rstrip("/")
+        immich.public_url = domain or immich.url
         store = Store(options.datos)
         assets = sorted(
             immich.search(originalPath=options.carpeta, type="VIDEO"), key=lambda asset: asset["originalPath"]

@@ -23,6 +23,7 @@ def item(seen, height=100):
 
 class FakeImmich:
     url = "http://immich"
+    public_url = "https://fotos"
     user = "admin"
 
     def __init__(self):
@@ -106,6 +107,7 @@ class Saving(unittest.TestCase):
 
     def test_groups_known_and_unknown_across_videos(self):
         data = self.review().data()
+        self.assertEqual(data["immich"], "https://fotos")
         self.assertEqual([(g["person"], len(g["cards"])) for g in data["known"]], [("ana", 2)])
         self.assertEqual([len(g["cards"]) for g in data["unknown"]], [2])
         self.assertEqual(self.immich.calls, [])
