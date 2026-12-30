@@ -52,8 +52,12 @@ def unit(vector):
     return [value / norm for value in vector]
 
 
+# Desde Python 3.12 hay una función propia que tarda la mitad
+dot = getattr(math, "sumprod", lambda a, b: sum(map(mul, a, b)))
+
+
 def distance(a, b):
-    return 1.0 - sum(map(mul, a, b))
+    return 1.0 - dot(a, b)
 
 
 def center(faces):
@@ -144,7 +148,7 @@ def link(vectors, limit, apart=lambda i, j: False):
                 split.add(pair)
                 gaps[pair[0]].pop(pair[1], None)
             else:
-                gaps[pair[0]][pair[1]] = 1.0 - sum(map(mul, sums[i], sums[k])) / (len(groups[i]) * len(groups[k]))
+                gaps[pair[0]][pair[1]] = 1.0 - dot(sums[i], sums[k]) / (len(groups[i]) * len(groups[k]))
             gaps[k].pop(j, None)
             if k < i or (nearest[k] and nearest[k][0] == j):
                 nearest[k] = min(gaps[k].items(), key=lambda pair: pair[1], default=None)
@@ -571,9 +575,10 @@ class Review:
         saved = {}
         for entry in store.saved + store.dismissed_faces:
             saved.setdefault(entry["video"], []).append(entry)
-        for result in store.results():
-            if result["id"] not in videos:
-                continue
+        results = [result for result in store.results() if result["id"] in videos]
+        for index, result in enumerate(results, 1):
+            if not everything:
+                progress(f"Preparando la revisión: vídeo {index} de {len(results)}")
             present = set() if everything else self.present(result["id"])
             for item in result["appearances"]:
                 item = {**item, "video": result["id"], "name": result["name"], "owner": result["owner"]}
@@ -878,8 +883,8 @@ def main():
         references = load_references(immich, recognizer, store, people, options.fotos, model)
         settings = {"version": VERSION, "fps": options.fps, "model": model, "minScore": config["minScore"]}
         scan(immich, recognizer, store, assets, settings)
-        print("Preparando la revisión...")
         review = Review(immich, store, people, references, videos)
+        print()
     except ApiError as error:
         sys.exit(f"\nError {error.status}: {error}")
 
