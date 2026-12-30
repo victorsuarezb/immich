@@ -640,6 +640,19 @@ describe(FolderPermissionsService.name, () => {
       });
     });
 
+    it('adds a face with an API key only when it is of the administrator', async () => {
+      mocks.person.getByGroupId.mockResolvedValue(person(unitId, 'Ana Pérez') as any);
+      const request = { method: 'POST', path: '/api/faces', body: { assetId: photo, personId: ana }, header: unitId };
+      const withKey = { ...editor, session: undefined, apiKey: { id: 'key' } } as any;
+
+      await expect(sut.delegate(request, withKey)).rejects.toThrow('only available when signed in');
+      expect(appendChange).not.toHaveBeenCalled();
+
+      const adminKey = { ...withKey, user: { ...withKey.user, isAdmin: true } };
+      await expect(sut.delegate(request, adminKey)).resolves.toMatchObject({ user: { id: unitId, isAdmin: false } });
+      expect(appendChange).toHaveBeenCalledTimes(1);
+    });
+
     it('refuses faces of photos from another folder', async () => {
       mocks.asset.getByIds.mockResolvedValue([{ id: photo, ownerId: 'other' }] as any);
 
