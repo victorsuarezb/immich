@@ -696,6 +696,7 @@ def main():
     parser = argparse.ArgumentParser(description="Busca a tu familia en los vídeos de Immich")
     parser.add_argument("carpeta", help='parte de la ruta de los vídeos, por ejemplo "DVD 09"')
     parser.add_argument("--immich", default="http://192.168.1.21:2283")
+    parser.add_argument("--enlaces", help="dirección con la que abrir los vídeos, si no es la de Immich")
     parser.add_argument("--reconocimiento", default="http://localhost:3003")
     parser.add_argument("--fps", type=float, default=1.0, help="fotogramas por segundo que se miran")
     parser.add_argument("--limite", type=int, help="analizar solo los primeros vídeos")
@@ -715,7 +716,7 @@ def main():
         immich.user = immich.json("GET", "/users/me")["id"]
         # Los enlaces usan la dirección pública: Google no deja entrar por la de casa
         domain = (immich.json("GET", "/server/config").get("externalDomain") or "").rstrip("/")
-        immich.public_url = domain or immich.url
+        immich.public_url = (options.enlaces or domain or immich.url).rstrip("/")
         store = Store(options.datos)
         assets = sorted(
             immich.search(originalPath=options.carpeta, type="VIDEO"), key=lambda asset: asset["originalPath"]
