@@ -29,13 +29,18 @@ from operator import mul
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-VERSION = 1
+VERSION = 2
 
+# Medidas con el DVD 10: en las fotos, la misma persona queda a 0,51 o menos y otra distinta a 0,62 o más
 LINK = 0.5  # como mucho, para que dos caras del mismo vídeo sean la misma persona
-SURE = 0.42  # por debajo, y con ventaja, se propone ya marcada
-DOUBTFUL = 0.58  # por debajo, se propone sin marcar
-MARGIN = 0.08  # ventaja sobre la segunda persona más parecida
-UNKNOWN_LINK = 0.45  # para juntar a un desconocido de varios vídeos
+FOLLOW = 0.75  # lo mismo, si además está en el mismo sitio un fotograma después
+SURE = 0.48  # por debajo, y con ventaja, se propone ya marcada
+DOUBTFUL = 0.65  # por debajo, se propone sin marcar
+MARGIN = 0.1  # ventaja sobre la segunda persona más parecida
+UNKNOWN_LINK = 0.5  # para juntar a un desconocido de varios vídeos
+REPEATED = 0.3  # una cara así de parecida a otra ya guardada en el mismo vídeo es la misma
+MIN_HEIGHT = 60  # píxeles. Las desconocidas más pequeñas, o vistas menos veces, quedan plegadas
+MIN_SEEN = 3
 
 
 # ---------- Caras ----------
@@ -78,7 +83,9 @@ def cluster(faces):
             if face["frame"] in group["frames"]:
                 continue
             near = min(distance(face["embedding"], other["embedding"]) for other in group["faces"][-20:])
-            if near <= LINK and (best is None or near < best[0]):
+            last = group["faces"][-1]
+            follows = face["frame"] - last["frame"] == 1 and iou(face["box"], last["box"]) > 0.4
+            if near <= (FOLLOW if follows else LINK) and (best is None or near < best[0]):
                 best = (near, group)
         if best:
             best[1]["faces"].append(face)
@@ -120,12 +127,18 @@ def match(vector, references):
     return {"person": ranking[0][1], "distance": ranking[0][0], "margin": gap}
 
 
-def level(found, seen):
-    if not found or found["distance"] > DOUBTFUL:
-        return "unknown"
-    if found["distance"] <= SURE and found["margin"] >= MARGIN and seen >= 2:
-        return "sure"
-    return "doubtful"
+def height(item):
+    return (item["box"][3] - item["box"][1]) * item["size"][1]
+
+
+def level(found, item):
+    if found and found["distance"] <= SURE and found["margin"] >= MARGIN:
+        if item["seen"] >= 2 or height(item) >= 80:
+            return "sure"
+    # Cuanto menos se parece, más ventaja tiene que llevar
+    if found and (found["distance"] <= 0.55 or (found["distance"] <= DOUBTFUL and found["margin"] >= 0.05)):
+        return "doubtful"
+    return "unknown" if height(item) >= MIN_HEIGHT and item["seen"] >= MIN_SEEN else "poor"
 
 
 def group_unknown(items):
@@ -410,11 +423,11 @@ def scan_video(immich, recognizer, store, asset, settings, pool):
         appearances = []
         for number, group in enumerate(cluster(faces)):
             best = max(group["faces"], key=lambda f: f["quality"])
-            picture = f"{asset['id']}-{number}.jpg"
+            picture = f"{asset['id']}-v{VERSION}-{number}.jpg"
             shutil.copyfile(frames[best["frame"]], store.frames / picture)
             appearances.append(
                 {
-                    "key": f"{asset['id']}-{number}",
+                    "key": f"{asset['id']}-v{VERSION}-{number}",
                     "picture": picture,
                     "box": best["box"],
                     "size": best["size"],
@@ -476,17 +489,25 @@ class Review:
         self.references = references
         self.lock = threading.Lock()
         self.items = {}
+        saved = {}
+        for entry in store.saved:
+            saved.setdefault(entry["video"], []).append(entry)
         for result in store.results():
             if result["id"] not in videos:
                 continue
             present = self.present(result["id"])
             for item in result["appearances"]:
                 item = {**item, "video": result["id"], "name": result["name"], "owner": result["owner"]}
+                if any(
+                    entry["key"] != item["key"] and distance(entry["center"], item["center"]) <= REPEATED
+                    for entry in saved.get(result["id"], [])
+                ):
+                    continue
                 found = match(item["center"], references)
-                item["level"] = level(found, item["seen"])
+                item["level"] = level(found, item)
                 item["match"] = found
                 # Quien ya está en el vídeo no hace falta proponerlo
-                if item["level"] != "unknown" and found["person"] in present:
+                if item["level"] in ("sure", "doubtful") and found["person"] in present:
                     continue
                 self.items[item["key"]] = item
 
@@ -503,10 +524,12 @@ class Review:
             fields = ("key", "video", "name", "picture", "box", "size", "second", "seen", "level")
             return {**{field: item[field] for field in fields}, "distance": (item["match"] or {}).get("distance")}
 
-        known, unknown = {}, []
+        known, unknown, poor = {}, [], []
         for item in self.pending():
             if item["level"] == "unknown":
                 unknown.append(item)
+            elif item["level"] == "poor":
+                poor.append(item)
             else:
                 known.setdefault(item["match"]["person"], []).append(item)
         groups = [
@@ -525,6 +548,7 @@ class Review:
             "immich": self.immich.url,
             "known": groups,
             "unknown": strangers,
+            "poor": [card(item) for item in sorted(poor, key=lambda i: (-height(i), i["key"]))],
             "people": sorted(people, key=lambda p: normalize(p["name"])),
         }
 
@@ -675,6 +699,7 @@ def main():
     parser.add_argument("--fotos", type=int, default=25, help="fotos de cada persona con las que comparar")
     parser.add_argument("--datos", type=Path, default=Path.home() / "personas-en-videos")
     parser.add_argument("--puerto", type=int, default=8765)
+    parser.add_argument("--marcas", type=Path, help="guardar las marcas de un archivo, sin analizar ni abrir la página")
     parser.add_argument("--solo-analizar", action="store_true", help="no abrir la página de revisión")
     parser.add_argument("--deshacer", action="store_true", help="quitar lo guardado en estos vídeos")
     options = parser.parse_args()
@@ -703,16 +728,21 @@ def main():
         print(f"{len(people)} personas con nombre en Immich.")
         references = load_references(immich, recognizer, store, people, options.fotos, model)
         settings = {"version": VERSION, "fps": options.fps, "model": model, "minScore": config["minScore"]}
-        scan(immich, recognizer, store, assets, settings)
+        if not options.marcas:
+            scan(immich, recognizer, store, assets, settings)
         print("Preparando la revisión...")
         review = Review(immich, store, people, references, videos)
     except ApiError as error:
         sys.exit(f"\nError {error.status}: {error}")
 
+    if options.marcas:
+        result = review.save(read_json(options.marcas, []))
+        return print(f"Guardadas {result['saved']}.", *result["errors"], sep="\n")
+
     levels = [item["level"] for item in review.pending()]
     print(
-        f"Apariciones: {levels.count('sure')} seguras, {levels.count('doubtful')} dudosas "
-        f"y {levels.count('unknown')} sin reconocer."
+        f"Apariciones: {levels.count('sure')} claras, {levels.count('doubtful')} dudosas, "
+        f"{levels.count('unknown')} sin reconocer y {levels.count('poor')} pequeñas o borrosas."
     )
     if not options.solo_analizar:
         try:

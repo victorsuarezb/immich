@@ -12,8 +12,13 @@ def vec(*values):
 ANA, LUIS, STRANGER = vec(1), vec(0, 1), vec(0, 0, 1)
 
 
-def face(frame, embedding, quality=50):
-    return {"frame": frame, "embedding": embedding, "quality": quality, "box": [0.1, 0.1, 0.2, 0.2], "size": [768, 576]}
+def face(frame, embedding, x=0.1):
+    box = [x, 0.1, x + 0.1, 0.2]
+    return {"frame": frame, "embedding": embedding, "quality": 50, "box": box, "size": [768, 576]}
+
+
+def item(seen, height=100):
+    return {"seen": seen, "box": [0, 0, 0.1, height / 576], "size": [768, 576]}
 
 
 class FakeImmich:
@@ -39,7 +44,7 @@ class FakeImmich:
 
 class Faces(unittest.TestCase):
     def test_joins_a_person_who_changes_little_by_little(self):
-        groups = pv.cluster([face(0, vec(1)), face(1, vec(1, 0.6)), face(2, vec(1, 1.4)), face(3, LUIS)])
+        groups = pv.cluster([face(0, vec(1)), face(1, vec(1, 0.6)), face(2, vec(1, 1.4)), face(3, vec(0.2, 1))])
         self.assertEqual(sorted(len(g["faces"]) for g in groups), [4])
 
     def test_two_faces_in_a_frame_are_two_people(self):
@@ -48,13 +53,24 @@ class Faces(unittest.TestCase):
     def test_no_faces(self):
         self.assertEqual(pv.cluster([]), [])
 
+    def test_follows_someone_who_stays_in_place(self):
+        turned = vec(1, 2.5)
+        self.assertEqual(len(pv.cluster([face(0, ANA), face(1, turned)])), 1)
+        self.assertEqual(len(pv.cluster([face(0, ANA), face(1, turned, x=0.6)])), 2)
+        self.assertEqual(len(pv.cluster([face(0, ANA), face(5, turned)])), 2)
+        self.assertEqual(len(pv.cluster([face(0, ANA), face(1, LUIS)])), 2)
+
     def test_levels(self):
         known = {"ana": [ANA, ANA], "luis": [LUIS]}
-        self.assertEqual(pv.level(pv.match(ANA, known), 3), "sure")
-        self.assertEqual(pv.level(pv.match(ANA, known), 1), "doubtful")
-        self.assertEqual(pv.level(pv.match(vec(1, 0.95), known), 5), "doubtful")
-        self.assertEqual(pv.level(pv.match(STRANGER, known), 5), "unknown")
-        self.assertEqual(pv.level(pv.match(ANA, {}), 5), "unknown")
+        level = lambda vector, *about: pv.level(pv.match(vector, known), item(*about))
+        self.assertEqual(level(ANA, 3), "sure")
+        self.assertEqual(level(ANA, 1), "sure")
+        self.assertEqual(level(ANA, 1, 40), "doubtful")
+        self.assertEqual(level(vec(1, 0.95), 5), "doubtful")
+        self.assertEqual(level(STRANGER, 5), "unknown")
+        self.assertEqual(level(STRANGER, 2), "poor")
+        self.assertEqual(level(STRANGER, 5, 40), "poor")
+        self.assertEqual(pv.level(pv.match(ANA, {}), item(5)), "unknown")
 
     def test_spread(self):
         self.assertEqual(pv.spread(list(range(9)), 3), [0, 4, 8])
@@ -119,6 +135,14 @@ class Saving(unittest.TestCase):
     def test_does_not_propose_who_is_already_in_the_video(self):
         self.immich.stored["v1"].append({"id": "mine", "person": {"id": "p-ana", "name": "Ana"}})
         self.assertNotIn("v1-0", self.review().items)
+
+    def test_does_not_show_again_a_saved_face_after_a_new_analysis(self):
+        self.review().save([{"key": "v1-1", "person": "luis"}])
+        folder = Path(self.temp.name) / "videos"
+        result = pv.read_json(folder / "v1.json", None)
+        result["appearances"][1]["key"] = "v1-v2-0"
+        pv.write_json(folder / "v1.json", result)
+        self.assertNotIn("v1-v2-0", self.review().items)
 
     def test_explains_that_the_patch_is_missing(self):
         def refuse(*_args, **_kwargs):

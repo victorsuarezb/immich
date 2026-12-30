@@ -73,6 +73,8 @@
       const zoom = document.querySelector('#zoom');
       let data;
       let cards = [];
+      let marks = {};
+      let ready = false;
 
       const el = (tag, props = {}, ...children) => {
         const node = Object.assign(document.createElement(tag), props);
@@ -109,6 +111,21 @@
         for (const card of cards) {
           card.node.classList.toggle('on', card.isOn());
         }
+        if (ready) {
+          remember();
+        }
+      };
+
+      // Las marcas sobreviven a recargar la página o reiniciar la herramienta
+      const MARKS = 'marcas';
+      const remember = () => {
+        const marks = JSON.parse(localStorage.getItem(MARKS) ?? '{}');
+        for (const card of cards) {
+          if (card.touched()) {
+            marks[card.key] = { on: card.isOn(), person: card.person() };
+          }
+        }
+        localStorage.setItem(MARKS, JSON.stringify(marks));
       };
 
       const openFrame = ({ key, box }) => {
@@ -144,6 +161,8 @@
         const text = el('span');
         const other = picker('Cambiar la persona', 'Es otra persona…');
         let chosen = person;
+        const initial = box.checked;
+        let changed = false;
         const show = () => {
           text.textContent = data.people.find(({ key }) => key === chosen)?.name ?? 'Sin nombre';
           box.disabled = !chosen;
@@ -175,12 +194,13 @@
           node,
           isOn: () => box.checked && !!chosen,
           person: () => chosen,
+          touched: () => (changed ||= box.checked !== initial || chosen !== person),
           check: (value) => {
             box.checked = value && !!chosen;
           },
-          choose: (value) => {
+          choose: (value, on = !!value) => {
             chosen = value;
-            box.checked = !!value;
+            box.checked = on;
             show();
           },
         };
@@ -192,6 +212,10 @@
         });
         cards.push(card);
         show();
+        const mark = marks[item.key];
+        if (mark && (!mark.person || data.people.some(({ key }) => key === mark.person))) {
+          card.choose(mark.person, mark.on);
+        }
         return card;
       };
 
@@ -245,8 +269,10 @@
       const load = async () => {
         data = await call('/data');
         cards = [];
+        ready = false;
+        marks = JSON.parse(localStorage.getItem('marcas') ?? '{}');
         content.replaceChildren();
-        if (data.known.length === 0 && data.unknown.length === 0) {
+        if (data.known.length === 0 && data.unknown.length === 0 && data.poor.length === 0) {
           content.append(el('p', { textContent: 'No queda nada por revisar en estos vídeos.' }));
         }
         for (const group of data.known) {
@@ -261,6 +287,23 @@
         for (const [index, group] of data.unknown.entries()) {
           content.append(makeGroup(group, `Persona ${index + 1}`));
         }
+        if (data.poor.length > 0) {
+          const button = el('button', {
+            className: 'plain',
+            type: 'button',
+            textContent: `Enseñar ${plural(data.poor.length, 'cara pequeña o borrosa', 'caras pequeñas o borrosas')}`,
+          });
+          button.addEventListener('click', () => {
+            button.replaceWith(makeGroup({ person: null, cards: data.poor }, 'Pequeñas o borrosas'));
+            refresh();
+          });
+          content.append(
+            el('h2', { textContent: 'Otras caras' }),
+            el('p', { textContent: 'Gente de fondo o caras que casi no se ven. Puedes dejarlas sin revisar.' }),
+            button,
+          );
+        }
+        ready = true;
         refresh();
       };
 
