@@ -31,11 +31,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 VERSION = 2
 
-# Medidas con el DVD 10: en las fotos, la misma persona queda a 0,51 o menos y otra distinta a 0,62 o más
+# Medidas con el DVD 10 y 258 caras revisadas (medir.py y evaluar.py)
 LINK = 0.5  # como mucho, para que dos caras del mismo vídeo sean la misma persona
 FOLLOW = 0.75  # lo mismo, si además está en el mismo sitio un fotograma después
 SURE = 0.48  # por debajo, y con ventaja, se propone ya marcada
-DOUBTFUL = 0.65  # por debajo, se propone sin marcar
+DOUBTFUL = 0.6  # por debajo, se propone sin marcar
 MARGIN = 0.1  # ventaja sobre la segunda persona más parecida
 UNKNOWN_LINK = 0.5  # para juntar a un desconocido de varios vídeos
 REPEATED = 0.3  # una cara así de parecida a otra ya guardada en el mismo vídeo es la misma
@@ -136,8 +136,10 @@ def level(found, item):
         if item["seen"] >= 2 or height(item) >= 80:
             return "sure"
     # Cuanto menos se parece, más ventaja tiene que llevar
-    if found and (found["distance"] <= 0.55 or (found["distance"] <= DOUBTFUL and found["margin"] >= 0.05)):
-        return "doubtful"
+    if found:
+        needed = 0 if found["distance"] <= SURE else MARGIN / 2 if found["distance"] <= 0.55 else MARGIN
+        if found["distance"] <= DOUBTFUL and found["margin"] >= needed:
+            return "doubtful"
     return "unknown" if height(item) >= MIN_HEIGHT and item["seen"] >= MIN_SEEN else "poor"
 
 
