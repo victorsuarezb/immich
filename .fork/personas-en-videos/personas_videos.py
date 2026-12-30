@@ -134,6 +134,7 @@ def link(vectors, limit, apart=lambda i, j: False):
         groups[i] += groups.pop(j)
         sums[i] = [a + b for a, b in zip(sums[i], sums.pop(j))]
         gaps.pop(j)
+        gaps[i].pop(j, None)
         nearest.pop(j)
         for k in groups:
             if k == i:
