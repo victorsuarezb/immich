@@ -430,7 +430,7 @@ def scan_video(immich, recognizer, store, asset, settings, pool):
             "name": asset["originalFileName"],
             "path": asset["originalPath"],
             "owner": asset["ownerId"],
-            "checksum": asset["checksum"],
+            "duration": asset["duration"],
             "settings": settings,
             "frames": len(frames),
             "appearances": appearances,
@@ -443,7 +443,9 @@ def scan(immich, recognizer, store, assets, settings):
     pending = []
     for asset in assets:
         done = read_json(store.videos / f"{asset['id']}.json", {})
-        if done.get("checksum") != asset["checksum"] or done.get("settings") != settings:
+        # El checksum de Immich en estas carpetas es el de la ruta. La duración cambia al recortar o unir un
+        # vídeo, pero no al moverlo ni al escribir sus datos
+        if done.get("duration") != asset["duration"] or done.get("settings") != settings:
             pending.append(asset)
     print(f"{len(assets)} vídeos; {len(assets) - len(pending)} ya estaban analizados.")
     failed, frames, started = [], 0, time.time()
