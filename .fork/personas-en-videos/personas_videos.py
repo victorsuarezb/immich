@@ -38,7 +38,7 @@ SURE = 0.48  # por debajo, y con ventaja, se propone ya marcada
 DOUBTFUL = 0.6  # por debajo, se propone sin marcar
 MARGIN = 0.1  # ventaja sobre la segunda persona más parecida
 UNKNOWN_LINK = 0.5  # para juntar a un desconocido de varios vídeos
-NEAR_PRESENT = 0.1  # si quien ya está en el vídeo se parece casi tanto como la primera, lo más probable es que sea él
+NEAR_PRESENT = 0.05  # si quien ya está en el vídeo se parece casi tanto como la primera, lo más probable es que sea él
 REPEATED = 0.3  # una cara así de parecida a otra ya guardada en el mismo vídeo es la misma
 MIN_HEIGHT = 60  # píxeles. Las desconocidas más pequeñas, o vistas menos veces, quedan plegadas
 MIN_SEEN = 3
@@ -623,6 +623,9 @@ class Review:
                 "name": item["name"],
                 "owner": item["owner"],
                 "face": face_id,
+                # Para medir después qué tal acierta
+                "proposed": item.get("match"),
+                "present": sorted(names - {""}),
                 "center": item["center"],
                 "at": time.strftime("%Y-%m-%d %H:%M:%S"),
             }
