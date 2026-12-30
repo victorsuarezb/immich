@@ -514,6 +514,7 @@ describe('/search', () => {
       expect(body).toEqual([
         'China',
         'Cuba',
+        'España',
         'France',
         'Georgia',
         'Germany',
@@ -522,7 +523,6 @@ describe('/search', () => {
         'Morocco',
         'Russia',
         'Singapore',
-        'Spain',
         'Switzerland',
         'United States',
         null,
@@ -537,6 +537,7 @@ describe('/search', () => {
       expect(body).toEqual([
         'China',
         'Cuba',
+        'España',
         'France',
         'Georgia',
         'Germany',
@@ -545,7 +546,6 @@ describe('/search', () => {
         'Morocco',
         'Russia',
         'Singapore',
-        'Spain',
         'Switzerland',
         'United States',
       ]);
@@ -557,7 +557,7 @@ describe('/search', () => {
         .get('/search/suggestions?type=state&includeNull=true')
         .set('Authorization', `Bearer ${admin.accessToken}`);
       expect(body).toEqual([
-        'Andalusia',
+        'Andalucía',
         'Glarus',
         'Greater Accra',
         'Havana',
@@ -581,7 +581,7 @@ describe('/search', () => {
         .get('/search/suggestions?type=state')
         .set('Authorization', `Bearer ${admin.accessToken}`);
       expect(body).toEqual([
-        'Andalusia',
+        'Andalucía',
         'Glarus',
         'Greater Accra',
         'Havana',
