@@ -7,6 +7,7 @@ import readLine from 'node:readline';
 import { citiesFile, reverseGeocodeMaxDistance } from 'src/constants.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetVisibility, SystemMetadataKey } from 'src/enum.js';
+import { SPAIN, getRegionName } from 'src/folder-permissions/municipalities.js';
 import { getMunicipalityName } from 'src/folder-permissions/municipalities.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -159,7 +160,7 @@ export class MapRepository {
 
     const municipality = await getMunicipalityName(this.db, this.logger, point);
     if (municipality) {
-      return { country: countryNames.byAlpha2.get('ES') ?? null, ...municipality };
+      return { country: SPAIN, ...municipality };
     }
 
     const response = await this.db
@@ -181,7 +182,7 @@ export class MapRepository {
 
       const { countryCode, name: city, admin1Name } = response;
       const country = countryNames.byAlpha2.get(countryCode) ?? null;
-      const state = admin1Name;
+      const state = getRegionName(response) ?? admin1Name;
 
       return { country, state, city };
     }
@@ -256,6 +257,9 @@ export class MapRepository {
         byAlpha3.set(alpha3, name);
       }
     }
+
+    byAlpha2.set('ES', SPAIN);
+    byAlpha3.set('ESP', SPAIN);
 
     this.logger.log(`Loaded ${byAlpha2.size} country names from ${filePath}`);
     return { byAlpha2, byAlpha3 };
