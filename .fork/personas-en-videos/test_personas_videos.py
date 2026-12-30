@@ -61,6 +61,14 @@ class Faces(unittest.TestCase):
         self.assertEqual(len(pv.cluster([face(0, ANA), face(5, turned)])), 2)
         self.assertEqual(len(pv.cluster([face(0, ANA), face(1, LUIS)])), 2)
 
+    def test_links_without_chains_or_forbidden_pairs(self):
+        chain = [vec(1), vec(1, 0.8), vec(1, 2.5), vec(0.1, 1)]
+        self.assertEqual(sorted(map(sorted, pv.link(chain, 0.3))), [[0, 1], [2, 3]])
+        self.assertEqual(sorted(map(sorted, pv.link(chain, 0.9))), [[0, 1, 2, 3]])
+        together = pv.link([ANA, ANA, ANA], 0.9, apart=lambda i, j: (i, j) == (0, 1))
+        self.assertEqual(sorted(map(len, together)), [1, 2])
+        self.assertEqual(pv.link([], 0.5), [])
+
     def test_levels(self):
         known = {"ana": [ANA, ANA], "luis": [LUIS]}
         level = lambda vector, *about: pv.level(pv.match(vector, known), item(*about))

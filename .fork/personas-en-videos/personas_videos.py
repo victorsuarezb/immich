@@ -114,6 +114,42 @@ def cluster(faces):
         groups.remove(b)
 
 
+def link(vectors, limit, apart=lambda i, j: False):
+    """Junta por parejas los grupos más parecidos de media, hasta el límite. Devuelve listas de posiciones.
+
+    La media de todas las parejas evita las cadenas, que acaban juntando a dos hermanos parecidos"""
+    groups = {i: [i] for i in range(len(vectors))}
+    sums = dict(enumerate(vectors))
+    split = {(i, j) for i in groups for j in range(i + 1, len(vectors)) if apart(i, j)}
+    gaps = {
+        i: {j: distance(vectors[i], vectors[j]) for j in range(i + 1, len(vectors)) if (i, j) not in split}
+        for i in groups
+    }
+    nearest = {i: min(row.items(), key=lambda pair: pair[1], default=None) for i, row in gaps.items()}
+    while True:
+        i = min((i for i, best in nearest.items() if best), key=lambda i: nearest[i][1], default=None)
+        if i is None or nearest[i][1] > limit:
+            return list(groups.values())
+        j = nearest[i][0]
+        groups[i] += groups.pop(j)
+        sums[i] = [a + b for a, b in zip(sums[i], sums.pop(j))]
+        gaps.pop(j)
+        nearest.pop(j)
+        for k in groups:
+            if k == i:
+                continue
+            pair, other = (min(i, k), max(i, k)), (min(j, k), max(j, k))
+            if pair in split or other in split:
+                split.add(pair)
+                gaps[pair[0]].pop(pair[1], None)
+            else:
+                gaps[pair[0]][pair[1]] = 1.0 - sum(map(mul, sums[i], sums[k])) / (len(groups[i]) * len(groups[k]))
+            gaps[k].pop(j, None)
+            if k < i or (nearest[k] and nearest[k][0] == j):
+                nearest[k] = min(gaps[k].items(), key=lambda pair: pair[1], default=None)
+        nearest[i] = min(gaps[i].items(), key=lambda pair: pair[1], default=None)
+
+
 def match(vector, references):
     """La persona más parecida: la media de sus dos fotos más cercanas, y la ventaja sobre la siguiente"""
     ranking = []
