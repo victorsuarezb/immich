@@ -96,6 +96,35 @@ describe('decideDelegation', () => {
     expect(decideDelegation(request(), { ...editor, isSession: false }).type).toBe('reject');
   });
 
+  describe('with an API key of the administrator', () => {
+    const adminKey = { ...editor, isSession: false, isAdminKey: true };
+    const create = { method: 'POST', path: '/api/faces', body: { assetId: asset, personId: person } };
+
+    it('adds and removes faces in an editable folder', () => {
+      expect(decideDelegation(request(create), adminKey)).toEqual({
+        type: 'delegate',
+        ownerId: unit,
+        assetIds: [asset],
+        faceIds: [],
+        personIds: [person],
+      });
+      const remove = { method: 'DELETE', path: `/api/faces/${face}`, body: { force: false } };
+      expect(decideDelegation(request(remove), adminKey).type).toBe('delegate');
+    });
+
+    it('rejects everything else', () => {
+      expect(decideDelegation(request(), adminKey).type).toBe('reject');
+      const rename = { method: 'POST', path: '/api/people', body: { name: 'Ana' } };
+      expect(decideDelegation(request(rename), adminKey).type).toBe('reject');
+      const reassign = { method: 'PUT', path: `/api/faces/${person}`, body: { id: face } };
+      expect(decideDelegation(request(reassign), adminKey).type).toBe('reject');
+    });
+
+    it('rejects folders the administrator cannot edit', () => {
+      expect(decideDelegation(request({ ...create, header: other }), adminKey).type).toBe('reject');
+    });
+  });
+
   it('rejects a malformed header', () => {
     expect(decideDelegation(request({ header: 'admin' }), editor)).toEqual({
       type: 'reject',

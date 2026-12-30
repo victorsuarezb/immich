@@ -407,6 +407,7 @@ export class FolderPermissionsService extends BaseService {
 
     const decision = decideDelegation(request, {
       isSession,
+      isAdminKey: !!auth.apiKey && !auth.sharedLink && auth.user.isAdmin,
       editableOwnerIds: await this.getEditableOwnerIds(auth.user.id),
     });
 

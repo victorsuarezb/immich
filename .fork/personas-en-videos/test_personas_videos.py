@@ -1,0 +1,136 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import personas_videos as pv
+
+
+def vec(*values):
+    return pv.unit([*values, *[0.0] * (8 - len(values))])
+
+
+ANA, LUIS, STRANGER = vec(1), vec(0, 1), vec(0, 0, 1)
+
+
+def face(frame, embedding, quality=50):
+    return {"frame": frame, "embedding": embedding, "quality": quality, "box": [0.1, 0.1, 0.2, 0.2], "size": [768, 576]}
+
+
+class FakeImmich:
+    url = "http://immich"
+    user = "admin"
+
+    def __init__(self):
+        self.stored = {"v1": [], "v2": []}
+        self.calls = []
+
+    def faces(self, video):
+        return list(self.stored[video])
+
+    def json(self, method, path, body=None, owner=None):
+        self.calls.append((method, path, owner))
+        if method == "POST":
+            person = {"id": body["personId"], "name": {"p-ana": "Ana", "p-luis": "Luis"}[body["personId"]]}
+            self.stored[body["assetId"]].append({"id": f"face-{len(self.calls)}", "person": person})
+        else:
+            for video, faces in self.stored.items():
+                self.stored[video] = [f for f in faces if f["id"] != path.split("/")[-1]]
+
+
+class Faces(unittest.TestCase):
+    def test_joins_a_person_who_changes_little_by_little(self):
+        groups = pv.cluster([face(0, vec(1)), face(1, vec(1, 0.6)), face(2, vec(1, 1.4)), face(3, LUIS)])
+        self.assertEqual(sorted(len(g["faces"]) for g in groups), [4])
+
+    def test_two_faces_in_a_frame_are_two_people(self):
+        self.assertEqual(len(pv.cluster([face(0, ANA), face(0, vec(1, 0.1)), face(1, ANA)])), 2)
+
+    def test_no_faces(self):
+        self.assertEqual(pv.cluster([]), [])
+
+    def test_levels(self):
+        known = {"ana": [ANA, ANA], "luis": [LUIS]}
+        self.assertEqual(pv.level(pv.match(ANA, known), 3), "sure")
+        self.assertEqual(pv.level(pv.match(ANA, known), 1), "doubtful")
+        self.assertEqual(pv.level(pv.match(vec(1, 0.95), known), 5), "doubtful")
+        self.assertEqual(pv.level(pv.match(STRANGER, known), 5), "unknown")
+        self.assertEqual(pv.level(pv.match(ANA, {}), 5), "unknown")
+
+    def test_spread(self):
+        self.assertEqual(pv.spread(list(range(9)), 3), [0, 4, 8])
+        self.assertEqual(pv.spread([1, 2], 3), [1, 2])
+
+
+class Saving(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.immich = FakeImmich()
+        self.people = {"ana": {"name": "Ana", "ids": ["p-ana"]}, "luis": {"name": "Luis", "ids": ["p-luis"]}}
+        store = pv.Store(Path(self.temp.name))
+        for video in ("v1", "v2"):
+            appearances = [
+                {
+                    "key": f"{video}-{n}",
+                    "picture": "x.jpg",
+                    "box": [0.1, 0.1, 0.2, 0.3],
+                    "size": [768, 576],
+                    "second": 4,
+                    "seen": 3,
+                    "center": center,
+                }
+                for n, center in enumerate((ANA, STRANGER))
+            ]
+            data = {"id": video, "name": f"{video}.mp4", "owner": "carpeta", "appearances": appearances}
+            pv.write_json(store.videos / f"{video}.json", data)
+
+    def review(self):
+        store = pv.Store(Path(self.temp.name))
+        return pv.Review(self.immich, store, self.people, {"ana": [ANA], "luis": [LUIS]}, {"v1", "v2"})
+
+    def test_groups_known_and_unknown_across_videos(self):
+        data = self.review().data()
+        self.assertEqual([(g["person"], len(g["cards"])) for g in data["known"]], [("ana", 2)])
+        self.assertEqual([len(g["cards"]) for g in data["unknown"]], [2])
+        self.assertEqual(self.immich.calls, [])
+
+    def test_saves_once_as_the_folder_and_undoes(self):
+        review = self.review()
+        choice = {"key": "v1-0", "person": "ana"}
+        self.assertEqual(review.save([choice, choice]), {"saved": 1, "errors": []})
+        self.assertEqual(self.immich.calls, [("POST", "/faces", "carpeta")])
+        again = self.review()
+        self.assertEqual(again.save([choice])["saved"], 0)
+        self.assertEqual(len(again.data()["known"][0]["cards"]), 1)
+
+        self.immich.stored["v1"].append({"id": "other", "person": {"id": "p-luis", "name": "Luis"}})
+        pv.undo(self.immich, again.store, {"v1"})
+        self.assertEqual([f["id"] for f in self.immich.stored["v1"]], ["other"])
+        self.assertEqual(again.store.saved, [])
+
+    def test_does_not_repeat_or_undo_what_was_already_there(self):
+        review = self.review()
+        self.immich.stored["v1"].append({"id": "mine", "person": {"id": "p-ana", "name": "Ana"}})
+        self.assertEqual(review.save([{"key": "v1-0", "person": "ana"}])["saved"], 1)
+        self.assertEqual(self.immich.calls, [])
+        pv.undo(self.immich, review.store, {"v1"})
+        self.assertEqual(len(self.immich.stored["v1"]), 1)
+
+    def test_does_not_propose_who_is_already_in_the_video(self):
+        self.immich.stored["v1"].append({"id": "mine", "person": {"id": "p-ana", "name": "Ana"}})
+        self.assertNotIn("v1-0", self.review().items)
+
+    def test_explains_that_the_patch_is_missing(self):
+        def refuse(*_args, **_kwargs):
+            raise pv.ApiError(403, "Folder editing is only available when signed in")
+
+        self.immich.json = refuse
+        result = self.review().save([{"key": "v1-0", "person": "ana"}, {"key": "v2-0", "person": "ana"}])
+        self.assertEqual((result["saved"], len(result["errors"])), (0, 1))
+
+    def test_ignores_what_the_page_should_not_send(self):
+        self.assertEqual(self.review().save([{"key": "zz", "person": "ana"}, {"key": "v1-0", "person": "x"}])["saved"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

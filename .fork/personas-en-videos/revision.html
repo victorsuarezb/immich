@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Personas en los vídeos</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#f6f6f8, #111318);
+        --card: light-dark(#fff, #1c1f27);
+        --text: light-dark(#1b1d23, #e8eaf0);
+        --soft: light-dark(#5d6270, #a2a8b8);
+        --line: light-dark(#d9dbe3, #333846);
+        --accent: light-dark(#3f4fc4, #aab4ff);
+        --on-accent: light-dark(#fff, #141829);
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+      main { max-width: 1200px; margin: 0 auto; padding: 24px 20px 120px; }
+      h1 { font-size: 26px; margin: 0 0 4px; }
+      h2 { font-size: 21px; margin: 44px 0 4px; }
+      p { margin: 0 0 12px; color: var(--soft); max-width: 70ch; }
+      section { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+      .head { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 12px; }
+      h3 { font-size: 18px; margin: 0; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+      .card { background: var(--card); border: 2px solid var(--line); border-radius: 10px; overflow: hidden; }
+      .card.on { border-color: var(--accent); }
+      .face { display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; position: relative; overflow: hidden; cursor: zoom-in; background: #000; }
+      .face img { position: absolute; max-width: none; }
+      .body { padding: 8px 10px 10px; font-size: 14px; }
+      .body label { display: flex; gap: 8px; align-items: center; font-weight: 600; cursor: pointer; }
+      .body input[type='checkbox'] { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+      .body a { color: var(--accent); overflow-wrap: anywhere; }
+      .meta { color: var(--soft); }
+      button, select { font: inherit; color: inherit; }
+      .plain, select { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+      .card select { width: 100%; margin-top: 6px; padding: 4px 6px; font-size: 14px; }
+      :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+      footer { position: fixed; inset: auto 0 0; background: var(--card); border-top: 1px solid var(--line); }
+      footer div { max-width: 1200px; margin: 0 auto; padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+      #save { background: var(--accent); color: var(--on-accent); border: 0; border-radius: 8px; padding: 10px 20px; font-weight: 600; cursor: pointer; }
+      #save:disabled { opacity: 0.5; cursor: default; }
+      dialog { border: 0; border-radius: 10px; padding: 0; max-width: 94vw; background: #000; }
+      dialog::backdrop { background: rgb(0 0 0 / 75%); }
+      .frame { position: relative; }
+      .frame img { display: block; max-width: 94vw; height: min(86vh, 900px); }
+      .frame span { position: absolute; border: 3px solid #ffd54a; border-radius: 4px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Personas en los vídeos</h1>
+      <p>
+        Marca las caras que estén bien y pulsa «Guardar en Immich». Las más claras ya vienen marcadas: repásalas y
+        desmarca las que no sean. Pulsa una cara para ver el fotograma entero.
+      </p>
+      <div id="content"><p>Cargando…</p></div>
+    </main>
+    <footer>
+      <div>
+        <button id="save" disabled>Guardar en Immich</button>
+        <span id="status" role="status"></span>
+      </div>
+    </footer>
+    <dialog id="zoom" aria-label="Fotograma entero"><div class="frame"><img alt="" /><span></span></div></dialog>
+    <script>
+      const TOKEN = '__TOKEN__';
+      const content = document.querySelector('#content');
+      const save = document.querySelector('#save');
+      const status = document.querySelector('#status');
+      const zoom = document.querySelector('#zoom');
+      let data;
+      let cards = [];
+
+      const el = (tag, props = {}, ...children) => {
+        const node = Object.assign(document.createElement(tag), props);
+        node.append(...children);
+        return node;
+      };
+      const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+      const call = async (path, body) => {
+        const response = await fetch(path, {
+          method: body ? 'POST' : 'GET',
+          headers: { 'X-Token': TOKEN },
+          body: body && JSON.stringify(body),
+        });
+        if (!response.ok) {
+          throw new Error(`error ${response.status}`);
+        }
+        return response.json();
+      };
+      const clock = (seconds) =>
+        `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
+      const picker = (label, empty) => {
+        const select = el('select', { ariaLabel: label }, el('option', { value: '', textContent: empty }));
+        for (const { key, name } of data.people) {
+          select.append(el('option', { value: key, textContent: name }));
+        }
+        return select;
+      };
+
+      const refresh = () => {
+        const count = cards.filter((card) => card.isOn()).length;
+        save.disabled = count === 0;
+        save.textContent = count ? `Guardar ${count} en Immich` : 'Guardar en Immich';
+        for (const card of cards) {
+          card.node.classList.toggle('on', card.isOn());
+        }
+      };
+
+      const openFrame = ({ key, box }) => {
+        zoom.querySelector('img').src = `/frame/${key}`;
+        const [x1, y1, x2, y2] = box.map((value) => value * 100);
+        Object.assign(zoom.querySelector('span').style, {
+          left: `${x1}%`,
+          top: `${y1}%`,
+          width: `${x2 - x1}%`,
+          height: `${y2 - y1}%`,
+        });
+        zoom.showModal();
+      };
+      zoom.addEventListener('click', () => zoom.close());
+
+      const makeCard = (item, person) => {
+        const [x1, y1, x2, y2] = item.box;
+        const [width, height] = item.size;
+        // Cuadrado alrededor de la cara, con algo de margen
+        const side = Math.max((x2 - x1) * width, (y2 - y1) * height) * 1.5;
+        const left = ((x1 + x2) / 2) * width - side / 2;
+        const top = ((y1 + y2) / 2) * height - side / 2;
+        const image = el('img', { src: `/frame/${item.key}`, alt: '', loading: 'lazy' });
+        Object.assign(image.style, {
+          width: `${(width / side) * 100}%`,
+          left: `${(-left / side) * 100}%`,
+          top: `${(-top / side) * 100}%`,
+        });
+        const face = el('button', { className: 'face', ariaLabel: `Ver el fotograma de ${item.name}` }, image);
+        face.addEventListener('click', () => openFrame(item));
+
+        const box = el('input', { type: 'checkbox', checked: !!person && item.level === 'sure' });
+        const text = el('span');
+        const other = picker('Cambiar la persona', 'Es otra persona…');
+        let chosen = person;
+        const show = () => {
+          text.textContent = data.people.find(({ key }) => key === chosen)?.name ?? 'Sin nombre';
+          box.disabled = !chosen;
+          refresh();
+        };
+        const link = el('a', {
+          href: `${data.immich}/photos/${item.video}`,
+          target: '_blank',
+          rel: 'noreferrer',
+          textContent: item.name,
+        });
+        const sureness = person ? (item.level === 'sure' ? 'Clara' : 'Dudosa') : '';
+        const meta = [sureness, `minuto ${clock(item.second)}`, plural(item.seen, 'vez', 'veces')];
+        const node = el(
+          'div',
+          { className: 'card' },
+          face,
+          el(
+            'div',
+            { className: 'body' },
+            el('label', {}, box, text),
+            link,
+            el('div', { className: 'meta', textContent: meta.filter(Boolean).join(' · ') }),
+            other,
+          ),
+        );
+        const card = {
+          key: item.key,
+          node,
+          isOn: () => box.checked && !!chosen,
+          person: () => chosen,
+          check: (value) => {
+            box.checked = value && !!chosen;
+          },
+          choose: (value) => {
+            chosen = value;
+            box.checked = !!value;
+            show();
+          },
+        };
+        box.addEventListener('change', refresh);
+        other.addEventListener('change', () => {
+          if (other.value) {
+            card.choose(other.value);
+          }
+        });
+        cards.push(card);
+        show();
+        return card;
+      };
+
+      const makeGroup = (group, title) => {
+        const mine = group.cards.map((item) => makeCard(item, group.person));
+        const head = el('div', { className: 'head' }, el('h3', { textContent: title }));
+        const button = (textContent, action) => {
+          const node = el('button', { className: 'plain', type: 'button', textContent });
+          node.addEventListener('click', action);
+          head.append(node);
+        };
+        if (group.person) {
+          const all = (value) => () => {
+            for (const card of mine) {
+              card.check(value);
+            }
+            refresh();
+          };
+          button('Marcar todas', all(true));
+          button('Ninguna', all(false));
+        } else {
+          const select = picker('Quién es', '¿Quién es?');
+          select.addEventListener('change', () => {
+            for (const card of mine) {
+              card.choose(select.value || null);
+            }
+          });
+          head.append(select);
+        }
+        button('Descartar las no marcadas', async () => {
+          const rest = mine.filter((card) => !card.isOn());
+          try {
+            await call('/dismiss', { keys: rest.map(({ key }) => key) });
+          } catch (error) {
+            status.textContent = `No se ha podido descartar: ${error.message}`;
+            return;
+          }
+          for (const card of rest) {
+            card.node.remove();
+          }
+          cards = cards.filter((card) => !rest.includes(card));
+          if (!mine.some((card) => cards.includes(card))) {
+            section.remove();
+          }
+        });
+        const grid = el('div', { className: 'grid' }, ...mine.map(({ node }) => node));
+        const section = el('section', {}, head, grid);
+        return section;
+      };
+
+      const load = async () => {
+        data = await call('/data');
+        cards = [];
+        content.replaceChildren();
+        if (data.known.length === 0 && data.unknown.length === 0) {
+          content.append(el('p', { textContent: 'No queda nada por revisar en estos vídeos.' }));
+        }
+        for (const group of data.known) {
+          content.append(makeGroup(group, `${group.title} (${group.cards.length})`));
+        }
+        if (data.unknown.length > 0) {
+          content.append(
+            el('h2', { textContent: 'Sin reconocer' }),
+            el('p', { textContent: 'Las caras parecidas van juntas. Si sabes quién es, elígelo una sola vez para todas.' }),
+          );
+        }
+        for (const [index, group] of data.unknown.entries()) {
+          content.append(makeGroup(group, `Persona ${index + 1}`));
+        }
+        refresh();
+      };
+
+      save.addEventListener('click', async () => {
+        const choices = cards.filter((card) => card.isOn()).map((card) => ({ key: card.key, person: card.person() }));
+        save.disabled = true;
+        status.textContent = 'Guardando…';
+        const errors = [];
+        let saved = 0;
+        try {
+          while (choices.length > 0) {
+            const result = await call('/save', { choices: choices.splice(0, 20) });
+            saved += result.saved;
+            errors.push(...result.errors);
+            status.textContent = `Guardadas ${saved}…`;
+            if (result.errors.length > 0) {
+              break;
+            }
+          }
+        } catch (error) {
+          errors.push(error.message);
+        }
+        // Tras un fallo no se recarga, para no perder lo que está marcado
+        if (errors.length === 0) {
+          await load();
+        }
+        refresh();
+        status.textContent = `${plural(saved, 'guardada', 'guardadas')}.${errors.length > 0 ? ` No se ha podido seguir: ${errors.join(' ')}` : ''}`;
+      });
+
+      load().catch((error) => {
+        content.textContent = `No se ha podido cargar: ${error.message}. ¿Sigue abierto el Terminal?`;
+      });
+    </script>
+  </body>
+</html>

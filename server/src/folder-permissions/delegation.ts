@@ -12,6 +12,8 @@ type DelegatedRoute = {
   faceIds?: (body: any, path: string) => string[];
   personIds?: (body: any, path: string) => string[];
   check?: (body: any) => string | undefined;
+  /** Also open to an API key of the administrator, for the tool that finds people in videos */
+  adminKey?: boolean;
 };
 
 const lastSegment = (path: string) => [path.split('/').at(-1)!];
@@ -43,6 +45,7 @@ export const DELEGATED_ROUTES: DelegatedRoute[] = [
     fields: ['force'],
     faceIds: (_body, path) => lastSegment(path),
     check: (body) => (body?.force === true ? 'Faces in shared folders can only be removed, not erased' : undefined),
+    adminKey: true,
   },
   {
     method: ['POST'],
@@ -50,6 +53,7 @@ export const DELEGATED_ROUTES: DelegatedRoute[] = [
     fields: ['assetId', 'personId', 'imageWidth', 'imageHeight', 'x', 'y', 'width', 'height'],
     assetIds: (body) => asList(body?.assetId),
     personIds: (body) => asList(body?.personId),
+    adminKey: true,
   },
   {
     method: ['POST'],
@@ -72,7 +76,11 @@ export type DelegationDecision =
 
 export const decideDelegation = (
   request: DelegationRequest,
-  { isSession, editableOwnerIds }: { isSession: boolean; editableOwnerIds: Set<string> },
+  {
+    isSession,
+    isAdminKey = false,
+    editableOwnerIds,
+  }: { isSession: boolean; isAdminKey?: boolean; editableOwnerIds: Set<string> },
 ): DelegationDecision => {
   if (request.header === undefined) {
     return { type: 'none' };
@@ -83,13 +91,13 @@ export const decideDelegation = (
     return { type: 'reject', reason: 'Invalid folder owner' };
   }
 
-  if (!isSession) {
-    return { type: 'reject', reason: 'Folder editing is only available when signed in' };
-  }
-
   const route = DELEGATED_ROUTES.find(
     (candidate) => candidate.method.includes(request.method.toUpperCase()) && candidate.path.test(request.path),
   );
+  if (!isSession && !(isAdminKey && route?.adminKey)) {
+    return { type: 'reject', reason: 'Folder editing is only available when signed in' };
+  }
+
   if (!route) {
     return { type: 'reject', reason: 'This action is not available for shared folders' };
   }
