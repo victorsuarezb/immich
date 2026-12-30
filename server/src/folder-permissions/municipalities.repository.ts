@@ -11,9 +11,8 @@ import type { LoggingRepository } from 'src/repositories/logging.repository.js';
 import type { GeoPoint, ReverseGeocodeResult } from 'src/repositories/map.repository.js';
 import { DB } from 'src/schema/index.js';
 
-const NEARBY_DEGREES = 0.5;
 const UPDATE_SIZE = 1000;
-const SPAIN = { south: 27, north: 44, west: -19, east: 5 };
+const SPAIN_BOX = { south: 27, north: 44, west: -19, east: 5 };
 
 type MunicipalityName = Pick<ReverseGeocodeResult, 'city' | 'state'>;
 
@@ -45,12 +44,12 @@ export const getMunicipalityName = async (
 
   const places = await db
     .selectFrom('geodata_places')
-    .select(['name', 'alternateNames', 'admin1Name', 'latitude', 'longitude'])
+    .select(['name', 'alternateNames', 'latitude', 'longitude'])
     .where('countryCode', '=', 'ES')
-    .where('latitude', '>=', municipality.south / map.scale - NEARBY_DEGREES)
-    .where('latitude', '<=', municipality.north / map.scale + NEARBY_DEGREES)
-    .where('longitude', '>=', municipality.west / map.scale - NEARBY_DEGREES)
-    .where('longitude', '<=', municipality.east / map.scale + NEARBY_DEGREES)
+    .where('latitude', '>=', municipality.south / map.scale)
+    .where('latitude', '<=', municipality.north / map.scale)
+    .where('longitude', '>=', municipality.west / map.scale)
+    .where('longitude', '<=', municipality.east / map.scale)
     .orderBy('id')
     .execute();
   const name = describeMunicipality(map, municipality, places);
@@ -69,10 +68,10 @@ export class FolderMunicipalityRepository {
       .selectFrom('asset_exif')
       .select(['assetId', 'latitude', 'longitude', 'city', 'state', 'country'])
       .where('city', 'is not', null)
-      .where('latitude', '>=', SPAIN.south)
-      .where('latitude', '<=', SPAIN.north)
-      .where('longitude', '>=', SPAIN.west)
-      .where('longitude', '<=', SPAIN.east)
+      .where('latitude', '>=', SPAIN_BOX.south)
+      .where('latitude', '<=', SPAIN_BOX.north)
+      .where('longitude', '>=', SPAIN_BOX.west)
+      .where('longitude', '<=', SPAIN_BOX.east)
       .$narrowType<{ latitude: number; longitude: number; city: string }>()
       .execute();
   }

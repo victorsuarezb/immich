@@ -12,7 +12,7 @@ const street = { latitude: 39.491297, longitude: -0.359448 };
 
 beforeAll(async () => {
   database = await getKyselyDB();
-  const place = { countryCode: 'ES', admin1Name: 'Valencia', modificationDate: '2026-01-01' };
+  const place = { countryCode: 'ES', modificationDate: '2026-01-01' };
   await database
     .insertInto('geodata_places')
     .values([
@@ -28,7 +28,7 @@ describe(FolderMunicipalityRepository.name, () => {
     const logger = ctx.getMock(LoggingRepository);
     await expect(getMunicipalityName(database, logger, street)).resolves.toEqual({
       city: 'Valencia',
-      state: 'Valencia',
+      state: 'Comunidad Valenciana',
     });
     await expect(getMunicipalityName(database, logger, { latitude: 41.9, longitude: 12.48 })).resolves.toBeUndefined();
   });

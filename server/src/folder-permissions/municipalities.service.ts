@@ -7,6 +7,7 @@ import type { ReverseGeocodeResult } from 'src/repositories/map.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { handlePromiseError } from 'src/utils/misc.js';
 
+const ENGLISH_NAME = 'Spain';
 const AFTER_GEODATA_IMPORT = 1000;
 
 type Renaming = { from: ReverseGeocodeResult; to: ReverseGeocodeResult; assetIds: string[] };
@@ -32,15 +33,16 @@ export class FolderMunicipalityService extends BaseService {
     const renamings = new Map<string, Renaming>();
     for (const { assetId, latitude, longitude, ...from } of await this.municipalityRepository.getLocatedPhotos()) {
       const municipality = findMunicipality(map, { latitude, longitude });
-      if (!municipality) {
+      if (!municipality && from.country !== ENGLISH_NAME) {
         continue;
       }
-      const to = names.get(municipality.code) ?? (await this.mapRepository.reverseGeocode({ latitude, longitude }));
-      names.set(municipality.code, to);
+      const place = municipality?.code ?? `${latitude},${longitude}`;
+      const to = names.get(place) ?? (await this.mapRepository.reverseGeocode({ latitude, longitude }));
+      names.set(place, to);
       if (from.city === to.city && from.state === to.state && from.country === to.country) {
         continue;
       }
-      const key = JSON.stringify([from.city, from.state, from.country, municipality.code]);
+      const key = JSON.stringify([from.city, from.state, from.country, to.city, to.state, to.country]);
       const renaming = renamings.get(key) ?? { from, to, assetIds: [] };
       renaming.assetIds.push(assetId);
       renamings.set(key, renaming);
@@ -52,7 +54,7 @@ export class FolderMunicipalityService extends BaseService {
       photos += assetIds.length;
     }
     if (photos > 0) {
-      this.logger.log(`Set the municipality of ${photos} photos and videos`);
+      this.logger.log(`Updated the place names of ${photos} photos and videos`);
     }
     return photos;
   }

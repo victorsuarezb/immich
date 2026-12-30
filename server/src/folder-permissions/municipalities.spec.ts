@@ -4,6 +4,7 @@ import {
   MunicipalityMap,
   describeMunicipality,
   findMunicipality,
+  getRegionName,
   loadMunicipalities,
 } from 'src/folder-permissions/municipalities.js';
 import type { FolderMunicipalityRepository } from 'src/folder-permissions/municipalities.repository.js';
@@ -15,14 +16,12 @@ const lisbon = { latitude: 38.7223, longitude: -9.1393 };
 const valencia: KnownPlace = {
   name: 'Valencia',
   alternateNames: 'Valence,València',
-  admin1Name: 'Valencia',
   latitude: 39.46975,
   longitude: -0.37739,
 };
 const tavernes: KnownPlace = {
   name: 'Tavernes Blanques',
   alternateNames: null,
-  admin1Name: 'Valencia',
   latitude: 39.5,
   longitude: -0.36667,
 };
@@ -63,15 +62,26 @@ describe('municipalities', () => {
     const municipality = findMunicipality(map, street)!;
     expect(describeMunicipality(map, municipality, [tavernes, valencia])).toEqual({
       city: 'Valencia',
-      state: 'Valencia',
+      state: 'Comunidad Valenciana',
     });
     expect(describeMunicipality(map, municipality, [{ ...valencia, name: 'Valence' }]).city).toBe('Valence');
   });
 
   it('should use the official name when Immich does not know the municipality', () => {
     const municipality = findMunicipality(map, street)!;
-    expect(describeMunicipality(map, municipality, [tavernes])).toEqual({ city: 'València', state: 'Valencia' });
+    expect(describeMunicipality(map, municipality, [tavernes])).toEqual({
+      city: 'València',
+      state: 'Comunidad Valenciana',
+    });
     expect(describeMunicipality(map, { ...municipality, name: "l'Eliana" }, []).city).toBe("L'Eliana");
+  });
+});
+
+describe(getRegionName.name, () => {
+  it('should write the region in Spanish, only in Spain', () => {
+    expect(getRegionName({ countryCode: 'ES', admin1Code: '54' })).toBe('Castilla-La Mancha');
+    expect(getRegionName({ countryCode: 'ES', admin1Code: null })).toBeUndefined();
+    expect(getRegionName({ countryCode: 'IT', admin1Code: '07' })).toBeUndefined();
   });
 });
 
@@ -79,8 +89,9 @@ describe(FolderMunicipalityService.name, () => {
   let sut: FolderMunicipalityService;
   let mocks: ServiceMocks;
   const repository = { getLocatedPhotos: vi.fn(), rename: vi.fn() };
-  const right = { city: 'Valencia', state: 'Valencia', country: 'Spain' };
-  const wrong = { ...right, city: 'Tavernes Blanques' };
+  const right = { city: 'Valencia', state: 'Comunidad Valenciana', country: 'España' };
+  const wrong = { city: 'Tavernes Blanques', state: 'Valencia', country: 'Spain' };
+  const sea = { latitude: 39.45, longitude: -0.2 };
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -99,6 +110,16 @@ describe(FolderMunicipalityService.name, () => {
     await expect(sut.renamePhotos()).resolves.toBe(2);
     expect(repository.rename).toHaveBeenCalledExactlyOnceWith(['video', 'photo'], wrong, right);
     expect(mocks.map.reverseGeocode).toHaveBeenCalledTimes(1);
+  });
+
+  it('should translate the photos of Spain outside every municipality', async () => {
+    repository.getLocatedPhotos.mockResolvedValue([
+      { assetId: 'boat', ...sea, ...wrong },
+      { assetId: 'translated', ...sea, ...right },
+    ]);
+    await expect(sut.renamePhotos()).resolves.toBe(1);
+    expect(repository.rename).toHaveBeenCalledExactlyOnceWith(['boat'], wrong, right);
+    expect(mocks.map.reverseGeocode).toHaveBeenCalledExactlyOnceWith(sea);
   });
 
   it('should do nothing when the names of places are turned off', async () => {
