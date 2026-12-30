@@ -146,6 +146,16 @@ class Saving(unittest.TestCase):
         pv.write_json(folder / "v1.json", result)
         self.assertNotIn("v1-v2-0", self.review().items)
 
+    def test_folds_a_doubtful_face_when_who_is_in_the_video_looks_almost_the_same(self):
+        folder = Path(self.temp.name) / "videos"
+        for video in ("v1", "v2"):
+            result = pv.read_json(folder / f"{video}.json", None)
+            result["appearances"][0]["center"] = vec(1, 0.95)
+            pv.write_json(folder / f"{video}.json", result)
+        self.immich.stored["v1"].append({"id": "mine", "person": {"id": "p-luis", "name": "Luis"}})
+        items = self.review().items
+        self.assertEqual((items["v1-0"]["level"], items["v2-0"]["level"]), ("poor", "doubtful"))
+
     def test_saves_the_marks_of_a_file_without_repeating(self):
         marks = [{"key": "v1-0", "person": "luis"}, {"key": "v2-1", "person": "ana"}, {"key": "gone", "person": "ana"}]
         path = Path(self.temp.name) / "marcas.json"

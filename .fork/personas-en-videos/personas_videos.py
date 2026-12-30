@@ -38,6 +38,7 @@ SURE = 0.48  # por debajo, y con ventaja, se propone ya marcada
 DOUBTFUL = 0.6  # por debajo, se propone sin marcar
 MARGIN = 0.1  # ventaja sobre la segunda persona más parecida
 UNKNOWN_LINK = 0.5  # para juntar a un desconocido de varios vídeos
+NEAR_PRESENT = 0.1  # si quien ya está en el vídeo se parece casi tanto como la primera, lo más probable es que sea él
 REPEATED = 0.3  # una cara así de parecida a otra ya guardada en el mismo vídeo es la misma
 MIN_HEIGHT = 60  # píxeles. Las desconocidas más pequeñas, o vistas menos veces, quedan plegadas
 MIN_SEEN = 3
@@ -124,7 +125,15 @@ def match(vector, references):
     if not ranking:
         return None
     gap = ranking[1][0] - ranking[0][0] if len(ranking) > 1 else 1.0
-    return {"person": ranking[0][1], "distance": ranking[0][0], "margin": gap}
+    return {"person": ranking[0][1], "distance": ranking[0][0], "margin": gap, "ranking": ranking}
+
+
+def may_be_present(found, present, near=NEAR_PRESENT):
+    """Una propuesta que no es clara, cuando alguien que ya está en el vídeo se le parece casi igual"""
+    if not found or (found["distance"] <= SURE and found["margin"] >= MARGIN):
+        return False
+    limit = min(DOUBTFUL, found["distance"] + near)
+    return any(person in present and gap <= limit for gap, person in found["ranking"])
 
 
 def height(item):
@@ -511,10 +520,13 @@ class Review:
                     continue
                 found = match(item["center"], references)
                 item["level"] = level(found, item)
-                item["match"] = found
+                item["match"] = found and {key: found[key] for key in ("person", "distance", "margin")}
                 # Quien ya está en el vídeo no hace falta proponerlo
                 if item["level"] in ("sure", "doubtful") and found["person"] in present:
                     continue
+                # Se pliega en vez de quitarse, porque podría ser un hermano que también sale
+                if item["level"] == "doubtful" and may_be_present(found, present):
+                    item["level"] = "poor"
                 self.items[item["key"]] = item
 
     def present(self, video):
