@@ -214,6 +214,15 @@ class Saving(unittest.TestCase):
         pv.write_json(store.videos / "v1.json", result)
         self.assertEqual(sorted(self.review().items), ["v1-0", "v2-0", "v2-1"])
 
+    def test_accepts_results_of_an_older_version(self):
+        path = Path(self.temp.name) / "videos" / "v1.json"
+        result = pv.read_json(path, None)
+        for item in result["appearances"]:
+            item.pop("frames", None)
+            item["center"] = vec(0, 0, 1)
+        pv.write_json(path, result)
+        self.assertTrue(self.review().data()["unknown"])
+
     def test_explains_that_the_patch_is_missing(self):
         def refuse(*_args, **_kwargs):
             raise pv.ApiError(403, "Folder editing is only available when signed in")

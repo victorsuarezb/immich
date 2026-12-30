@@ -193,10 +193,12 @@ def group_unknown(items):
     """Junta las apariciones sin nombre de todos los vídeos"""
     if len(items) > 1500:
         return [[item] for item in items]
+    # Un vídeo que no se pudo repetir conserva el resultado antiguo, sin la lista de fotogramas
+    frames = [set(item.get("frames", [])) for item in items]
     groups = link(
         [item["center"] for item in items],
         UNKNOWN_LINK,
-        lambda i, j: items[i]["video"] == items[j]["video"] and bool(set(items[i]["frames"]) & set(items[j]["frames"])),
+        lambda i, j: items[i]["video"] == items[j]["video"] and bool(frames[i] & frames[j]),
     )
     groups = [[items[i] for i in group] for group in groups]
     return sorted(groups, key=lambda g: (-len({i["video"] for i in g}), -sum(i["seen"] for i in g)))
