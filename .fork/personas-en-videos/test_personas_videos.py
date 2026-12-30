@@ -146,6 +146,17 @@ class Saving(unittest.TestCase):
         pv.write_json(folder / "v1.json", result)
         self.assertNotIn("v1-v2-0", self.review().items)
 
+    def test_saves_the_marks_of_a_file_without_repeating(self):
+        marks = [{"key": "v1-0", "person": "luis"}, {"key": "v2-1", "person": "ana"}, {"key": "gone", "person": "ana"}]
+        path = Path(self.temp.name) / "marcas.json"
+        pv.write_json(path, marks)
+        self.immich.stored["v1"].append({"id": "mine", "person": {"id": "p-ana", "name": "Ana"}})
+        for _ in range(2):
+            store = pv.Store(Path(self.temp.name))
+            pv.save_marks(pv.Review(self.immich, store, self.people, {}, {"v1", "v2"}, everything=True), path)
+            self.assertEqual([call[0] for call in self.immich.calls], ["POST", "POST"])
+            self.assertEqual({entry["key"] for entry in store.saved}, {"v1-0", "v2-1"})
+
     def test_explains_that_the_patch_is_missing(self):
         def refuse(*_args, **_kwargs):
             raise pv.ApiError(403, "Folder editing is only available when signed in")

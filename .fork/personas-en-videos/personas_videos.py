@@ -485,7 +485,7 @@ def scan(immich, recognizer, store, assets, settings):
 
 
 class Review:
-    def __init__(self, immich, store, people, references, videos):
+    def __init__(self, immich, store, people, references, videos, everything=False):
         self.immich = immich
         self.store = store
         self.people = people
@@ -498,9 +498,12 @@ class Review:
         for result in store.results():
             if result["id"] not in videos:
                 continue
-            present = self.present(result["id"])
+            present = set() if everything else self.present(result["id"])
             for item in result["appearances"]:
                 item = {**item, "video": result["id"], "name": result["name"], "owner": result["owner"]}
+                if everything:
+                    self.items[item["key"]] = item
+                    continue
                 if any(
                     entry["key"] != item["key"] and distance(entry["center"], item["center"]) <= REPEATED
                     for entry in saved.get(result["id"], [])
@@ -675,6 +678,28 @@ def serve(review, port, open_browser=True):
     return server
 
 
+def save_marks(review, path):
+    """Guarda las marcas de un archivo. Se puede repetir: lo que ya está guardado no se duplica"""
+    if not path.exists():
+        sys.exit(f"No encuentro {path}.")
+    marks = json.loads(path.read_text(encoding="utf-8"))
+    unknown = sum(mark["key"] not in review.items or mark["person"] not in review.people for mark in marks)
+    errors = []
+    for index in range(0, len(marks), 10):
+        errors += review.save(marks[index : index + 10])["errors"]
+        progress(f"Guardando: {min(index + 10, len(marks))} de {len(marks)}")
+        if errors:
+            break
+    done = {entry["key"]: entry for entry in review.store.saved}
+    ours = [done[mark["key"]] for mark in marks if mark["key"] in done]
+    print(f"\nMarcas en Immich: {len(ours)} de {len(marks)}.")
+    print(f"Caras añadidas: {sum(bool(e['face']) for e in ours)}. En las demás, la persona ya estaba en el vídeo.")
+    if unknown:
+        print(f"No encuentro el vídeo o la persona de {unknown} marcas.")
+    for line in errors:
+        print("Error:", line)
+
+
 def undo(immich, store, video_ids):
     entries = [entry for entry in store.saved if entry["video"] in video_ids]
     removed = 0
@@ -733,18 +758,15 @@ def main():
         recognizer.ping()
         people = load_people(immich)
         print(f"{len(people)} personas con nombre en Immich.")
+        if options.marcas:
+            return save_marks(Review(immich, store, people, {}, videos, everything=True), options.marcas)
         references = load_references(immich, recognizer, store, people, options.fotos, model)
         settings = {"version": VERSION, "fps": options.fps, "model": model, "minScore": config["minScore"]}
-        if not options.marcas:
-            scan(immich, recognizer, store, assets, settings)
+        scan(immich, recognizer, store, assets, settings)
         print("Preparando la revisión...")
         review = Review(immich, store, people, references, videos)
     except ApiError as error:
         sys.exit(f"\nError {error.status}: {error}")
-
-    if options.marcas:
-        result = review.save(read_json(options.marcas, []))
-        return print(f"Guardadas {result['saved']}.", *result["errors"], sep="\n")
 
     levels = [item["level"] for item in review.pending()]
     print(
