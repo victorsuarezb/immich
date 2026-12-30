@@ -28,15 +28,22 @@ class FakeImmich:
 
     def __init__(self):
         self.stored = {"v1": [], "v2": []}
+        self.names = {"p-ana": "Ana", "p-luis": "Luis"}
         self.calls = []
+
+    def people(self):
+        return [{"id": key, "name": name} for key, name in self.names.items()]
 
     def faces(self, video):
         return list(self.stored[video])
 
     def json(self, method, path, body=None, owner=None):
         self.calls.append((method, path, owner))
+        if path == "/people":
+            self.names["p-new"] = body["name"]
+            return {"id": "p-new"}
         if method == "POST":
-            person = {"id": body["personId"], "name": {"p-ana": "Ana", "p-luis": "Luis"}[body["personId"]]}
+            person = {"id": body["personId"], "name": self.names[body["personId"]]}
             self.stored[body["assetId"]].append({"id": f"face-{len(self.calls)}", "person": person})
         else:
             for video, faces in self.stored.items():
@@ -63,7 +70,7 @@ class Faces(unittest.TestCase):
 
     def test_links_without_chains_or_forbidden_pairs(self):
         chain = [vec(1), vec(1, 0.8), vec(1, 2.5), vec(0.1, 1)]
-        self.assertEqual(sorted(map(sorted, pv.link(chain, 0.3))), [[0, 1], [2, 3]])
+        self.assertEqual(sorted(map(sorted, pv.link(chain, 0.3))), [[0], [1, 2, 3]])
         self.assertEqual(sorted(map(sorted, pv.link(chain, 0.9))), [[0, 1, 2, 3]])
         together = pv.link([ANA, ANA, ANA], 0.9, apart=lambda i, j: (i, j) == (0, 1))
         self.assertEqual(sorted(map(len, together)), [1, 2])
@@ -102,6 +109,7 @@ class Saving(unittest.TestCase):
                     "size": [768, 576],
                     "second": 4,
                     "seen": 3,
+                    "frames": [n],
                     "center": center,
                 }
                 for n, center in enumerate((ANA, STRANGER))
@@ -164,6 +172,26 @@ class Saving(unittest.TestCase):
         items = self.review().items
         self.assertEqual((items["v1-0"]["level"], items["v2-0"]["level"]), ("poor", "doubtful"))
 
+    def test_creates_a_new_person_once_when_saving(self):
+        choice = {"keys": ["v1-1"], "person": "tia nuria", "name": " Tía  Nuria "}
+        self.assertEqual(self.review().save([choice, {**choice, "keys": ["v2-1"]}]), {"saved": 2, "errors": []})
+        self.assertEqual([c[1:] for c in self.immich.calls], [("/people", None), ("/faces", "carpeta"), ("/faces", "carpeta")])
+        self.assertEqual(self.immich.names["p-new"], "Tía Nuria")
+
+    def test_does_not_create_who_was_just_added_in_immich(self):
+        review = self.review()
+        self.immich.names["p-other"] = "Tia Nuria"
+        review.save([{"keys": ["v1-1"], "person": "tia nuria", "name": "Tía Nuria"}])
+        self.assertEqual([c[1] for c in self.immich.calls], ["/faces"])
+
+    def test_one_card_for_a_person_in_a_video(self):
+        folder = Path(self.temp.name) / "videos"
+        result = pv.read_json(folder / "v1.json", None)
+        result["appearances"][1] = {**result["appearances"][0], "key": "v1-1", "frames": [7]}
+        pv.write_json(folder / "v1.json", result)
+        card = next(c for c in self.review().data()["known"][0]["cards"] if c["video"] == "v1")
+        self.assertEqual((sorted(card["keys"]), card["seen"]), (["v1-0", "v1-1"], 6))
+
     def test_saves_the_marks_of_a_file_without_repeating(self):
         marks = [{"key": "v1-0", "person": "luis"}, {"key": "v2-1", "person": "ana"}, {"key": "gone", "person": "ana"}]
         path = Path(self.temp.name) / "marcas.json"
@@ -174,6 +202,17 @@ class Saving(unittest.TestCase):
             pv.save_marks(pv.Review(self.immich, store, self.people, {}, {"v1", "v2"}, everything=True), path)
             self.assertEqual([call[0] for call in self.immich.calls], ["POST", "POST"])
             self.assertEqual({entry["key"] for entry in store.saved}, {"v1-0", "v2-1"})
+
+    def test_remembers_dismissed_faces_after_a_new_analysis(self):
+        store = pv.Store(Path(self.temp.name))
+        store.dismiss(["v1-1"])
+        store.forget_result("v1")
+        store.forget_result("v1")
+        self.assertEqual(len(store.dismissed_faces), 1)
+        result = pv.read_json(store.videos / "v1.json", None)
+        result["appearances"][1]["key"] = "v1-v3-4"
+        pv.write_json(store.videos / "v1.json", result)
+        self.assertEqual(sorted(self.review().items), ["v1-0", "v2-0", "v2-1"])
 
     def test_explains_that_the_patch_is_missing(self):
         def refuse(*_args, **_kwargs):

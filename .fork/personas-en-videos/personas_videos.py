@@ -29,15 +29,15 @@ from operator import mul
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-VERSION = 2
+VERSION = 3
 
 # Medidas con el DVD 10 y 258 caras revisadas (medir.py y evaluar.py)
-LINK = 0.5  # como mucho, para que dos caras del mismo vídeo sean la misma persona
-FOLLOW = 0.75  # lo mismo, si además está en el mismo sitio un fotograma después
+LINK = 0.6  # como mucho, de media, para que dos grupos de caras del mismo vídeo sean la misma persona
+FOLLOW = 0.75  # como mucho, para seguir a alguien que está en el mismo sitio un fotograma después
 SURE = 0.48  # por debajo, y con ventaja, se propone ya marcada
 DOUBTFUL = 0.6  # por debajo, se propone sin marcar
 MARGIN = 0.1  # ventaja sobre la segunda persona más parecida
-UNKNOWN_LINK = 0.5  # para juntar a un desconocido de varios vídeos
+UNKNOWN_LINK = 0.65  # para juntar a un desconocido de varios vídeos. A partir de 0,7 se mezclan personas (evaluar_grupos.py)
 NEAR_PRESENT = 0.05  # si quien ya está en el vídeo se parece casi tanto como la primera, lo más probable es que sea él
 REPEATED = 0.3  # una cara así de parecida a otra ya guardada en el mismo vídeo es la misma
 MIN_HEIGHT = 60  # píxeles. Las desconocidas más pequeñas, o vistas menos veces, quedan plegadas
@@ -77,41 +77,41 @@ def iou(a, b):
 
 def cluster(faces):
     """Junta las caras de un vídeo por persona. Dos caras del mismo fotograma nunca son la misma"""
-    groups = []
-    for face in sorted(faces, key=lambda f: f["frame"]):
-        best = None
-        for group in groups:
-            if face["frame"] in group["frames"]:
+    tracks, open_tracks = [], []
+    by_frame = {}
+    for face in faces:
+        by_frame.setdefault(face["frame"], []).append(face)
+    for frame in sorted(by_frame):
+        # Primero se sigue a cada uno mientras no se mueve de sitio
+        pairs = []
+        for track in open_tracks:
+            last = track[-1]
+            if last["frame"] != frame - 1:
                 continue
-            near = min(distance(face["embedding"], other["embedding"]) for other in group["faces"][-20:])
-            last = group["faces"][-1]
-            follows = face["frame"] - last["frame"] == 1 and iou(face["box"], last["box"]) > 0.4
-            if near <= (FOLLOW if follows else LINK) and (best is None or near < best[0]):
-                best = (near, group)
-        if best:
-            best[1]["faces"].append(face)
-            best[1]["frames"].add(face["frame"])
-        else:
-            groups.append({"faces": [face], "frames": {face["frame"]}})
+            for face in by_frame[frame]:
+                gap = distance(last["embedding"], face["embedding"])
+                if gap <= FOLLOW and iou(last["box"], face["box"]) > 0.4:
+                    pairs.append((gap, id(track), id(face), track, face))
+        taken, following = set(), []
+        for _, track_id, face_id, track, face in sorted(pairs, key=lambda pair: pair[0]):
+            if track_id not in taken and face_id not in taken:
+                taken |= {track_id, face_id}
+                track.append(face)
+                following.append(track)
+        started = [[face] for face in by_frame[frame] if id(face) not in taken]
+        tracks += started
+        open_tracks = following + started
 
+    centers = [center(track) for track in tracks]
+    frames = [{face["frame"] for face in track} for track in tracks]
+    groups = link(centers, LINK, lambda i, j: bool(frames[i] & frames[j]))
+    result = []
     for group in groups:
-        group["center"] = center(group["faces"])
-    while True:
-        pair = None
-        for i, a in enumerate(groups):
-            for b in groups[i + 1 :]:
-                if a["frames"] & b["frames"]:
-                    continue
-                gap = distance(a["center"], b["center"])
-                if gap <= LINK and (pair is None or gap < pair[0]):
-                    pair = (gap, a, b)
-        if not pair:
-            return groups
-        _, a, b = pair
-        a["faces"] += b["faces"]
-        a["frames"] |= b["frames"]
-        a["center"] = center(a["faces"])
-        groups.remove(b)
+        members = [face for i in group for face in tracks[i]]
+        # Immich solo guarda la imagen del principio: si ya sale ahí, el recuadro se pone en su sitio
+        first = next((face["box"] for face in members if face["frame"] == 0), None)
+        result.append({"faces": members, "first": first, "frames": {face["frame"] for face in members}, "center": center(members)})
+    return result
 
 
 def link(vectors, limit, apart=lambda i, j: False):
@@ -191,14 +191,25 @@ def level(found, item):
 
 def group_unknown(items):
     """Junta las apariciones sin nombre de todos los vídeos"""
-    groups = []
-    for item in sorted(items, key=lambda i: -i["seen"]):
-        best = min(groups, key=lambda g: distance(item["center"], g[0]["center"]), default=None)
-        if best and distance(item["center"], best[0]["center"]) <= UNKNOWN_LINK:
-            best.append(item)
-        else:
-            groups.append([item])
+    if len(items) > 1500:
+        return [[item] for item in items]
+    groups = link(
+        [item["center"] for item in items],
+        UNKNOWN_LINK,
+        lambda i, j: items[i]["video"] == items[j]["video"] and bool(set(items[i]["frames"]) & set(items[j]["frames"])),
+    )
+    groups = [[items[i] for i in group] for group in groups]
     return sorted(groups, key=lambda g: (-len({i["video"] for i in g}), -sum(i["seen"] for i in g)))
+
+
+def by_video(items):
+    """Una persona, una tarjeta por vídeo: la mejor aparición y las claves de todas"""
+    videos = {}
+    for item in items:
+        videos.setdefault(item["video"], []).append(item)
+    return [
+        {**max(group, key=lambda i: (i["level"] == "sure", height(i))), "all": group} for group in videos.values()
+    ]
 
 
 def normalize(name):
@@ -362,6 +373,7 @@ class Store:
             path.mkdir(parents=True, exist_ok=True)
         self.saved = read_json(folder / "guardadas.json", [])
         self.dismissed = set(read_json(folder / "descartadas.json", []))
+        self.dismissed_faces = read_json(folder / "descartadas-caras.json", [])
 
     def add_saved(self, entry):
         self.saved.append(entry)
@@ -374,6 +386,19 @@ class Store:
     def dismiss(self, keys):
         self.dismissed |= set(keys)
         write_json(self.folder / "descartadas.json", sorted(self.dismissed))
+
+    def forget_result(self, video):
+        """Antes de repetir un análisis, recuerda las caras descartadas, porque sus claves van a cambiar"""
+        old = read_json(self.videos / f"{video}.json", {})
+        known = {face["key"] for face in self.dismissed_faces}
+        faces = [
+            {"key": item["key"], "video": video, "center": item["center"]}
+            for item in old.get("appearances", [])
+            if item["key"] in self.dismissed and item["key"] not in known
+        ]
+        if faces:
+            self.dismissed_faces += faces
+            write_json(self.folder / "descartadas-caras.json", self.dismissed_faces)
 
     def results(self):
         for path in sorted(self.videos.glob("*.json")):
@@ -479,12 +504,15 @@ def scan_video(immich, recognizer, store, asset, settings, pool):
                     "key": f"{asset['id']}-v{VERSION}-{number}",
                     "picture": picture,
                     "box": best["box"],
+                    "first": group["first"],
                     "size": best["size"],
                     "second": best["frame"] / fps,
                     "seen": len(group["faces"]),
+                    "frames": sorted(group["frames"]),
                     "center": shorten(group["center"]),
                 }
             )
+    store.forget_result(asset["id"])
     write_json(
         store.videos / f"{asset['id']}.json",
         {
@@ -539,7 +567,7 @@ class Review:
         self.lock = threading.Lock()
         self.items = {}
         saved = {}
-        for entry in store.saved:
+        for entry in store.saved + store.dismissed_faces:
             saved.setdefault(entry["video"], []).append(entry)
         for result in store.results():
             if result["id"] not in videos:
@@ -557,6 +585,7 @@ class Review:
                     continue
                 found = match(item["center"], references)
                 item["level"] = level(found, item)
+                item["present"] = present
                 item["match"] = found and {key: found[key] for key in ("person", "distance", "margin")}
                 # Quien ya está en el vídeo no hace falta proponerlo
                 if item["level"] in ("sure", "doubtful") and found["person"] in present:
@@ -576,8 +605,13 @@ class Review:
 
     def data(self):
         def card(item):
-            fields = ("key", "video", "name", "picture", "box", "size", "second", "seen", "level")
-            return {**{field: item[field] for field in fields}, "distance": (item["match"] or {}).get("distance")}
+            fields = ("key", "video", "name", "box", "size", "second", "level")
+            group = item.get("all", [item])
+            return {
+                **{field: item[field] for field in fields},
+                "keys": [i["key"] for i in group],
+                "seen": sum(i["seen"] for i in group),
+            }
 
         known, unknown, poor = {}, [], []
         for item in self.pending():
@@ -587,17 +621,23 @@ class Review:
                 poor.append(item)
             else:
                 known.setdefault(item["match"]["person"], []).append(item)
-        groups = [
-            {
-                "person": person,
-                "title": self.people[person]["name"],
-                "cards": [card(i) for i in sorted(items, key=lambda i: (i["level"] != "sure", i["match"]["distance"]))],
-            }
-            for person, items in sorted(known.items(), key=lambda pair: -len(pair[1]))
-        ]
-        strangers = [
-            {"person": None, "title": "", "cards": [card(i) for i in items]} for items in group_unknown(unknown)
-        ]
+        strangers = []
+        for items in group_unknown(unknown):
+            # Muchas caras juntas se reconocen mejor que cada una por su lado
+            whole = center([{"embedding": item["center"], "quality": item["seen"]} for item in items])
+            found = match(whole, self.references)
+            if len(items) > 1 and level(found, items[0]) in ("sure", "doubtful"):
+                for item in items:
+                    if found["person"] in item["present"]:
+                        continue
+                    known.setdefault(found["person"], []).append({**item, "level": "doubtful", "match": found})
+            else:
+                strangers.append({"person": None, "title": "", "cards": [card(i) for i in by_video(items)]})
+        groups = []
+        for person, items in known.items():
+            cards = sorted(by_video(items), key=lambda i: (i["level"] != "sure", i["match"]["distance"]))
+            groups.append({"person": person, "title": self.people[person]["name"], "cards": [card(i) for i in cards]})
+        groups.sort(key=lambda group: -len(group["cards"]))
         people = [{"key": key, "name": person["name"]} for key, person in self.people.items()]
         return {
             "immich": self.immich.public_url,
@@ -608,24 +648,45 @@ class Review:
         }
 
     def save(self, choices):
-        """Cada elección es {key, person}. Devuelve cuántas se han guardado y los fallos"""
-        saved, errors = 0, []
+        """Cada elección es {key, person} o {keys, person}. Devuelve cuántas se han guardado y los fallos"""
+        saved, errors = set(), []
+        choices = [
+            {"key": key, "person": choice.get("person"), "name": choice.get("name"), "choice": index}
+            for index, choice in enumerate(choices)
+            for key in choice.get("keys") or [choice.get("key")]
+        ]
+        # Una persona nueva toma su foto de la primera cara, y conviene que esté en la imagen del principio
+        choices.sort(key=lambda c: not self.items.get(c["key"], {}).get("first"))
         with self.lock:
             done = {entry["key"] for entry in self.store.saved}
             for choice in choices:
                 item, person = self.items.get(choice.get("key")), choice.get("person")
-                if not item or person not in self.people or item["key"] in done:
+                if not item or item["key"] in done:
                     continue
                 try:
+                    if person not in self.people and not self.add_person(person, choice["name"]):
+                        continue
                     self.save_one(item, person)
                     done.add(item["key"])
-                    saved += 1
+                    saved.add(choice["choice"])
                 except ApiError as error:
                     if error.status == 403 and "signed in" in str(error):
                         errors.append("Falta instalar en el NAS el bloque que permite guardar caras en los vídeos.")
                         break
                     errors.append(f"{item['name']}: {error}")
-        return {"saved": saved, "errors": errors}
+        return {"saved": len(saved), "errors": errors}
+
+    def add_person(self, key, name):
+        """Crea a alguien que no estaba en Immich, a nombre de quien usa la herramienta, como los demás"""
+        name = " ".join((name or "").split())
+        if not name or normalize(name) != key:
+            return False
+        # Pueden haberla creado en Immich mientras se revisaba
+        self.people.update(load_people(self.immich))
+        if key not in self.people:
+            person = self.immich.json("POST", "/people", {"name": name})
+            self.people[key] = {"name": name, "ids": [person["id"]]}
+        return True
 
     def save_one(self, item, person):
         before = self.immich.faces(item["video"])
@@ -633,7 +694,7 @@ class Review:
         face_id = None
         if person not in names:
             width, height = item["size"]
-            x1, y1, x2, y2 = item["box"]
+            x1, y1, x2, y2 = item.get("first") or item["box"]
             body = {
                 "assetId": item["video"],
                 "personId": self.people[person]["ids"][0],
