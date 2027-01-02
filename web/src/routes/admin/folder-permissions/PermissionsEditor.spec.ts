@@ -80,6 +80,24 @@ describe('PermissionsEditor', () => {
     });
   });
 
+  it('keeps the groups closed until asked, and remembers their unsaved changes', async () => {
+    const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
+    const toggle = screen.getByRole('button', { name: /^Grupos/ });
+    await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect.element(screen.getByRole('table')).toBeVisible();
+    const card = screen.getByTestId('folder-permissions-group');
+    expect(card.elements()).toHaveLength(0);
+
+    await toggle.click();
+    await expect.element(toggle).toHaveAttribute('aria-expanded', 'true');
+    await card.getByRole('checkbox', { name: 'Madre' }).click();
+    await toggle.click();
+    expect(card.elements()).toHaveLength(0);
+
+    await toggle.click();
+    await expect.element(card.getByRole('checkbox', { name: 'Madre' })).toBeChecked();
+  });
+
   it('waits for a long save and then shows its result', async () => {
     let status: object = { running: false };
     const answer = (url: string, init?: RequestInit) => {
@@ -210,6 +228,7 @@ describe('PermissionsEditor', () => {
     );
 
     const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
+    await screen.getByRole('button', { name: /^Grupos/ }).click();
     const copy = screen.getByTestId('folder-permissions-copy');
     await expect.element(copy.getByRole('button', { name: 'Copiar' })).toBeDisabled();
     await copy.getByRole('combobox', { name: 'De' }).selectOptions('padre@x.com');
@@ -254,6 +273,7 @@ describe('PermissionsEditor', () => {
     );
 
     const screen = await render(PermissionsEditor, { text: getFolderPermissionsText('es') });
+    await screen.getByRole('button', { name: /^Grupos/ }).click();
     const card = screen.getByTestId('folder-permissions-group').filter({ hasText: 'primos' }).last();
     await card.getByRole('combobox').selectOptions('cercana');
     const table = screen.getByRole('table');

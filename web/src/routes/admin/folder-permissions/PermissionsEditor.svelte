@@ -41,6 +41,7 @@
   let closed = false;
   let problems = $state<string[]>([]);
   let result = $state<ApplyResult | null>(null);
+  let groupsOpen = $state(false);
   let newGroup = $state('');
   let query = $state('');
   let onlyShared = $state(false);
@@ -342,28 +343,43 @@
   <LoadingSpinner />
 {:else}
   <section class="mb-10" inert={saving}>
-    <Heading size="small" class="mb-1">{text.groups}</Heading>
-    <Text size="small" color="muted" class="mb-4 max-w-5xl">{text.groups_help}</Text>
+    <Heading size="small" class="mb-1">
+      <button
+        type="button"
+        class="inline-flex items-center gap-1"
+        aria-expanded={groupsOpen}
+        onclick={() => (groupsOpen = !groupsOpen)}
+      >
+        <Icon icon={groupsOpen ? mdiChevronDown : mdiChevronRight} size="22" />
+        {text.groups}
+        <span class="font-normal opacity-60">({groupNames.length})</span>
+      </button>
+    </Heading>
+    <Text size="small" color="muted" class="max-w-5xl">{groupsOpen ? text.groups_help : text.groups_closed}</Text>
 
-    <div class="flex flex-col gap-4">
-      {#each groupTree as group (group)}
-        <GroupCard {text} table={plain} {people} {group} onChange={(changed) => (table = changed)} />
-      {/each}
+    {#if groupsOpen}
+      <div class="mt-4 flex flex-col gap-4">
+        {#each groupTree as group (group)}
+          <GroupCard {text} table={plain} {people} {group} onChange={(changed) => (table = changed)} />
+        {/each}
 
-      <div class="flex items-center gap-2">
-        <input
-          class="rounded-lg border border-gray-300 bg-transparent px-3 py-2 text-sm dark:border-gray-600"
-          placeholder={text.new_group}
-          bind:value={newGroup}
-          onkeydown={(event) => event.key === 'Enter' && addGroup()}
-        />
-        <Button size="small" variant="outline" onclick={addGroup} disabled={!newGroup.trim()}>{text.add_group}</Button>
+        <div class="flex items-center gap-2">
+          <input
+            class="rounded-lg border border-gray-300 bg-transparent px-3 py-2 text-sm dark:border-gray-600"
+            placeholder={text.new_group}
+            bind:value={newGroup}
+            onkeydown={(event) => event.key === 'Enter' && addGroup()}
+          />
+          <Button size="small" variant="outline" onclick={addGroup} disabled={!newGroup.trim()}>
+            {text.add_group}
+          </Button>
+        </div>
+
+        <CopyPermissions {text} table={plain} {people} {levelText} onCopy={(copied) => (table = copied)} />
+
+        <AppearanceAccess {text} table={plain} {people} onGive={(given) => (table = given)} />
       </div>
-
-      <CopyPermissions {text} table={plain} {people} {levelText} onCopy={(copied) => (table = copied)} />
-
-      <AppearanceAccess {text} table={plain} {people} onGive={(given) => (table = given)} />
-    </div>
+    {/if}
   </section>
 
   <section class="mb-4" inert={saving}>

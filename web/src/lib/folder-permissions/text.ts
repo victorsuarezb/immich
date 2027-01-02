@@ -3,6 +3,7 @@ const es = {
   tab_permissions: 'Permisos',
   tab_changes: 'Cambios',
   groups: 'Grupos',
+  groups_closed: 'Quién está en cada grupo, copiar permisos y dar acceso donde sale una persona.',
   groups_help:
     'Marca quién pertenece a cada grupo. Un grupo puede ir dentro de otro: sigue los permisos de ese grupo, salvo en las carpetas donde le pongas uno distinto.',
   add_group: 'Añadir grupo',
@@ -420,6 +421,7 @@ const en: typeof es = {
   tab_permissions: 'Permissions',
   tab_changes: 'Changes',
   groups: 'Groups',
+  groups_closed: 'Who is in each group, copy permissions, and give access where a person appears.',
   groups_help:
     'Tick who belongs to each group. A group can be inside another: it follows the permissions of that group, except on the folders where you give it a different one.',
   add_group: 'Add group',
