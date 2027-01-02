@@ -40,6 +40,7 @@ test('gives someone access to the folders where they appear, and saves it', asyn
 
   await page.route('https://js.stripe.com/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
   await page.goto('/admin/folder-permissions');
+  await page.getByRole('button', { name: /^Groups/ }).click();
   const card = page.getByTestId('folder-permissions-appearances');
   await card.getByRole('combobox', { name: 'Account' }).selectOption('sara@x.com');
   await expect(card.getByRole('checkbox', { name: 'Familia/2010 Boda' })).toBeChecked();
