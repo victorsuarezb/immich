@@ -33,7 +33,8 @@ def main():
     for path in folder.glob("caras-conocidas-*.json"):
         for photo, faces in pv.read_json(path, {}).items():
             for face in faces:
-                references.setdefault(face["person"], []).append((photo, pv.unit(face["embedding"])))
+                if face["person"]:
+                    references.setdefault(face["person"], []).append((photo, pv.unit(face["embedding"])))
     print("personas", len(references), "caras", sum(map(len, references.values())))
     print("fotos por persona", spread([len(faces) for faces in references.values()]))
 

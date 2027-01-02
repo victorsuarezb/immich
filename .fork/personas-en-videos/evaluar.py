@@ -14,7 +14,8 @@ def main():
     for path in folder.glob("caras-conocidas-*.json"):
         for faces in pv.read_json(path, {}).values():
             for face in faces:
-                photos.setdefault(face["person"], []).append(pv.unit(face["embedding"]))
+                if face["person"]:
+                    photos.setdefault(face["person"], []).append(pv.unit(face["embedding"]))
     saved = [{**entry, "center": pv.unit(entry["center"])} for entry in pv.read_json(folder / "guardadas.json", [])]
     first = [pv.match(entry["center"], photos) for entry in saved]
     votes = {}

@@ -439,14 +439,18 @@ def load_references(immich, recognizer, store, people, count, model):
         wanted |= set(spread(sorted(photos, key=lambda i: (photos[i], i)), count))
 
     def learn(asset):
+        """Las caras se guardan de una vez para otra; los nombres se preguntan siempre, porque se corrigen en Immich"""
+        faces = cache.get(asset)
         try:
             named = [face for face in immich.faces(asset) if (face.get("person") or {}).get("id") in by_id]
-            found = recognizer.detect(immich.bytes(f"/assets/{asset}/thumbnail?size=preview"))
+            if not faces or "box" not in faces[0]:
+                found = recognizer.detect(immich.bytes(f"/assets/{asset}/thumbnail?size=preview"))
+                faces = [{"box": face["box"], "embedding": shorten(face["embedding"])} for face in found]
         except ApiError as error:
             if error.status in (0, 401, 403):
                 raise
             return asset, []
-        result = []
+        faces = [{**face, "person": None} for face in faces]
         for face in named:
             width, height = face["imageWidth"] or 1, face["imageHeight"] or 1
             box = [
@@ -455,16 +459,15 @@ def load_references(immich, recognizer, store, people, count, model):
                 face["boundingBoxX2"] / width,
                 face["boundingBoxY2"] / height,
             ]
-            best = max(found, key=lambda f: iou(box, f["box"]), default=None)
+            best = max(faces, key=lambda f: iou(box, f["box"]), default=None)
             if best and iou(box, best["box"]) > 0.4:
-                result.append({"person": face["person"]["id"], "embedding": shorten(best["embedding"])})
-        return asset, result
+                best["person"] = face["person"]["id"]
+        return asset, faces
 
-    missing = sorted(wanted - cache.keys())
     with ThreadPoolExecutor(4) as pool:
-        for index, (asset, faces) in enumerate(pool.map(learn, missing), 1):
+        for index, (asset, faces) in enumerate(pool.map(learn, sorted(wanted)), 1):
             cache[asset] = faces
-            progress(f"Aprendiendo las caras de tus fotos: {index} de {len(missing)}")
+            progress(f"Aprendiendo las caras de tus fotos: {index} de {len(wanted)}")
             if index % 200 == 0:
                 write_json(cache_path, cache)
     write_json(cache_path, cache)

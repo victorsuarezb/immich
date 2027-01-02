@@ -93,6 +93,36 @@ class Faces(unittest.TestCase):
         self.assertEqual(pv.spread([1, 2], 3), [1, 2])
 
 
+class Learning(unittest.TestCase):
+    def test_follows_the_names_corrected_in_immich(self):
+        detections, person = [], ["p-ana"]
+
+        class Photos:
+            def search(self, **query):
+                return [{"id": "photo", "localDateTime": "1995"}]
+
+            def faces(self, asset):
+                box = {"boundingBoxX1": 10, "boundingBoxY1": 10, "boundingBoxX2": 30, "boundingBoxY2": 30}
+                return [{"person": {"id": person[0]}, "imageWidth": 100, "imageHeight": 100, **box}]
+
+            def bytes(self, path):
+                return b""
+
+        class Faces:
+            def detect(self, image):
+                detections.append(image)
+                return [{"box": [0.1, 0.1, 0.3, 0.3], "embedding": ANA}]
+
+        people = {"ana": {"name": "Ana", "ids": ["p-ana"]}, "luis": {"name": "Luis", "ids": ["p-luis"]}}
+        with tempfile.TemporaryDirectory() as folder:
+            store = pv.Store(Path(folder))
+            learn = lambda: list(pv.load_references(Photos(), Faces(), store, people, 25, "m"))
+            self.assertEqual(learn(), ["ana"])
+            person[0] = "p-luis"
+            self.assertEqual(learn(), ["luis"])
+        self.assertEqual(len(detections), 1)
+
+
 class Saving(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
