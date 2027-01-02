@@ -44,6 +44,11 @@
       #save:disabled { opacity: 0.5; cursor: default; }
       dialog { border: 0; border-radius: 10px; padding: 0; max-width: 94vw; background: #000; }
       dialog::backdrop { background: rgb(0 0 0 / 75%); }
+      #new { background: var(--card); color: var(--text); padding: 20px; width: min(460px, 94vw); }
+      #new h2 { margin: 0 0 12px; }
+      #new input { margin-top: 6px; width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; }
+      #new p { margin: 12px 0 8px; }
+      .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
       .frame { position: relative; }
       .frame img { display: block; max-width: 94vw; height: min(86vh, 900px); }
       .frame span { position: absolute; border: 3px solid #ffd54a; border-radius: 4px; }
@@ -65,6 +70,17 @@
       </div>
     </footer>
     <dialog id="zoom" aria-label="Fotograma entero"><div class="frame"><img alt="" /><span></span></div></dialog>
+    <dialog id="new" aria-labelledby="new-title">
+      <form method="dialog">
+        <h2 id="new-title">Persona nueva</h2>
+        <label>Nombre y apellidos <input id="new-name" autocomplete="off" /></label>
+        <div id="similar" role="status"></div>
+        <div class="choices">
+          <button class="plain" value="add" id="new-add">Añadir</button>
+          <button class="plain" value="" formnovalidate>Cancelar</button>
+        </div>
+      </form>
+    </dialog>
     <script>
       const TOKEN = '__TOKEN__';
       const content = document.querySelector('#content');
@@ -73,6 +89,9 @@
       const zoom = document.querySelector('#zoom');
       let data;
       let cards = [];
+      let marks = {};
+      const NEW = '+';
+      let ready = false;
 
       const el = (tag, props = {}, ...children) => {
         const node = Object.assign(document.createElement(tag), props);
@@ -96,11 +115,105 @@
 
       const picker = (label, empty) => {
         const select = el('select', { ariaLabel: label }, el('option', { value: '', textContent: empty }));
-        for (const { key, name } of data.people) {
-          select.append(el('option', { value: key, textContent: name }));
-        }
+        const fill = () => {
+          const value = select.value;
+          select.replaceChildren(
+            select.firstChild,
+            el('option', { value: NEW, textContent: '➕ Persona nueva…' }),
+            ...data.people.map(({ key, name }) => el('option', { value: key, textContent: name })),
+          );
+          select.value = value;
+        };
+        fill();
+        // Una persona añadida después también tiene que salir aquí
+        select.addEventListener('pointerdown', fill);
+        select.addEventListener('focus', fill);
         return select;
       };
+
+      const normalize = (name) =>
+        name
+          .normalize('NFD')
+          .replaceAll(/\p{Mn}/gu, '')
+          .toLowerCase()
+          .split(/\s+/)
+          .filter(Boolean)
+          .join(' ');
+      const edits = (a, b) => {
+        let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+        for (let i = 1; i <= a.length; i++) {
+          const next = [i];
+          for (let j = 1; j <= b.length; j++) {
+            next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+          }
+          row = next;
+        }
+        return row[b.length];
+      };
+      const isSimilar = (a, b) => {
+        const [short, long] = [a.split(' '), b.split(' ')].toSorted((x, y) => x.length - y.length);
+        return edits(a, b) <= 2 || short.every((word) => long.some((other) => edits(word, other) <= (word.length > 4 ? 1 : 0)));
+      };
+
+      const addPerson = (key, name) => {
+        if (!data.people.some((person) => person.key === key)) {
+          data.people.push({ key, name, isNew: true });
+          data.people.sort((a, b) => a.key.localeCompare(b.key));
+        }
+        localStorage.setItem(
+          'nuevas',
+          JSON.stringify(data.people.filter(({ isNew }) => isNew).map((person) => ({ key: person.key, name: person.name }))),
+        );
+      };
+
+      /** Pregunta el nombre y avisa si ya hay alguien que se llama parecido. Devuelve la clave, o nada */
+      const askPerson = () =>
+        new Promise((resolve) => {
+          const dialog = document.querySelector('#new');
+          const input = document.querySelector('#new-name');
+          const add = document.querySelector('#new-add');
+          const similar = document.querySelector('#similar');
+          let existing;
+          const check = () => {
+            const key = normalize(input.value);
+            const people = key ? data.people.filter((person) => isSimilar(key, person.key)) : [];
+            const same = people.some((person) => person.key === key);
+            add.disabled = !key || same;
+            add.textContent = people.length > 0 && !same ? 'No, es otra persona: añadir' : 'Añadir';
+            similar.replaceChildren();
+            if (people.length > 0) {
+              const buttons = people.slice(0, 6).map((person) => {
+                const button = el('button', { className: 'plain', type: 'button', textContent: person.name });
+                button.addEventListener('click', () => {
+                  existing = person.key;
+                  dialog.close('existing');
+                });
+                return button;
+              });
+              similar.append(
+                el('p', { textContent: same ? 'Ya existe. Púlsala para elegirla:' : '¿Es alguna de estas, que ya existen?' }),
+                el('div', { className: 'choices' }, ...buttons),
+              );
+            }
+          };
+          input.value = '';
+          input.oninput = check;
+          check();
+          dialog.onclose = () => {
+            const name = input.value.trim().split(/\s+/).join(' ');
+            const key = normalize(name);
+            if (dialog.returnValue === 'existing') {
+              resolve(existing);
+            } else if (dialog.returnValue === 'add' && key) {
+              addPerson(key, name);
+              resolve(key);
+            } else {
+              resolve();
+            }
+          };
+          dialog.returnValue = '';
+          dialog.showModal();
+        });
 
       const refresh = () => {
         const count = cards.filter((card) => card.isOn()).length;
@@ -109,6 +222,21 @@
         for (const card of cards) {
           card.node.classList.toggle('on', card.isOn());
         }
+        if (ready) {
+          remember();
+        }
+      };
+
+      // Las marcas sobreviven a recargar la página o reiniciar la herramienta
+      const MARKS = 'marcas';
+      const remember = () => {
+        const marks = JSON.parse(localStorage.getItem(MARKS) ?? '{}');
+        for (const card of cards) {
+          if (card.touched()) {
+            marks[card.key] = { on: card.isOn(), person: card.person() };
+          }
+        }
+        localStorage.setItem(MARKS, JSON.stringify(marks));
       };
 
       const openFrame = ({ key, box }) => {
@@ -144,6 +272,8 @@
         const text = el('span');
         const other = picker('Cambiar la persona', 'Es otra persona…');
         let chosen = person;
+        const initial = box.checked;
+        let changed = false;
         const show = () => {
           text.textContent = data.people.find(({ key }) => key === chosen)?.name ?? 'Sin nombre';
           box.disabled = !chosen;
@@ -172,26 +302,34 @@
         );
         const card = {
           key: item.key,
+          keys: item.keys,
           node,
           isOn: () => box.checked && !!chosen,
           person: () => chosen,
+          touched: () => (changed ||= box.checked !== initial || chosen !== person),
           check: (value) => {
             box.checked = value && !!chosen;
           },
-          choose: (value) => {
+          choose: (value, on = !!value) => {
             chosen = value;
-            box.checked = !!value;
+            box.checked = on;
             show();
           },
         };
         box.addEventListener('change', refresh);
-        other.addEventListener('change', () => {
-          if (other.value) {
-            card.choose(other.value);
+        other.addEventListener('change', async () => {
+          const value = other.value === NEW ? await askPerson() : other.value;
+          if (value) {
+            card.choose(value);
           }
+          other.value = '';
         });
         cards.push(card);
         show();
+        const mark = marks[item.key];
+        if (mark && (!mark.person || data.people.some(({ key }) => key === mark.person))) {
+          card.choose(mark.person, mark.on);
+        }
         return card;
       };
 
@@ -214,9 +352,15 @@
           button('Ninguna', all(false));
         } else {
           const select = picker('Quién es', '¿Quién es?');
-          select.addEventListener('change', () => {
+          select.addEventListener('change', async () => {
+            const value = select.value === NEW ? await askPerson() : select.value;
             for (const card of mine) {
-              card.choose(select.value || null);
+              card.choose(value || null);
+            }
+            if (select.value === NEW) {
+              select.value = '';
+              select.focus();
+              select.value = value ?? '';
             }
           });
           head.append(select);
@@ -224,7 +368,7 @@
         button('Descartar las no marcadas', async () => {
           const rest = mine.filter((card) => !card.isOn());
           try {
-            await call('/dismiss', { keys: rest.map(({ key }) => key) });
+            await call('/dismiss', { keys: rest.flatMap(({ keys }) => keys) });
           } catch (error) {
             status.textContent = `No se ha podido descartar: ${error.message}`;
             return;
@@ -244,9 +388,14 @@
 
       const load = async () => {
         data = await call('/data');
+        for (const { key, name } of JSON.parse(localStorage.getItem('nuevas') ?? '[]')) {
+          addPerson(key, name);
+        }
         cards = [];
+        ready = false;
+        marks = JSON.parse(localStorage.getItem('marcas') ?? '{}');
         content.replaceChildren();
-        if (data.known.length === 0 && data.unknown.length === 0) {
+        if (data.known.length === 0 && data.unknown.length === 0 && data.poor.length === 0) {
           content.append(el('p', { textContent: 'No queda nada por revisar en estos vídeos.' }));
         }
         for (const group of data.known) {
@@ -261,11 +410,32 @@
         for (const [index, group] of data.unknown.entries()) {
           content.append(makeGroup(group, `Persona ${index + 1}`));
         }
+        if (data.poor.length > 0) {
+          const button = el('button', {
+            className: 'plain',
+            type: 'button',
+            textContent: `Enseñar ${plural(data.poor.length, 'cara pequeña o borrosa', 'caras pequeñas o borrosas')}`,
+          });
+          button.addEventListener('click', () => {
+            button.replaceWith(makeGroup({ person: null, cards: data.poor }, 'Pequeñas o borrosas'));
+            refresh();
+          });
+          content.append(
+            el('h2', { textContent: 'Otras caras' }),
+            el('p', { textContent: 'Gente de fondo o caras que casi no se ven. Puedes dejarlas sin revisar.' }),
+            button,
+          );
+        }
+        ready = true;
         refresh();
       };
 
       save.addEventListener('click', async () => {
-        const choices = cards.filter((card) => card.isOn()).map((card) => ({ key: card.key, person: card.person() }));
+        const choices = cards.filter((card) => card.isOn()).map((card) => ({
+          keys: card.keys,
+          person: card.person(),
+          name: data.people.find(({ key }) => key === card.person())?.name,
+        }));
         save.disabled = true;
         status.textContent = 'Guardando…';
         const errors = [];

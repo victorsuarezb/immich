@@ -11,5 +11,7 @@ python3 personas_videos.py "DVD 09" --deshacer  # quitar lo que se guardó
 - Los resultados quedan en `~/personas-en-videos`. Si se corta, al repetir la orden sigue donde iba. Un vídeo que cambia de duración se vuelve a analizar.
 - Las caras se añaden con `POST /api/faces`, como las que se ponen a mano: Immich no las quita al repetir la detección, y cada una se puede deshacer en «Cambios».
 - Para guardar hace falta el parche: deja que una clave API del administrador añada y quite caras en las carpetas compartidas, y nada más (`adminKey` en `delegation.ts`).
+- «Persona nueva…» crea a quien no estaba en Immich (`POST /api/people`) al guardar. Antes enseña los nombres parecidos. Immich saca su foto de la primera imagen del vídeo; si ahí no sale, hay que elegirle otra.
+- Los límites para juntar caras se eligieron con las 402 aprobadas del DVD 10 (`evaluar_grupos.py`).
 
 Pruebas: `python3 -m unittest`
